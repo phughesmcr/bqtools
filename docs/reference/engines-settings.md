@@ -4,14 +4,14 @@
 
 Which settings each of the five engines has, and what each is at the start.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`. All were read from their sources and not from running them. The [comparison of the engines](engines.md) says what they can do, and [the commands](engines-commands.md) and [QuakeC](engines-quakec.md) have pages of their own. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with the settings of 0.1.4. All were read from their sources and not from running them. The [comparison of the engines](engines.md) says what they can do, and [the commands](engines-commands.md) and [QuakeC](engines-quakec.md) have pages of their own. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
 A value is what the setting is before any config. `-` means that the engine has no such setting, and `""` that it is empty. "As" gives the name in that engine, if it's another. "Not built" is code that FTEQW's usual build leaves out. One name in two engines doesn't always mean quite the same, and the same default doesn't either. DarkPlaces gives Quake's games other values for some, before their configs, and those are here.
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 201 |
-| In all five | 88 | 88 | 88 | 88 | 88 |
+| Settings here | 1375 | 301 | 293 | 1426 | 210 |
+| In all five | 90 | 90 | 90 | 90 | 90 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
 
@@ -743,6 +743,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `r_coronas_occlusionsizescale` | - | - | - | `0.1` | - | size of light source for corona occlusion checksum the proportion of hidden pixels controls corona intensity |
 | `r_deluxemapping` | `1` | - | - | - | - | Enables bumpmapping based upon precomputed light directions |
 | `r_dynamic` | `1` | `1` | `1` | `1` | `1` | 0: no standard dlights at all |
+| `r_dynamic_shadows` | - | - | - | - | `4` | How many lights of rockets and explosions cast shadows at once |
 | `r_editlights` | `0` | - | - | `0` | - | enables .rtlights file editing mode |
 | `r_editlights_current_ambient` | - | - | - | `0` | - | ambient intensity of selected light |
 | `r_editlights_current_angles` | - | - | - | `0 0 0` | - | angles of selected light |
@@ -1231,7 +1232,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `gl_outline_width` | `2` | - | - | - | - | The width of those outlines |
 | `gl_paranoid` | - | - | - | `0` | - | enables OpenGL error checking and other tests |
 | `gl_pbolightmaps` | `1` | - | - | - | - | Controls whether to use PBOs for streaming lightmap updates |
-| `gl_picmip` | `0` | `0` | `0` | `0` | `1` | Reduce world/model texture sizes by some exponential factor |
+| `gl_picmip` | `0` | `0` | `0` | `0` | `0` | Reduce world/model texture sizes by some exponential factor |
 | `gl_picmip2d` | `0` | - | - | - | - | Reduce hud/menu texture sizes by some exponential factor |
 | `gl_picmip_other` | `0` | - | - | `0` | - | Effectively added to gl\_picmip for the purposes of model textures |
 | `gl_picmip_sprites` | `0` | - | - | `0` | - | Effectively added to gl\_picmip for the purposes of sprite textures |
@@ -1270,7 +1271,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `r_batch_dynamicbuffer` | - | - | - | `0` | - | use vertex/index buffers for drawing dynamic and copytriangles batches |
 | `r_batch_multidraw` | - | - | - | `1` | - | issue multiple glDrawElements calls when rendering a batch of surfaces with the same texture (otherwise the index data is |
 | `r_batch_multidraw_mintriangles` | - | - | - | `0` | - | minimum number of triangles to activate multidraw path (copying small groups of triangles may be faster) |
-| `r_bloom` | `0` | - | - | `0` | - | Enables bloom (light bleeding from bright objects) |
+| `r_bloom` | `0` | - | - | `0` | `1` | Enables bloom (light bleeding from bright objects) |
 | `r_bloom_blur` | - | - | - | `4` | - | how large the glow is |
 | `r_bloom_brighten` | - | - | - | `1` | - | how bright the glow is, after subtract/power |
 | `r_bloom_colorexponent` | - | - | - | `1` | - | how exaggerated the glow is |
@@ -2030,6 +2031,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_download_redirection` | `2` | - | - | - | - | Follow download redirection to download packages instead of individual files |
 | `cl_download_wait` | `1` | - | - | - | - | 0=join the game before downloads have even finished (might be laggy) |
 | `cl_downloads` | `1` | - | - | - | `0` | Allows you to block all automatic downloads |
+| `cl_downloads_mb` | - | - | - | - | `4096` | How much of the disk all files from servers may take |
 | `cl_loopbackprotocol` | `qw` | - | - | - | - | Which protocol to use for single-player/the internal client |
 | `cl_master` | - | - | - | - | "" | Where to ask for a list of servers |
 | `cl_netfps` | `150` | - | - | `72` | - | Send up to this many packets to the server per second |
@@ -2252,7 +2254,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_csqc_generatemousemoveevents` | - | - | - | `1` | - | enables calls to CSQC\_InputEvent with type 2, for compliance with EXT\_CSQC spec |
 | `cl_csqc_nodeprecate` | `0` | - | - | - | - | When set, disables deprecation warnings |
 | `cl_csqcdebug` | `0` | - | - | - | - |  |
-| `cl_nocsqc` | `0` | `0` | `0` | - | `1` | Don't run a mod's CSQC |
+| `cl_nocsqc` | `0` | `0` | `0` | - | `0` | Don't run a mod's CSQC |
 | `csqc_lowres` | - | - | - | `0` | - | make EXT\_CSQC functions CSQC\_UpdateView(), setproperty(), getproperty() use the virtual 2D resolution (FTEQW/QSS behaviour) |
 | `csqc_polygons_defaultmaterial_nocullface` | - | - | - | `0` | - | use 'cull none' behavior in the default shader for rendering R\_PolygonBegin - warning |
 | `csqc_progcrc` | - | - | - | `-1` | - | CRC of csprogs.dat file to load (-1 is none), only used during level changes and then reset to -1 |
@@ -2618,6 +2620,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cfg_save_buttons` | `0` | - | - | - | - | If 1, saves the state of things such as +mlook or +forward to configs |
 | `cfg_save_infos` | `1` | - | - | - | - | If 1, saves userinfo and serverinfo to configs |
 | `cfg_save_name` | `fte` | - | - | - | - | This is the config name that is saved by default when no argument is specified |
+| `classic` | - | - | - | - | `0` | Have it look and feel as in 1996 |
 | `cl_warncmd` | `1` | `1` | - | - | - | Say when a command isn't known |
 | `cmd_allowaccess` | `0` | - | - | - | - |  |
 | `cmd_gamecodelevel` | set by the build | - | - | - | - |  |

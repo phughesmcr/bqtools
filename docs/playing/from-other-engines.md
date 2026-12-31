@@ -30,6 +30,8 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display.** FTEQW stops at 250 pictures a second. There's no `vid_vsync`, as the system decides when a picture shows.
 - **Water muffles the sounds**, as in Ironwail. FTEQW does something like it only with OpenAL.
+- **`r_bloom` is 1**, so fire and lamps [glow a little](picture.md). FTEQW and DarkPlaces have 0.
+- **The light of rockets and explosions stops at walls** and throws shadows, unless `r_dynamic_shadows` is 0. Ironwail's and QuakeSpasm's goes through them.
 - **`scr_conspeed 0` has the console there at once.** In FTEQW it would never come.
 - **`s_mixahead` is 0.05**, so that a shot sounds sooner. FTEQW has 0.1.
 
@@ -41,7 +43,7 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 
 FTEQW or Ironwail can also do these, and bqplay can't:
 
-- **Picture**: real-time lights, coronas, bloom, a choice of particles (`r_particledesc`), and a sky of six pictures that moves (`skywind`).
+- **Picture**: a level lit by real-time lights, coronas, a choice of particles (`r_particledesc`), and a sky of six pictures that moves (`skywind`).
 - **Bar and messages**: other layouts of the bar (`hudstyle`, `cl_hudswap`), a picture as the crosshair (`crosshairimage`), names over your team mates (`scr_autoid`), and pictures for who killed whom (`r_tracker`). Four lines of messages show at most, and the window's title names only the level (`cl_titlestats`).
 - **Sound**: a choice of the device that plays. It's the one that the system uses.
 - **Gamepads**: aiming by tilting the gamepad (gyro), and flick stick.

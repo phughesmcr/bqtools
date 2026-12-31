@@ -4,7 +4,7 @@
 
 What FTEQW, QSS, Ironwail, DarkPlaces and bqtools can do, side by side.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with what 0.1.4 changed in the picture. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
 
 - [Settings](engines-settings.md): each one and its value at the start
 - [Commands](engines-commands.md) of the console
@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 200 |
+| Settings | 1375 | 301 | 293 | 1426 | 210 |
 | Commands | 580 | 176 | 170 | 274 | 185 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 569 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 141 |
