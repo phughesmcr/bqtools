@@ -26,7 +26,7 @@ It takes a Vulkan driver and a few libraries, which [Get the programs](install.m
 
 ### It's slow
 
-In the console, set `r_renderscale 0.5`, which draws half as many pixels across and down. On Linux, `vid_renderer gl` has the graphics card draw. If it's only slow while rockets fly, set `r_dynamic_shadows 1`. `r_speeds 1` shows how many milliseconds a picture takes.
+In the console, set `r_renderscale 0.5`, which draws half as many pixels across and down. On Linux, `vid_renderer gl` has the graphics card draw. If it's only slow while rockets fly, set `r_dynamic_shadows 1`. `r_bloom 0` helps a little too. `r_speeds 1` shows how many milliseconds a picture takes.
 
 ### There's no music
 

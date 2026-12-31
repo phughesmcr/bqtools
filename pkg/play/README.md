@@ -75,6 +75,7 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 - With `chase_active 1`, the camera stays off walls and doors, and doesn't bob or shake. QuakeSpasm's goes through doors.
 - `r_shadows` draws a soft round spot, which gets fainter as a thing goes up. QuakeSpasm lays the monster's shape on the floor. Things on a lift have none.
 - `r_dynamic_shadows` is a number of lights. FTEQW and DarkPlaces have `r_shadow_realtime_dlight_shadows`, which gives shadows to all lights or to none. Here a light without shadows still stops at walls.
+- `r_bloom` is how strong the glow is, and it's on. FTEQW and DarkPlaces have it off, and take what's bright for what glows. Here it's what shines by itself, such as fire, lava and lamps, so a white wall in the light doesn't glow.
 - `r_lerpmodels` is that of QuakeSpasm: with 1, the flash of a gun is there at once, and `r_nolerp_list` has the models that it lists. FTEQW knows Quake's own weapons by their names, and lets those corners jump that would go too far.
 - `r_showtris` shows the faces that the level's compiler made, and not the triangles of a graphics card. `r_showbboxes` has a colour for what a box does. `r_speeds` shows in a corner, and not in the console.
 - `pointfile` draws red dots, 8 units apart, until the next level, or until `pointfile` finds no file any more. It reads Quake II's `.lin` files too.

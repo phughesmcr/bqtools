@@ -7,6 +7,7 @@ What each version brings, for those who use it. The text of a version is also th
 **For players.**
 
 - The light of rockets, explosions and shots stops at walls, and up to four such lights at once throw shadows: of walls, doors, monsters and items. It went through walls, as in Quake. `r_dynamic_shadows` says how many do, `r_dynamic_shadows 0` has it as it was, and so has [`classic 1`](docs/playing/like-quake.md). If the processor draws the level, two lights have shadows, and only of walls and doors.
+- Fire, explosions, lava, teleporters and lamps glow faintly into what's around them. `r_bloom 2` has them glow more, and `r_bloom 0` not at all, as does [`classic 1`](docs/playing/like-quake.md). It takes a graphics card, and on a phone's web page it's off.
 - On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.

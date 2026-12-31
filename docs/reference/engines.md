@@ -161,7 +161,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Screen tints (`v_blend`, `gl_cshiftpercent`) | Yes | Yes | Yes | Yes | Yes | `gl_polyblend`. `gl_polyblend`; DarkPlaces has no `gl_cshiftpercent`, and its GLES build starts with tints off |
 | MSAA | Off | Off | Off | Off | Partial | `vid_multisample` / `vid_fsaa`. bqtools: card renderers only. Ironwail `vid_fsaa` 0; DarkPlaces `vid_samples` 1 |
 | FXAA | Off | No | No | Off | No | `r_fxaa` 0. DarkPlaces `r_fxaa` 0 |
-| Bloom | Off | No | No | Off | No | `r_bloom` 0. DarkPlaces `r_bloom` 0 |
+| Bloom | Off | No | No | Off | Partial | `r_bloom` 0. DarkPlaces `r_bloom` 0. bqtools `r_bloom` 1: on, but card renderers only |
 | Render scale | Yes | Partial | Partial | Yes | Yes | FTEQW `r_renderscale`. QSS `r_scale`: integer 1-4 lower resolution only. bqtools `r_renderscale` 0.1-2, in `bqplay`. Ironwail `r_scale`: whole-number lower resolution only; DarkPlaces `r_viewscale` |
 | Custom post-process shader | Yes | No | No | Partial | No | `r_postprocshader`. DarkPlaces `r_glsl_postprocess` with a replaced `glsl/default.glsl` |
 | Motion blur | Off | No | No | Off | No | `gl_motionblur` 0. DarkPlaces `r_motionblur` 0, `r_damageblur` 0 |

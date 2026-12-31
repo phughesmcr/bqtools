@@ -50,6 +50,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 |---|---|---|
 | `r_dynamic` | 1 | Whether shots, rockets and explosions light up what's around them |
 | `r_dynamic_shadows` | 4 | How many of those lights throw shadows at once, up to 4. The others stop at walls. With 1 all of them only do that, and with 0 they go through walls as in Quake. If the processor draws, it's 2 at most, and only walls and doors throw shadows. It's 2 [in a browser](browser.md) |
+| `r_bloom` | 1 | How strongly fire, lava, teleporters and lamps glow into what's around them, up to 2. 0 is not at all, as in Quake. If the processor draws, there's none. It's 0 on a phone [in a browser](browser.md). In the menu it's **Glow around lights** |
 | `r_flatlightstyles` | 0 | 1 keeps a level's lamps from flickering, each as bright as it is on average. In the menu it's **Flickering lamps** |
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the round shadow under a monster or an item is, from 0 to 1. It's there without any light nearby |
