@@ -1,0 +1,150 @@
+/// The things that are in the way of light: doors and lifts, monsters and items.
+///
+/// A door has faces like the level, and those that turn towards the light are enough. A model isn't always closed, so
+/// all of its triangles are drawn, from both sides.
+namespace render
+
+/// Something that stands or moves in the level, and that can be in the way of light.
+@derive(Copy)
+struct Stand {
+    /// Its number among the scene's things.
+    thing: u32
+    /// The box around it.
+    room: vec.Bounds
+}
+
+/// Something that's in the way of one light.
+@derive(Copy)
+struct Shade {
+    thing: u32
+    body: u32
+    /// Its faces in `ShadowListing.blockers`, if it's made of brushes.
+    first: u64 = 0
+    end: u64 = 0
+    /// Where it shows, of those sides that are needed.
+    sides: SideSet
+}
+
+/// Notes everything that can cast a shadow or have one on it, and where it is.
+fn ShadowListing.add_stands(mut l: ShadowListing, world: World, scene: Scene) {
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        let own: vec.Bounds = match thing.shape {
+            .Brushes(shape) => {
+                let .Some((_, part)) = world.part(shape) else { continue }
+                vec.Bounds { low: part.low, high: part.high }
+            }
+            .Model(shape) => {
+                if !thing.casts_shadow() || shape.to_u64() >= world.figures.len() { continue }
+                let figure = world.figures[shape.to_u64()]
+                let Fit { low, high, .. } = figure.fit_with(thing, figure.bent_for(thing, scene))
+                vec.Bounds { low, high }
+            }
+            .Sprite(_) => continue
+        }
+        let room = thing.room_of(world.turned(thing, scene.time), own)
+        if vec.Vec3F64.from_vec3(room.high.sub(room.low)).is_finite() {
+            l.stands.push(Stand { thing: i.to_u32(), room })
+        }
+    }
+}
+
+/// Whether nobody can see through it, and light can't get through.
+priv fn Thing.casts_shadow(t: Thing) -> bool {
+    !t.adds && !t.is_held && !t.glows && (t.strength ?? 1.0) >= 1.0 && t.scale > 0.0
+}
+
+/// How something is turned.
+priv fn World.turned(w: World, thing: Thing, time: f64) -> vec.Vec3 {
+    if thing.shape is .Model(i) { w.figures[i.to_u64()].angles_of(thing, time) } else { thing.angles }
+}
+
+/// The box in the level around a box of a thing's own.
+priv fn Thing.room_of(t: Thing, angles: vec.Vec3, own: vec.Bounds) -> vec.Bounds {
+    let turn = Turn.by(angles)
+    let middle = vec.Vec3F64.from_vec3(own.middle().scale(t.scale))
+    let half = vec.Vec3F64.from_vec3(own.high.sub(own.low).scale(t.scale * 0.5))
+    let (x, y, z) = (turn.x.scale(half.x), turn.y.scale(half.y), turn.z.scale(half.z))
+    let most = vec.point(
+        x.x.abs() + y.x.abs() + z.x.abs(), x.y.abs() + y.y.abs() + z.y.abs(), x.z.abs() + y.z.abs() + z.z.abs()
+    ).to_vec3()
+    let place = t.place.add(turn.x.scale(middle.x).add(turn.y.scale(middle.y)).add(turn.z.scale(middle.z)).to_vec3())
+    vec.Bounds { low: place.sub(most), high: place.add(most) }
+}
+
+/// Finds the things that are in the way of a light, on those of its sides that are needed.
+fn ShadowListing.add_shades(
+    mut l: ShadowListing, world: World, scene: Scene, room: ShadowRoom, caster: Caster, east: View
+) {
+    let light = scene.lights[caster.light.to_u64()]
+    l.shades.clear()
+    l.blockers.clear()
+    for stand in l.stands {
+        let thing = scene.things[stand.thing.to_u64()]
+        if light.carrier == .Some(stand.thing) || !thing.casts_shadow() { continue }
+        let sides = SideSet.showing(stand.room.moved(light.place.scale(-1.0)), room.spread()).shared(caster.sides)
+        if sides.is_empty() || !l.reaches[caster.light.to_u64()].may_light(world, stand.room) { continue }
+        let view = east.relative_to(thing.place, world.turned(thing, scene.time), thing.scale.to_f64())
+        if !view.is_sound() { continue }
+        let shade = Shade { thing: stand.thing, body: l.bodies.len().to_u32(), sides }
+        match thing.shape {
+            .Brushes(shape) => {
+                let own = DynamicLight { place: view.eye.to_vec3(), radius: light.radius / thing.scale, ..light }
+                shade.first = l.blockers.len()
+                world.add_blockers(shape, thing.strength, own, view, room.spread(), mut l.ahead, mut l.blockers)
+                shade.end = l.blockers.len()
+                if shade.end == shade.first { continue }
+                l.bodies.push(Body { view, is_pressed: thing.frame != 0 })
+            }
+            .Model(shape) => {
+                let figure = world.figures[shape.to_u64()]
+                let bent = figure.bent_for(thing, scene)
+                let fit = figure.fit_with(thing, bent)
+                // From inside, a model would be in the way of all of the light.
+                let place = view.eye.to_vec3()
+                if place.max(fit.low).min(fit.high) == place { continue }
+                let (pose, last) = figure.moves_for(thing)
+                l.bodies.push(Body { view, pose, last, bent, fit, texels: world.texels_for(figure.model, thing) })
+            }
+            .Sprite(_) => continue
+        }
+        l.shades.push(shade)
+    }
+}
+
+/// The room that a model takes for a thing, with the corners where its skeleton has put them, if it has one.
+priv fn Figure.fit_with(f: Figure, thing: Thing, bent: Option<Bent>) -> Fit {
+    let fit = f.fit(thing.growth)
+    let .Some(own) = bent else { return fit }
+    let vec.Bounds { low, high } = box_around(own.places)
+    Fit { low, high, ..fit }
+}
+
+/// The texture that a thing wears in place of its skins, among those of the models.
+priv fn World.wrap_on(w: World, thing: Thing) -> Option<u32> { w.wraps.get_cloned(thing.wrap?.to_u64()) }
+
+/// How many texels of what it wears there are for one of the model's own, across and down.
+priv fn World.texels_for(w: World, model: models.Model, thing: Thing) -> [f64; 2] {
+    let .Some(wrap) = w.wrap_on(thing) else { return [1.0; 2] }
+    let picture = w.textures_of(.Models).list[wrap.to_u64()]
+    [picture.width.to_f64() / model.width.to_f64(), picture.height.to_f64() / model.height.to_f64()]
+}
+
+/// Adds the runs for a model: one for each of its layers with holes in it, or for each without. Glass and smoke let
+/// light through, so theirs aren't there.
+fn World.add_coats(w: World, figure: Figure, thing: Thing, time: f64, run: Run, has_holes: bool, mut to: Vec<Run>) {
+    let textures = w.textures_of(.Models)
+    let first_texture = w.textures.list.len().to_u32()
+    if w.wrap_on(thing) is .Some(wrap) {
+        if (textures.list[wrap.to_u64()].kind == .Fence) == has_holes {
+            to.push(Run { texture: first_texture + wrap, count: figure.model.triangles.len().to_u32(), ..run })
+        }
+        return
+    }
+    let picture = figure.picture_at(thing.skin, time)
+    for layer in figure.layers {
+        let texture = layer.first_texture + picture
+        if layer.strength < 1.0 || (textures.list[texture.to_u64()].kind == .Fence) != has_holes { continue }
+        to.push(Run { texture: first_texture + texture, first: layer.first, count: layer.count, ..run })
+    }
+}

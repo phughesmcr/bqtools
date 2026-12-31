@@ -67,6 +67,33 @@ let renderer = render.Renderer.new(next)
 
 A `World` and a `Scene` don't say how they get drawn. `Renderer.list` fills a `Listing` for other renderers, without any pixels: which triangles can be in sight, where each door and monster is, how bright the light styles are, and what can be looked through, from the back to the front.
 
+### Shadows of moving lights
+
+`Renderer.list_shadows` fills a `ShadowListing` for the light of explosions, rockets and shots. Nothing draws it yet, and `draw` lights through walls as before. It needs no graphics card, so tests can ask whether it's right.
+
+A light sees what's in its way as up to six square pictures, one for each side, and they all lie in one texture. A `ShadowRoom` says how much there is for them:
+
+```text
+let room = render.ShadowRoom { lights: 2, sides: 12 }       // at most 4 and 24, and 512 texels a side
+let shadows = render.ShadowListing.new()                    // keep it: it knows the last frame
+renderer.list_shadows(world, scene, size, room, mut shadows)
+for i in 0..shadows.sides.len() {
+    let picture = shadows.sides[i]
+    let runs = shadows.runs[picture.first_run..][..picture.run_count]
+    // Draw each run into room.area_of(i), as seen with picture.side.view(shadows.bodies[run.body].view).
+}
+```
+
+- **Which lights:** those with a `number` that are bright and light up much of the picture. A light keeps its place until another one is half as important again. Its shadows come and go within a quarter of a second, which is their `strength`. One within 32 units of the eye has none, as they would lie behind what you see.
+- **Which sides:** those where the light shines on something that can be in the picture.
+- **What's in the way:** walls and the sky by the faces that turn towards the light, fences too but with their holes, and models from both sides. Liquids, glass, sprites and what glows let light through, and so does the light's `carrier`.
+- **What a light can light** is in `shadows.reaches`, for lights without shadows too. It goes by the level's visibility table, so most light stays on its own side of a wall.
+- **What stays:** a light that doesn't move keeps its walls, and `level_turn` stays the same while all of them do.
+
+To look a place up, `room.texel_of(way)` says on which side and texel it is, for the way from the light to there. For something that has turned, `Body.level_axes` turns that way back into the level's.
+
+A few of id's levels have rock with no face on it, and light gets through there. In 152 million lines from a light to a place, over the 68 levels of the rerelease, that was 1 in 5000 of those that a wall blocks.
+
 ## Textures
 
 Every pixel shows the texel in its middle, so a wall that you stand close to is made of sharp squares, as in Quake's own renderer. A texture has eight sizes, each half as wide as the one before, and each pixel takes the one that comes nearest to one texel for it.

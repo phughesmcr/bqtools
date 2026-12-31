@@ -1,0 +1,212 @@
+/// The shadows of a frame, as lists for somebody who draws them: which lights cast any, which of their sides are
+/// needed, where the picture of each lies in one texture, and what has to be drawn into it.
+///
+/// The three renderers have the same work here, and only one of them can be tested without a graphics card, so all that
+/// has to be decided is decided here. What's drawn into a side comes as `Run` and `Body`, as in `Listing`, so whoever
+/// draws one of those can draw these too: only the eye is another one.
+namespace render
+
+/// What to draw for the shadows of one scene. It belongs to one world and one eye, and it should be filled for each
+/// frame, as it knows what was in the last one.
+pub struct ShadowListing {
+    /// The lights that cast shadows.
+    pub lights: Vec<ShadowLight> = []
+    /// The sides to draw, each into the area of the texture that has its number as its slot. There are never more than
+    /// the room has.
+    pub sides: Vec<ShadowSide> = []
+    pub runs: Vec<Run> = []
+    /// What each light sees to the east of the level and of all things in its way. `Side.view` turns that.
+    pub bodies: Vec<Body> = []
+    /// Triangles of the level's own faces, as in `Listing`. They stay the same as long as no light with shadows moves,
+    /// and `level_turn` goes up when they change.
+    pub level_corners: Vec<u32> = []
+    pub level_turn: u64 = 0
+    /// The same for doors and all else that can move, new for each frame.
+    pub corners: Vec<u32> = []
+    /// What each light of the scene can light, in the same order. That's for all of them, also for those without
+    /// shadows. There can be more at the end, from earlier frames.
+    pub reaches: Vec<Reach> = []
+    priv choice: Choice = Choice {}
+    /// The walls in the way of each light in `choice`, at the same place.
+    priv walls: [Walls; 4] = [Walls {}, Walls {}, Walls {}, Walls {}]
+    priv room: Option<ShadowRoom> = .None
+    priv candidates: Vec<Candidate> = []
+    priv shown: Vec<u32> = []
+    priv stands: Vec<Stand> = []
+    priv shades: Vec<Shade> = []
+    priv blockers: Vec<Blocker> = []
+    priv ahead: Vec<bsp.Child> = []
+}
+
+/// An empty one, for `Renderer.list_shadows` to fill.
+pub fn ShadowListing.new() -> ShadowListing { ShadowListing {} }
+
+/// A light that casts shadows.
+@derive(Copy)
+pub struct ShadowLight {
+    /// Its number in the scene's list.
+    pub light: u32
+    /// How much of its shadows shows, from 0 to 1. At 0.5 a place in its shadow still gets half of its light.
+    pub strength: f32
+    /// Where the picture of each side is, by the number of the side. One that has none shows nothing that matters, and
+    /// everything there is lit.
+    pub slots: [Option<Slot>; 6] = [.None; 6]
+}
+
+/// A picture to draw: how far things are from a light on one of its sides.
+@derive(Copy)
+pub struct ShadowSide {
+    /// The number of the light in `ShadowListing.lights`.
+    pub light: u32
+    pub side: Side
+    /// What to draw: the number of the first run, how many there are, and how many of those have no holes. These come
+    /// first, and nobody needs to look at their textures.
+    pub first_run: u32
+    pub run_count: u32
+    pub solid_count: u32
+}
+
+/// Lists the shadows of a scene in a picture of this size. `to` should be the one that was filled for the last frame of
+/// the same world, or a new one.
+///
+/// Only a light with a `number` can cast any. What can be seen through casts none, and so do sprites, what glows and
+/// what the player holds.
+pub fn Renderer.list_shadows(
+    mut r: Renderer, world: World, scene: Scene, size: Size, room: ShadowRoom, mut to: ShadowListing
+) {
+    to.start(room)
+    let eye = View.new(scene.camera, size)
+    if !eye.is_sound() || world.level.models.is_empty() { return }
+    look_from_lights(mut to.reaches, world, scene.lights)
+    r.sight.look_from(world, leaf_at(world.level, eye.start()))
+    to.add_stands(world, scene)
+    to.choose(world, scene, eye, r.sight, room)
+    to.keep_walls(world, scene, room)
+    for i in 0..to.walls.len() {
+        if to.choice.casters[i] is .Some(caster) { to.add_light(world, scene, room, caster, i) }
+    }
+}
+
+/// Forgets the last frame, but for what can stay.
+priv fn ShadowListing.start(mut l: ShadowListing, room: ShadowRoom) {
+    l.lights.clear()
+    l.sides.clear()
+    l.runs.clear()
+    l.bodies.clear()
+    l.corners.clear()
+    l.candidates.clear()
+    l.shown.clear()
+    l.stands.clear()
+    // The edges of a picture depend on its size, and what shows on them too.
+    if l.room is .Some(last) && last.texels != room.texels { for walls in mut l.walls { walls = Walls {} } }
+    l.room = .Some(room)
+}
+
+/// Finds the lights that cast shadows in this frame.
+priv fn ShadowListing.choose(
+    mut l: ShadowListing, world: World, scene: Scene, eye: View, sight: Sight, room: ShadowRoom
+) {
+    for i in 0..scene.lights.len() {
+        let light = scene.lights[i]
+        let .Some(number) = light.number else { continue }
+        let sides = l.reaches[i].sides_seen(world, eye, sight, room.spread())
+        for stand in l.stands {
+            // Models get their light in another way, and no shadows on them.
+            let is_lit = scene.things[stand.thing.to_u64()].shape is .Brushes(_)
+            if !is_lit || !eye.may_show(stand.room.low, stand.room.high) { continue }
+            if l.reaches[i].may_light(world, stand.room) {
+                sides.add(SideSet.showing(stand.room.moved(light.place.scale(-1.0)), room.spread()))
+            }
+        }
+        if sides.is_empty() { continue }
+        l.shown.push(number)
+        let importance = eye.importance_of(light)
+        if importance > 0.0 { l.candidates.push(Candidate { light: i.to_u32(), number, importance, sides }) }
+    }
+    l.choice.choose(mut l.candidates, l.shown, room, scene.time)
+}
+
+/// Finds the walls that are in the way of the lights with shadows, and lists them anew if any aren't there.
+priv fn ShadowListing.keep_walls(mut l: ShadowListing, world: World, scene: Scene, room: ShadowRoom) {
+    let is_stale = false
+    for i in 0..l.walls.len() {
+        let .Some(caster) = l.choice.casters[i] else { continue }
+        let light = scene.lights[caster.light.to_u64()]
+        l.walls[i].find(world, light, room.view_from(light.place), room.spread(), mut l.ahead)
+        is_stale = is_stale || l.walls[i].corners is .None
+    }
+    if !is_stale { return }
+    l.level_turn += 1
+    l.level_corners.clear()
+    for i in 0..l.walls.len() {
+        if l.choice.casters[i] is .Some(_) {
+            l.walls[i].add_corners(world.stock(.Level), mut l.level_corners)
+        } else {
+            l.walls[i].corners = .None
+        }
+    }
+}
+
+/// Lists a light that casts shadows, and what has to be drawn for each of its sides. `place` is where it is in
+/// `choice`.
+priv fn ShadowListing.add_light(
+    mut l: ShadowListing, world: World, scene: Scene, room: ShadowRoom, caster: Caster, place: u64
+) {
+    let light = scene.lights[caster.light.to_u64()]
+    let east = room.view_from(light.place)
+    let level = l.bodies.len().to_u32()
+    l.bodies.push(Body { view: east.clone() })
+    l.add_shades(world, scene, room, caster, east)
+    let own = ShadowLight { light: caster.light, strength: caster.strength.to_f32() }
+    let walls = l.walls[place].corners ?? [[Bunch {}; 2]; 6]
+    for i in 0..WAYS {
+        let side = Side.of(i)
+        if !caster.sides.contains(side) { continue }
+        own.slots[i] = .Some(Slot(l.sides.len()))
+        let picture = ShadowSide {
+            light: l.lights.len().to_u32(), side, first_run: l.runs.len().to_u32(), run_count: 0, solid_count: 0
+        }
+        for n in 0..2 {
+            let has_holes = n == 1
+            let kind: Kind = if has_holes { .Fence } else { .Wall }
+            let Bunch { first, count } = walls[i][n]
+            if count > 0 { l.runs.push(Run { what: .Level(kind), body: level, first, count }) }
+            for shade in l.shades {
+                if !shade.sides.contains(side) { continue }
+                let thing = scene.things[shade.thing.to_u64()]
+                match thing.shape {
+                    .Brushes(shape) => {
+                        let .Some((half, _)) = world.part(shape) else { continue }
+                        let blockers = l.blockers.view_of()[shade.first..shade.end]
+                        let Bunch { first, count } = world.stock(half).add_corners(
+                            blockers, side, has_holes, mut l.corners
+                        )
+                        if count > 0 { l.runs.push(Run { what: .Faces(kind), body: shade.body, first, count }) }
+                    }
+                    .Model(shape) => {
+                        let (figure, run) = (shape.to_u64(), Run { what: .Model(shape), body: shade.body })
+                        world.add_coats(world.figures[figure], thing, scene.flowed(), run, has_holes, mut l.runs)
+                    }
+                    .Sprite(_) => {}
+                }
+            }
+            picture.run_count = l.runs.len().to_u32() - picture.first_run
+            if !has_holes { picture.solid_count = picture.run_count }
+        }
+        l.sides.push(picture)
+    }
+    l.lights.push(own)
+}
+
+/// Where the axes of the level point for something in it that has moved and turned, if `level` is the body of the level
+/// in the same listing. `Turn.back` then gives a way from a place of the body's as it is in the level, and that's what
+/// `ShadowRoom.texel_of` needs. For all that stands as it was made, they are the usual ones.
+pub fn Body.level_axes(body: Body, level: Body) -> Turn {
+    let View { right, down, forward, .. } = body.view
+    let eye = level.view
+    Turn {
+        x: right.scale(eye.right.x).add(down.scale(eye.down.x)).add(forward.scale(eye.forward.x))
+        y: right.scale(eye.right.y).add(down.scale(eye.down.y)).add(forward.scale(eye.forward.y))
+        z: right.scale(eye.right.z).add(down.scale(eye.down.z)).add(forward.scale(eye.forward.z))
+    }
+}

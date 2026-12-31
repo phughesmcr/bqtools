@@ -1,0 +1,344 @@
+namespace render
+
+/// Whether a triangle is in the way between the light and a place, which are at 0, 0, 0 and at `way`. The triangle
+/// counts as `grown` wider on each side, or as less wide.
+priv fn is_between(corners: [vec.Vec3F64; 3], way: vec.Vec3F64, grown: f64) -> bool {
+    let (a, b, c) = (corners[0], corners[1], corners[2])
+    let normal = b.sub(a).cross(c.sub(a))
+    let size = normal.dot(normal).sqrt()
+    if size == 0.0 { return false }
+    let share = normal.dot(a) / normal.dot(way)
+    if !(share > 0.0 && share < 1.0) { return false }
+    let place = way.scale(share)
+    for (from, to) in [(a, b), (b, c), (c, a)] {
+        let edge = to.sub(from)
+        let inside = edge.cross(place.sub(from)).dot(normal) / size / edge.dot(edge).sqrt()
+        if inside < -grown { return false }
+    }
+    true
+}
+
+/// Whether something that's listed for a light is in the way of a place. `None` if nothing is drawn on that side.
+priv fn ShadowListing.is_dark(
+    l: ShadowListing, world: World, own: ShadowLight, way: vec.Vec3F64, grown: f64
+) -> Option<bool> {
+    let side = Side.towards(way)
+    let picture = l.sides[own.slots[side.index()]?]
+    for run in l.runs.view_of()[picture.first_run.to_u64()..][..picture.run_count.to_u64()] {
+        let list = match run.what {
+            .Level(_) => l.level_corners.view_of()
+            .Faces(_) => l.corners.view_of()
+            _ => continue
+        }
+        let east = l.bodies[run.body.to_u64()].view
+        for i in 0..run.count.to_u64() / 3 {
+            let corners = [vec.point(0.0, 0.0, 0.0); 3]
+            for n in 0..3 {
+                corners[n] = east.way_to(world.corners[list[run.first.to_u64() + i * 3 + n].to_u64()])
+            }
+            if is_between(corners, way, grown) { return .Some(true) }
+        }
+    }
+    .Some(false)
+}
+
+/// Where a line goes into a box that was added to the level, as a share of its length. One that starts inside of it
+/// doesn't.
+priv fn way_into(level: bsp.Level, thing: Thing, start: vec.Vec3F64, end: vec.Vec3F64) -> Option<f64> {
+    let .Brushes(i) = thing.shape else { return .None }
+    let model = level.models[i.to_u64()]
+    let (turn, by) = (Turn.by(thing.angles), 1.0 / thing.scale.to_f64())
+    let origin = vec.Vec3F64.from_vec3(thing.place)
+    let (from, to) = (turn.back(start.sub(origin)).scale(by), turn.back(end.sub(origin)).scale(by))
+    let (first, last) = (0.0f64, 1.0f64)
+    let way = to.sub(from)
+    for (place, along, low, high) in [
+        (from.x, way.x, model.low.x, model.high.x), (from.y, way.y, model.low.y, model.high.y),
+        (from.z, way.z, model.low.z, model.high.z),
+    ] {
+        let (a, b) = ((low.to_f64() - place) / along, (high.to_f64() - place) / along)
+        first = std.f64.max(first, std.f64.min(a, b))
+        last = std.f64.min(last, std.f64.max(a, b))
+    }
+    if first > 0.0 && first < last { .Some(first) } else { .None }
+}
+
+/// How much of a line is open, with the boxes in its way but for one.
+priv fn open_between(world: World, scene: Scene, but: Option<u32>, start: vec.Vec3F64, end: vec.Vec3F64) -> f64 {
+    let open = world.open_way([], start.to_vec3(), end.to_vec3()).to_f64()
+    for i in 0..scene.things.len() {
+        if but == .Some(i.to_u32()) { continue }
+        if way_into(world.level, scene.things[i], start, end) is .Some(share) { open = std.f64.min(open, share) }
+    }
+    open
+}
+
+/// A level with walls, fences and a sky, which can lean, and some boxes in it that can be turned.
+priv fn random_hall(mut t: std.Tape) -> (bsp.Level, vec.Vec3) {
+    let (level, eye) = random_level(mut t)
+    if t.pick(3) == 0 {
+        let (x, y) = (up_to(mut t, 0.5), up_to(mut t, 0.5))
+        level = leaning(level, x, y)
+        eye = leaned(eye, x, y)
+    }
+    level.textures = table_of([Canvas.sized(16, 16, [1; 4]).named(name) for name in ["wall", "{fence", "sky1"]])
+    for info in mut level.tex_infos { info.texture = t.pick(3).to_u32() }
+    add_random_boxes(mut t, mut level)
+    (move level, eye)
+}
+
+/// The boxes of a level, each near a place and turned any way or not at all.
+priv fn random_doors(mut t: std.Tape, level: bsp.Level, near: vec.Vec3) -> Vec<Thing> {
+    [{
+        let turn = if t.pick(3) == 0 { 0.0 } else { 360.0 }
+        Thing {
+            shape: .Brushes(i.to_u32()), place: near.add(random_way(mut t, 60.0))
+            angles: vec.vec3(up_to(mut t, turn), up_to(mut t, turn), up_to(mut t, turn))
+            scale: if t.pick(3) == 0 { t.uint_span(5, 20).to_f32() / 10.0 } else { 1.0 }
+        }
+    } for i in 1..level.models.len()]
+}
+
+/// How far beside the edge of a face a line can go past it and still count as if it met it, or the other way round.
+/// Only a line along an edge comes so near, and rounding decides that one.
+priv const ROUNDING: f64 = 0.001
+
+test "what a ray says is dark is dark in the lists too, and nothing else" (seed: u64) provide { std.tasks.PoolTasks } {
+    verify.property(seed: spread(seed), trials: 60) { mut t =>
+        let (level, eye) = random_hall(mut t)
+        let world = world_of(move level)
+        let r = Renderer.new(world)
+        let to = ShadowListing.new()
+        let room = ShadowRoom { texels: SideTexels(1 << t.uint_span(6, 11)) }
+        for n in 0..4 {
+            let things = random_doors(mut t, world.level, eye)
+            let place = eye.add(random_way(mut t, 90.0))
+            if !world.is_empty_at(place) { continue }
+            let carrier: Option<u32> = if t.pick(3) == 0 { .Some(0) } else { .None }
+            let light = DynamicLight { place, radius: 250.0, colour: [1.0; 3], number: .Some(7), carrier }
+            let scene = Scene { camera: random_camera(mut t, eye), time: n.to_f64(), things, lights: [light] }
+            r.list_shadows(world, scene, SMALL, room, mut to)
+            let view = View.new(scene.camera, SMALL)
+            let start = vec.Vec3F64.from_vec3(place)
+            for _ in 0..40 {
+                // Any place in the picture.
+                let across = view.right.scale(up_to(mut t, 0.999).to_f64() * view.middle_x / view.pixels_x)
+                let down = view.down.scale(up_to(mut t, 0.999).to_f64() * view.middle_y / view.pixels_y)
+                let end = view.eye.add(view.forward.add(across).add(down).scale(1000.0))
+                let seen = open_between(world, scene, .None, view.eye, end) - 0.00001
+                let spot = view.eye.add(end.sub(view.eye).scale(seen))
+                let way = spot.sub(start)
+                if seen <= 0.0 || way.dot(way) > 240.0 * 240.0 { continue }
+                let is_open = open_between(world, scene, carrier, start, spot) >= 1.0
+                let dark: Option<bool> = if to.lights.is_empty() { .None } else {
+                    to.is_dark(world, to.lights[0], way, if is_open { -ROUNDING } else { ROUNDING })
+                }
+                if is_open {
+                    // What the light shines on has a picture, as it's what you see.
+                    assert dark == .Some(false) || light.is_at_eye(view)
+                } else { assert dark != .Some(false) }
+            }
+        }
+        true
+    }
+}
+
+/// Whether a light is so near to the eye that it casts no shadows.
+priv fn DynamicLight.is_at_eye(light: DynamicLight, view: View) -> bool {
+    let way = vec.Vec3F64.from_vec3(light.place).sub(view.eye)
+    way.dot(way) <= AT_EYE * AT_EYE
+}
+
+/// The triangles for a side of the first light, by the numbers of their corners.
+priv fn ShadowListing.walls_to(l: ShadowListing, side: Side) -> Vec<u32> {
+    let corners: Vec<u32> = []
+    if l.lights.is_empty() { return corners }
+    let .Some(slot) = l.lights[0].slots[side.index()] else { return corners }
+    let picture = l.sides[slot]
+    for run in l.runs.view_of()[picture.first_run.to_u64()..][..picture.run_count.to_u64()] {
+        if run.what is .Level(_) {
+            corners.append_copy(l.level_corners.slice(run.first.to_u64(), (run.first + run.count).to_u64()))
+        }
+    }
+    corners
+}
+
+test "lists that stay are the same as new ones, and the walls stay while the light does" (seed: u64)
+provide { std.tasks.PoolTasks } {
+    verify.property(seed: spread(seed), trials: 30) { mut t =>
+        let (level, eye) = random_hall(mut t)
+        let world = world_of(move level)
+        let r = Renderer.new(world)
+        let to = ShadowListing.new()
+        let light = DynamicLight { place: eye, radius: 250.0, colour: [1.0; 3], number: .Some(1) }
+        for n in 0..8 {
+            let turn = to.level_turn
+            let moves = n > 0 && t.pick(3) == 0
+            if moves { light.place = eye.add(random_way(mut t, 30.0)) }
+            // It flickers, and the camera turns, but that's no reason to list the walls again.
+            light.radius = 200.0 + t.pick(50).to_f32()
+            let camera = random_camera(mut t, eye.add(vec.vec3(0.0, 0.0, -20.0)))
+            let scene = Scene {
+                camera, time: n.to_f64(), things: random_doors(mut t, world.level, eye), lights: [light]
+            }
+            r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+            let anew = ShadowListing.new()
+            r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut anew)
+            assert to.lights.len() == anew.lights.len() && to.sides.len() == anew.sides.len()
+            assert to.corners == anew.corners && to.runs.len() == anew.runs.len()
+            for i in 0..WAYS { assert to.walls_to(Side.of(i)) == anew.walls_to(Side.of(i)) }
+            assert to.level_turn == turn || moves || turn == 0
+        }
+        true
+    }
+}
+
+/// A hall of five cells by three, seen from its west end, and a light in the middle.
+priv fn lit_hall(cast: Cast) -> (World, Scene) needs { std.tasks.Tasks } {
+    let level = level_of([[".....", ".....", "....."]])
+    let world = world_with(level, [], cast)
+    let light = DynamicLight { place: vec.vec3(160.0, 96.0, 32.0), radius: 300.0, colour: [1.0; 3], number: .Some(1) }
+    let camera = Camera { eye: vec.vec3(8.0, 96.0, 32.0), angles: vec.ZERO }
+    (move world, Scene { camera, lights: [light] })
+}
+
+/// How many runs of models there are, for all sides.
+priv fn models_in(world: World, scene: Scene) -> u64 {
+    let (r, to) = (Renderer.new(world), ShadowListing.new())
+    r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+    assert to.lights.len() == 1
+    [run for run in to.runs if run.what is .Model(_)].len()
+}
+
+test "a model casts a shadow, but for one that brings the light, shines, is held or can be seen through" (seed: u64)
+provide { std.tasks.PoolTasks } {
+    verify.property(seed: spread(seed), trials: 5) { mut t =>
+        let figure = random_figure(mut t)
+        figure.paint = .Solid
+        let (world, scene) = lit_hall(Cast { figures: [move figure] })
+        let thing = Thing { shape: .Model(0), place: vec.vec3(260.0, 96.0, 32.0), scale: 0.05 }
+        let fit = world.figures[0].fit(.None)
+        scene.things = [thing.clone()]
+        assert models_in(world, scene) > 0
+        scene.lights[0].carrier = .Some(0)
+        assert models_in(world, scene) == 0
+        scene.lights[0].carrier = .Some(1)
+        assert models_in(world, scene) > 0
+        for other in [
+            Thing { glows: true, ..thing.clone() }, Thing { is_held: true, ..thing.clone() },
+            Thing { adds: true, ..thing.clone() }, Thing { strength: .Some(0.5), ..thing.clone() },
+            Thing { shape: .Model(9), ..thing.clone() }, Thing { place: vec.vec3(9000.0, 0.0, 0.0), ..thing.clone() },
+            Thing { place: vec.vec3(std.f32.NAN, 0.0, 0.0), ..thing.clone() }, Thing { scale: 0.0, ..thing.clone() },
+            // One around the light would leave nothing of it.
+            Thing { place: scene.lights[0].place.sub(fit.low.add(fit.high).scale(0.5)), scale: 1.0, ..thing.clone() },
+        ] {
+            scene.things = [other.clone()]
+            assert models_in(world, scene) == 0
+        }
+        true
+    }
+}
+
+test "what has holes is drawn after what has none" provide { std.tasks.PoolTasks } {
+    let level = level_of([[".....", ".....", "....."]])
+    level.textures = table_of([Canvas.sized(16, 16, [1; 4]).named(name) for name in ["wall", "{fence", "*water"]])
+    for i in 0..level.tex_infos.len() { level.tex_infos[i].texture = (i % 3).to_u32() }
+    let world = world_of(move level)
+    let (_, scene) = lit_hall(Cast {})
+    let (r, to) = (Renderer.new(world), ShadowListing.new())
+    r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+    let holed = 0u64
+    for picture in to.sides {
+        for i in 0..picture.run_count {
+            let run = to.runs[(picture.first_run + i).to_u64()]
+            // Light goes through water.
+            assert run.what == .Level(if i < picture.solid_count { .Wall } else { .Fence })
+            if i >= picture.solid_count { holed += 1 }
+        }
+    }
+    assert holed > 0
+}
+
+test "a light without a number, or no room, means no shadows, but what it can light is known"
+provide { std.tasks.PoolTasks } {
+    let (world, scene) = lit_hall(Cast {})
+    let (r, to) = (Renderer.new(world), ShadowListing.new())
+    for room in [ShadowRoom { lights: 0 }, ShadowRoom { sides: 0 }] {
+        r.list_shadows(world, scene, SMALL, room, mut to)
+        assert to.lights.is_empty() && to.sides.is_empty() && !to.reaches[0].faces.is_empty()
+    }
+    r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+    assert to.lights.len() == 1 && to.lights[0].strength < 1.0
+    scene.lights[0].number = .None
+    r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+    assert to.lights.is_empty() && to.runs.is_empty() && !to.reaches[0].faces.is_empty()
+}
+
+test "the way to a light from something that was turned is turned back into the level's" (seed: u64)
+provide { std.tasks.PoolTasks } {
+    verify.property(seed: spread(seed), trials: 30) { mut t =>
+        let (level, eye) = random_level(mut t)
+        let box = add_box(mut level, vec.vec3(-20.0, -20.0, -20.0), vec.vec3(20.0, 20.0, 20.0))
+        let world = world_of(move level)
+        let thing = Thing {
+            shape: .Brushes(box), place: eye.add(random_way(mut t, 5.0)), angles: random_way(mut t, 360.0)
+            scale: t.uint_span(5, 20).to_f32() / 10.0
+        }
+        let light = DynamicLight { place: eye.add(random_way(mut t, 90.0)), radius: 500.0, colour: [1.0; 3] }
+        let scene = Scene { camera: random_camera(mut t, eye), things: [thing.clone()], lights: [light] }
+        let listing = Listing.new()
+        let r = Renderer.new(world)
+        r.list(world, scene, SMALL, mut listing)
+        // Whoever draws the thing knows a place on it and the light, both as if it had stayed where it was made.
+        let place = random_way(mut t, 20.0)
+        let body = listing.bodies[1]
+        let own_way = vec.Vec3F64.from_vec3(place.sub(listing.lights[body.first_light.to_u64()].place))
+        let axes = body.level_axes(listing.bodies[0])
+        let way = axes.back(own_way).scale(thing.scale.to_f64())
+        let turn = Turn.by(thing.angles)
+        let own = vec.Vec3F64.from_vec3(place.scale(thing.scale))
+        let there = vec.Vec3F64.from_vec3(thing.place)
+            .add(turn.x.scale(own.x)).add(turn.y.scale(own.y)).add(turn.z.scale(own.z))
+        let off = there.sub(vec.Vec3F64.from_vec3(light.place)).sub(way)
+        assert off.dot(off) < 0.0001
+        true
+    }
+}
+
+/// Lists with no room to allocate: `@budget` stops the test at the first time.
+@budget(max_heap_allocs: 0)
+priv fn list_without_allocating(mut r: Renderer, world: World, scene: Scene, mut to: ShadowListing) {
+    r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+}
+
+test "the lists allocate nothing once there's room for all that's in them" (seed: u64)
+provide { std.tasks.PoolTasks } {
+    verify.property(seed: spread(seed), trials: 20) { mut t =>
+        let (level, eye) = random_hall(mut t)
+        let cast = random_cast(mut t)
+        let world = world_with(level, [], cast)
+        let (r, to) = (Renderer.new(world), ShadowListing.new())
+        let camera = random_camera(mut t, eye)
+        let scene = Scene { camera, things: random_things(mut t, world.level, cast, camera) }
+        for n in 0u32..6 {
+            scene.lights.push(DynamicLight {
+                place: eye.add(random_way(mut t, 60.0)), radius: 250.0, colour: [1.0; 3], number: .Some(n)
+            })
+        }
+        // The lights flicker, and one of them goes to and fro.
+        let other = scene.clone()
+        for light in mut other.lights { light.radius = 240.0 }
+        other.lights[0].place.x += 0.01
+        for time in 0..8 {
+            scene.time = time.to_f64()
+            other.time = time.to_f64() + 0.5
+            r.list_shadows(world, scene, SMALL, ShadowRoom {}, mut to)
+            r.list_shadows(world, other, SMALL, ShadowRoom {}, mut to)
+        }
+        for _ in 0..2 {
+            list_without_allocating(mut r, world, scene, mut to)
+            list_without_allocating(mut r, world, other, mut to)
+        }
+        true
+    }
+}
