@@ -1,0 +1,129 @@
+/// What the lights see of all that's in their way. The pixels of a picture look there whether a light gets to them.
+namespace metal
+
+/// The pictures of all sides of all lights, in one texture, and what draws them.
+linear struct Shadows {
+    priv texture: Held
+    priv size: render.Size
+    /// By their place in `BLOCKER_SHAPES`.
+    priv pipelines: Vec<Held>
+    /// The corners of the level's faces, or none yet, and which of them those are, as the listing counts them.
+    priv level: Option<Held> = .None
+    priv level_turn: u64 = 0
+    /// The work of drawing them, if the picture on its way needs that. It's done just before the picture, as textures
+    /// may still lack texels until then.
+    priv commands: Option<Held> = .None
+}
+
+/// What draws faces and models, and those that have holes. The names are those of the shaders.
+priv const BLOCKER_SHAPES: [(str, Option<str>); 4] = [
+    ("blocking_face", .None), ("blocking_face", .Some("blocking_holes"))
+    ("blocking_skin", .None), ("blocking_skin", .Some("blocking_holes"))
+]
+
+/// Gets it ready. It takes no memory to speak of until something casts a shadow.
+fn Shadows.new(device: Held, library: Held) -> Shadows needs { System } fails { drawcalls.Error } {
+    let pipelines: Vec<Held> = Vec.new()
+    errdefer release_all(move pipelines)
+    for (vertex, fragment) in BLOCKER_SHAPES { pipelines.push(new_blocker(device, library, vertex, fragment)?) }
+    Shadows { texture: new_shadow_texture(device, SMALLEST)?, size: SMALLEST, pipelines: move pipelines }
+}
+
+/// Metal has no empty textures.
+priv const SMALLEST: render.Size = render.Size { width: 1, height: 1 }
+
+priv fn new_shadow_texture(device: Held, size: render.Size) -> Held needs { System } fails { drawcalls.Error } {
+    new_texture(device, DEPTH, size.width, size.height, TO_READ + TO_DRAW_ON, ONLY_ON_CARD)?
+}
+
+fn Shadows.release(move s: Shadows) needs { System } {
+    let Shadows { texture, pipelines, level, commands, .. } = move s
+    release_any(move commands)
+    release_any(move level)
+    release_all(move pipelines)
+    texture.release()
+}
+
+/// Has the card start to draw them, if it has to. What's committed after this waits for them.
+fn Shadows.commit(mut s: Shadows) needs { System } {
+    if s.commands is .Some(commands) { System.commit(commands.object) }
+    s.forget()
+}
+
+/// Has it draw none.
+fn Shadows.forget(mut s: Shadows) needs { System } { release_any(s.commands.take()) }
+
+/// Has room for these pictures, and for the corners of the level.
+priv fn Shadows.fit(mut s: Shadows, device: Held, listing: render.ShadowListing, room: render.ShadowRoom)
+    needs { System } fails { drawcalls.Error }
+{
+    let size = room.size()
+    if s.size != size {
+        std.mem.replace(mut s.texture, new_shadow_texture(device, size)?).release()
+        s.size = size
+    }
+    if s.level_turn != listing.level_turn || s.level.is_none() {
+        put(mut s.level, new_list(device, listing.level_corners)?)
+        s.level_turn = listing.level_turn
+    }
+}
+
+/// Draws what the lights of a listing see, before the picture that's on its way.
+fn Card.draw_shadows(mut c: Card, listing: render.Listing, room: render.ShadowRoom)
+    needs { System } fails { drawcalls.Error }
+{
+    let shadows = listing.shadows
+    c.shadows.fit(c.device, shadows, room)?
+    let corners = new_list(c.device, shadows.corners)?
+    defer Held.release(move corners)
+    let (bends, starts) = drawcalls.bends_of(shadows.bodies)
+    let bent = new_list_of_floats(c.device, bends)?
+    defer Held.release(move bent)
+    let shown = new_list_of_shown(c.device, listing)?
+    defer Held.release(move shown)
+    let .Some(commands) = System.commands(c.queue.object) else { fail .NoRoom }
+    let plan = System.pass_plan(System.pass_class())
+    let depth = System.depth_of(plan)
+    System.set_texture(depth, c.shadows.texture.object)
+    System.set_load(depth, CLEAR)
+    System.set_store(depth, KEEP)
+    System.set_clear_depth(depth, 0.0)
+    let .Some(encoder) = System.encoder(commands, plan) else { fail .NoRoom }
+    let brush = Brush { encoder }
+    for one in c.world { brush.put_list(one.list, one.held) }
+    if c.texels is .Some(texels) { brush.put_list(.Texels, texels) }
+    brush.put_list(.Shown, shown)
+    brush.put_list(.Bends, bent)
+    for i in 0..shadows.sides.len() {
+        let picture = shadows.sides[i]
+        let area = room.area_of(render.Slot(i))
+        brush.use_part(area, area)
+        for n in 0..picture.run_count {
+            let run = shadows.runs[(picture.first_run + n).to_u64()]
+            let holes: u64 = if n < picture.solid_count { 0 } else { 1 }
+            brush.put_eye(drawcalls.eye_for_shadow(listing, picture.side, run))
+            let call = drawcalls.DrawCall.from_run(run)
+            match call.source {
+                .Level => {
+                    brush.use(c.shadows.pipelines[holes], c.depths[0])
+                    if c.shadows.level is .Some(level) { brush.draw_listed(level, call.first, call.count) }
+                }
+                .Frame => {
+                    brush.use(c.shadows.pipelines[holes], c.depths[0])
+                    brush.draw_listed(corners, call.first, call.count)
+                }
+                .Figure(figure) => {
+                    brush.use(c.shadows.pipelines[2 + holes], c.depths[0])
+                    let body = run.body.to_u64()
+                    brush.put_pose(drawcalls.pose_of(
+                        shadows.bodies[body], run.texture, c.places[figure.to_u64()], starts[body]
+                    ))
+                    brush.draw(call.first, call.count)
+                }
+                .Own => {}
+            }
+        }
+    }
+    System.end(encoder)
+    put(mut c.shadows.commands, kept(commands))
+}

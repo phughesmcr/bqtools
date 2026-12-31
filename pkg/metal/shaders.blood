@@ -7,7 +7,7 @@ namespace metal
 
 /// All of it, with the lists that it reads.
 priv fn source() -> str {
-    let shaders = std.text.join([COMMON, LIGHT, RELIEFS, FACES, LIQUIDS, SKIES, THINGS, LAST], "\n")
+    let shaders = std.text.join([COMMON, SHADOWS, LIGHT, RELIEFS, FACES, LIQUIDS, SKIES, THINGS, BLOCKERS, LAST], "\n")
     "${declarations()}\n${numbers()}\n$shaders"
 }
 
@@ -236,6 +236,120 @@ priv const COMMON: str = """
     }
     """
 
+/// What gets past all that is in the way of a light, as render/shadows/sides.blood has its sides.
+priv const SHADOWS: str = """
+    // How much of a light gets to a place that is that way from it, along the axes of the level: 1 is all of it, and at
+    // the edge of a shadow it's a part.
+    static float open_way(constant Frame& frame, constant Light& source, float3 way, depth2d<float> shadows) {
+        float3 size = abs(way);
+        float ahead = max(max(size.x, size.y), size.z);
+        uint side;
+        float2 at;
+        if (size.x == ahead) {
+            side = way.x >= 0.0 ? 0 : 2;
+            at = float2(way.x >= 0.0 ? -way.y : way.y, -way.z);
+        } else if (size.y == ahead) {
+            side = way.y >= 0.0 ? 1 : 3;
+            at = float2(way.y >= 0.0 ? way.x : -way.x, -way.z);
+        } else {
+            side = way.z >= 0.0 ? 4 : 5;
+            at = float2(-way.y, way.z >= 0.0 ? way.x : -way.x);
+        }
+        uint slot = source.slots[side];
+        if (slot == 0) return 1.0;
+        float2 corner = float2((slot - 1) % frame.shadow_columns, (slot - 1) / frame.shadow_columns);
+        float2 place = (corner + 0.5) * frame.shadow_texels + at / ahead * frame.shadow_pixels - 0.5;
+        float near = frame.shadow_nearness / ahead;
+        // The mean of 9 texels, and of four such means around the place. That takes 16 texels, and the outer ones count
+        // by how much of them is within reach.
+        float2 low = floor(place);
+        float2 part = place - low;
+        float2 pixel = 1.0 / float2(shadows.get_width(), shadows.get_height());
+        constexpr sampler four(coord::normalized, address::clamp_to_edge, filter::nearest, compare_func::greater_equal);
+        float4 upper_left = shadows.gather_compare(four, low * pixel, near);
+        float4 upper_right = shadows.gather_compare(four, (low + float2(2.0, 0.0)) * pixel, near);
+        float4 lower_left = shadows.gather_compare(four, (low + float2(0.0, 2.0)) * pixel, near);
+        float4 lower_right = shadows.gather_compare(four, (low + 2.0) * pixel, near);
+        // They come as the lower left one, the lower right one, the upper right one and the upper left one.
+        float4 across = float4(1.0 - part.x, 1.0, 1.0, part.x);
+        float first = dot(float4(upper_left.wz, upper_right.wz), across);
+        float second = dot(float4(upper_left.xy, upper_right.xy), across);
+        float third = dot(float4(lower_left.wz, lower_right.wz), across);
+        float fourth = dot(float4(lower_left.xy, lower_right.xy), across);
+        return dot(float4(first, second, third, fourth), float4(1.0 - part.y, 1.0, 1.0, part.y)) / 9.0;
+    }
+
+    // A way as it goes along the axes of the level.
+    static float3 in_level(constant Eye& view, float3 way) {
+        return float3(dot(way, THREE(view.to_east)), dot(way, THREE(view.to_north)), dot(way, THREE(view.to_up)));
+    }
+
+    // How much of a light gets to a pixel of a face, which is that way from the eye.
+    static float share_of(
+        constant Frame& frame, constant Eye& view, const device Face& face, float3 way, constant Light& source,
+        depth2d<float> shadows
+    ) {
+        if (source.caster == 0 || frame.shadow_texels == 0.0) return 1.0;
+        float3 there = in_level(view, THREE(view.eye) + way - THREE(source.place));
+        float3 size = abs(there);
+        float lift = max(max(size.x, size.y), size.z) * frame.shadow_lift;
+        there += normalize(in_level(view, THREE(face.normal))) * lift;
+        return 1.0 - source.strength * (1.0 - open_way(frame, source, there, shadows));
+    }
+    """
+
+/// What casts shadows. Only how near it is to the light counts, and where it has holes.
+priv const BLOCKERS: str = """
+    struct Blocker {
+        float4 at [[position]];
+        float2 texel;
+        uint painting [[flat]];
+    };
+
+    struct BlockerPixel {
+        float2 texel;
+        uint painting [[flat]];
+    };
+
+    // What is nearer than the eye's nearest is cut off, as its depth would be more than 1.
+    static Blocker blocker(constant Eye& view, float3 way, float2 texel, uint painting) {
+        float3 at = float3(dot(way, THREE(view.right)), dot(way, THREE(view.up)), dot(way, THREE(view.forward)));
+        return { float4(at.xy, view.nearness, at.z), texel, painting };
+    }
+
+    vertex Blocker blocking_face(
+        uint i [[vertex_id]], constant Eye& view [[buffer(EYE)]], const device Corner* corners [[buffer(CORNERS)]],
+        const device Face* faces [[buffer(FACES)]], const device uint* shown [[buffer(SHOWN)]]
+    ) {
+        const device Corner& corner = corners[i];
+        return blocker(
+            view, THREE(corner.place) - THREE(view.eye), float2(corner.s, corner.t),
+            shown[view.first_shown + faces[corner.face].texture]
+        );
+    }
+
+    vertex Blocker blocking_skin(
+        uint i [[vertex_id]], constant Eye& view [[buffer(EYE)]], const device uint* vertices [[buffer(VERTICES)]],
+        const device ModelVertex* points [[buffer(MODEL_VERTICES)]], constant Pose& pose [[buffer(POSE)]],
+        const device float* bends [[buffer(BENDS)]]
+    ) {
+        const device ModelVertex& point = points[pose.first_vertex + i];
+        return blocker(
+            view, stance_of(pose, vertices, bends, point.number).place - THREE(view.eye),
+            float2(point.s, point.t) * float2(pose.texels[0], pose.texels[1]), pose.texture
+        );
+    }
+
+    fragment void blocking_holes(
+        BlockerPixel pixel [[stage_in]], const device Painting* paintings [[buffer(PAINTINGS)]],
+        const device uint* texels [[buffer(TEXELS)]]
+    ) {
+        const device Painting& painting = paintings[pixel.painting];
+        float2 place = pixel.texel / float2(painting.width, painting.height);
+        if (sharp_texel(texels, painting.mips[0], place) == HOLE) discard_fragment();
+    }
+    """
+
 /// Where the corners of faces are, and the light on them.
 priv const LIGHT: str = """
     // Where a light shines on a face: the column and the row of the samples that are nearest to it, and what is left
@@ -305,8 +419,8 @@ priv const LIGHT: str = """
 
     // The light at a pixel of a face.
     static float3 light_on(
-        constant Frame& frame, const device Face& face, float2 texel, constant Eye& view, uint4 shining,
-        const device uint* light, constant float* styles, constant Light* lights
+        constant Frame& frame, const device Face& face, float2 texel, float3 way, constant Eye& view, uint4 shining,
+        const device uint* light, constant float* styles, constant Light* lights, depth2d<float> shadows
     ) {
         if (face.lit != 1 && view.has_own_light) return min(view.own_light, 2.0);
         if (face.lit != 2) return float(face.lit);
@@ -331,11 +445,14 @@ priv const LIGHT: str = """
                 if ((shining[n / 32] >> (n % 32) & 1) == 0) continue;
                 constant Light& source = lights[view.first_light + n];
                 float3 own = gleam(source, face);
+                float4 left;
                 for (int i = 0; i < 4; i++) {
                     float2 steps = places[i] - own.xy;
-                    float left = own.z - length(THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y);
-                    samples[i] += THREE(source.colour) * (max(left, 0.0) / 255.0);
+                    left[i] = own.z - length(THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y);
                 }
+                if (!any(left > 0.0)) continue;
+                float much = share_of(frame, view, face, way, source, shadows);
+                for (int i = 0; i < 4; i++) samples[i] += THREE(source.colour) * (max(left[i], 0.0) / 255.0 * much);
             }
             for (int i = 0; i < 4; i++) samples[i] = bounded(frame, max(samples[i], 0.0));
         }
@@ -349,9 +466,9 @@ priv const RELIEFS: str = """
     // Which way the light comes to a pixel of a face: along its texture, up it, and out of the wall. It's as long as
     // the light is bright.
     static float3 lean_on(
-        const device Face& face, float2 texel, constant Eye& view, uint4 shining, const device uint* light,
-        const device uint* ways,
-        constant float* styles, constant Light* lights
+        constant Frame& frame, const device Face& face, float2 texel, float3 way, constant Eye& view, uint4 shining,
+        const device uint* light, const device uint* ways, constant float* styles, constant Light* lights,
+        depth2d<float> shadows
     ) {
         float2 last = float2(face.light_width - 1, face.light_height - 1);
         float2 at = clamp(
@@ -366,26 +483,27 @@ priv const RELIEFS: str = """
             uint first = face.light + style * count;
             for (int i = 0; i < 4; i++) {
                 uint n = first + uint(places[i].y) * face.light_width + uint(places[i].x);
-                float3 way = colour_of(ways[n]) / 128.0 - 1.0;
+                float3 from = colour_of(ways[n]) / 128.0 - 1.0;
                 // What would come from behind the wall comes from straight ahead.
-                if (!(way.z > 0.0)) way = float3(0.0, 0.0, 1.0);
-                leans[i] += way * (dot(measured(light[n]), 1.0) * styles[face.styles[style]]);
+                if (!(from.z > 0.0)) from = float3(0.0, 0.0, 1.0);
+                leans[i] += from * (dot(measured(light[n]), 1.0) * styles[face.styles[style]]);
             }
         }
         for (uint n = 0; any(shining != 0) && n < view.light_count && n < 128; n++) {
             if ((shining[n / 32] >> (n % 32) & 1) == 0) continue;
             constant Light& source = lights[view.first_light + n];
             float much = dot(THREE(source.colour), 1.0) / 255.0;
-            if (!(much > 0.0)) continue;
             float3 own = gleam(source, face);
+            if (!(much > 0.0 && own.z > 0.0)) continue;
+            much *= share_of(frame, view, face, way, source, shadows);
             float above = source.radius - own.z;
             for (int i = 0; i < 4; i++) {
                 float2 steps = places[i] - own.xy;
-                float3 way = THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y;
-                float left = max(own.z - length(way), 0.0);
-                float3 to_source = float3(-dot(way, THREE(face.along_s)), dot(way, THREE(face.along_t)), above);
+                float3 aside = THREE(face.along_column) * steps.x + THREE(face.along_row) * steps.y;
+                float left = max(own.z - length(aside), 0.0);
+                float3 to_source = float3(-dot(aside, THREE(face.along_s)), dot(aside, THREE(face.along_t)), above);
                 // The two axes of a texture needn't be at right angles, so this isn't as long as its parts say.
-                leans[i] += to_source * (left * much / sqrt(dot(way, way) + above * above));
+                leans[i] += to_source * (left * much / sqrt(dot(aside, aside) + above * above));
             }
         }
         float2 part = at - low;
@@ -469,15 +587,20 @@ priv const FACES: str = """
     static float4 face_colour(
         Pixel pixel, constant Frame& frame, constant Eye& view, const device Face* faces,
         const device Painting* paintings, const device uint* texels,
-        const device uint* light, const device uint* ways, constant float* styles, constant Light* lights
+        const device uint* light, const device uint* ways, constant float* styles, constant Light* lights,
+        depth2d<float> shadows
     ) {
-        float3 falling = light_on(frame, faces[pixel.number], pixel.texel, view, pixel.shining, light, styles, lights);
+        float3 falling = light_on(
+            frame, faces[pixel.number], pixel.texel, pixel.way, view, pixel.shining, light, styles, lights, shadows
+        );
         const device Painting& painting = paintings[pixel.painting];
         float2 texel = pixel.texel + float2(pixel.slid, 0.0);
         Streak streak = streak_of(frame, painting, texel, level_for(pixel.even, pixel.at.w));
         if (painting.bumps != 0 && faces[pixel.number].has_ways != 0 && !view.has_own_light) {
             const device Face& face = faces[pixel.number];
-            float3 lean = lean_on(face, pixel.texel, view, pixel.shining, light, ways, styles, lights);
+            float3 lean = lean_on(
+                frame, face, pixel.texel, pixel.way, view, pixel.shining, light, ways, styles, lights, shadows
+            );
             float3 to_eye = float3(
                 -dot(pixel.way, THREE(face.along_s)), dot(pixel.way, THREE(face.along_t)),
                 -dot(pixel.way, THREE(face.normal))
@@ -503,9 +626,11 @@ priv const FACES: str = """
         const device Painting* paintings [[buffer(PAINTINGS)]], const device uint* texels [[buffer(TEXELS)]],
         const device uint* light [[buffer(LIGHT)]],
         constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]],
-        const device uint* ways [[buffer(WAYS)]]
+        const device uint* ways [[buffer(WAYS)]], depth2d<float> shadows [[texture(1)]]
     ) {
-        float4 colour = face_colour(pixel, frame, view, faces, paintings, texels, light, ways, styles, lights);
+        float4 colour = face_colour(
+            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows
+        );
         return inked(fogged(colour.rgb, view, pixel.way), view.strength);
     }
 
@@ -517,9 +642,11 @@ priv const FACES: str = """
         const device Painting* paintings [[buffer(PAINTINGS)]], const device uint* texels [[buffer(TEXELS)]],
         const device uint* light [[buffer(LIGHT)]],
         constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]],
-        const device uint* ways [[buffer(WAYS)]]
+        const device uint* ways [[buffer(WAYS)]], depth2d<float> shadows [[texture(1)]]
     ) {
-        float4 colour = face_colour(pixel, frame, view, faces, paintings, texels, light, ways, styles, lights);
+        float4 colour = face_colour(
+            pixel, frame, view, faces, paintings, texels, light, ways, styles, lights, shadows
+        );
         if (colour.a == 0.0) discard_fragment();
         return inked(fogged(colour.rgb, view, pixel.way), view.strength);
     }
@@ -532,13 +659,16 @@ priv const LIQUIDS: str = """
         const device Face* faces [[buffer(FACES)]],
         const device Painting* paintings [[buffer(PAINTINGS)]], const device uint* texels [[buffer(TEXELS)]],
         const device uint* light [[buffer(LIGHT)]],
-        constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]]
+        constant float* styles [[buffer(STYLES)]], constant Light* lights [[buffer(LIGHTS)]],
+        depth2d<float> shadows [[texture(1)]]
     ) {
         const device Painting& painting = paintings[pixel.painting];
         float2 size = float2(painting.width, painting.height);
         float2 across = (pixel.texel + float2(pixel.slid, 0.0)) / size;
         float2 place = across + sin(across.yx + frame.phase) * 0.125;
-        float3 falling = light_on(frame, faces[pixel.number], pixel.texel, view, pixel.shining, light, styles, lights);
+        float3 falling = light_on(
+            frame, faces[pixel.number], pixel.texel, pixel.way, view, pixel.shining, light, styles, lights, shadows
+        );
         float level = level_for(pixel.even, pixel.at.w);
         float3 colour;
         if (frame.is_sharp) colour = colour_of(sharp_texel(texels, painting.mips[nearest_size(level)], place));

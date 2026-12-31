@@ -1,0 +1,178 @@
+/// Whether the shadows of a card are where they should be. The renderer on the processor says that: it draws what each
+/// light sees around it, and whatever isn't in those pictures is in a shadow.
+namespace drawcalls
+
+/// How wide and high such a picture is, and how many degrees it shows. It's a bit more than a sixth of all around.
+priv const SEEN: u64 = 256
+priv const SEEN_FOV: f32 = 100.0
+
+/// How many pixels around a place have to agree. A shadow's edge is about as wide.
+priv const AROUND: i64 = 3
+
+/// What a light sees around it.
+struct Seen { views: Vec<render.View>, pictures: Vec<render.Picture> }
+
+/// Whether all of a light gets to a place, or none. Near an edge nobody says.
+@derive(Copy, Eq)
+enum Gets { All, Nothing, Unsure }
+
+fn Seen.by(light: render.DynamicLight, world: render.World, scene: render.Scene) -> Seen needs { std.tasks.Tasks } {
+    let things = scene.things.clone()
+    things.retain { thing => !thing.glows && !thing.is_held }
+    let seen = Seen { views: [], pictures: [] }
+    let r = render.Renderer.new(world)
+    for (pitch, yaw) in [(0.0f32, 0.0f32), (0.0, 90.0), (0.0, 180.0), (0.0, 270.0), (90.0, 0.0), (-90.0, 0.0)] {
+        let camera = render.Camera { eye: light.place, angles: vec.vec3(pitch, yaw, 0.0), fov: SEEN_FOV }
+        let picture = render.Picture.new(SEEN, SEEN)
+        r.draw(world, render.Scene { camera, things: things.clone(), lights: [], ..scene.clone() }, mut picture)
+        seen.views.push(render.View.new(camera, picture.size()))
+        seen.pictures.push(move picture)
+    }
+    seen
+}
+
+fn Seen.gets(s: Seen, place: vec.Vec3) -> Gets {
+    let best: u64 = 0
+    for i in 1..s.views.len() { if s.views[i].from_eye(place).z > s.views[best].from_eye(place).z { best = i } }
+    let view = s.views[best]
+    let there = view.from_eye(place)
+    // An eye sees nothing that is as near as that, and a light does.
+    if there.z < 4.0 { return .Unsure }
+    let x = (view.middle_x + there.x / there.z * view.pixels_x).to_i64()
+    let y = (view.middle_y + there.y / there.z * view.pixels_y).to_i64()
+    let (open, shut) = (true, true)
+    for down in -AROUND..=AROUND { for right in -AROUND..=AROUND {
+        let far = 1.0 / s.pictures[best].at((x + right).to_u64(), (y + down).to_u64()).nearness.to_f64()
+        open = open && far >= there.z * 0.98 - 0.5
+        shut = shut && far <= there.z * 0.95 - 2.0
+    } }
+    if open { .All } else if shut { .Nothing } else { .Unsure }
+}
+
+/// Compares what a card shows of a level with lights that cast shadows to pictures without a light, and to ones where
+/// it casts no shadow.
+priv fn check_casts(seed: u64, draw: (render.World, Order) -> Vec<u8> fails E) needs { std.tasks.Tasks } fails E {
+    let (lit, dark, wrong): (u64, u64, u64) = (0, 0, 0)
+    let (world, scenes) = hall_stage(mut std.tape.fresh(render.spread(seed)))
+    for scene in scenes {
+        let bare = scene.clone()
+        bare.things.retain { thing => thing.shape is .Brushes(_) }
+        let (all, faces) = (render.Picture.new(WIDTH, HEIGHT), render.Picture.new(WIDTH, HEIGHT))
+        let r = render.Renderer.new(world)
+        r.draw(world, scene, mut all)
+        r.draw(world, bare, mut faces)
+        let view = render.View.new(scene.camera, all.size())
+        let own = draw(world, Order.from_scene(scene))?
+        for n in 0..scene.lights.len() {
+            let (off, plain) = (scene.clone(), scene.clone())
+            off.lights = [light for light in scene.lights if light.number != .Some(n)]
+            plain.lights[n].number = .None
+            let without = draw(world, Order.from_scene(off))?
+            let through = draw(world, Order.from_scene(plain))?
+            let seen = Seen.by(scene.lights[n], world, scene)
+            for y in 0..HEIGHT { for x in 0..WIDTH {
+                // Only faces have shadows on them.
+                let near = all.at(x, y).nearness
+                let at = (y * WIDTH + x) * 4
+                if near != faces.at(x, y).nearness || !differs(without, through, at, 12) { continue }
+                let (right, down) = (x.to_f64() + 0.5 - view.middle_x, y.to_f64() + 0.5 - view.middle_y)
+                let way = view.forward.add(view.right.scale(right / view.pixels_x))
+                    .add(view.down.scale(down / view.pixels_y))
+                match seen.gets(view.eye.add(way.scale(1.0 / near.to_f64())).to_vec3()) {
+                    .All => {
+                        lit += 1
+                        if differs(own, through, at, 4) { wrong += 1 }
+                    }
+                    .Nothing => {
+                        dark += 1
+                        if differs(own, without, at, 4) { wrong += 1 }
+                    }
+                    .Unsure => {}
+                }
+            } }
+        }
+    }
+    assert lit > 5000 && dark > 5000 && wrong * 1000 <= lit + dark
+}
+
+/// A dark hall with two pillars in which nothing but three lights shines, with boxes, a cage and figures around them.
+priv fn hall_stage(mut t: std.Tape) -> (render.World, Vec<render.Scene>) needs { std.tasks.Tasks } {
+    let level = render.level_of([[".....", ".#.#.", ".....", "....."], [".....", ".#.#.", ".....", "....."]])
+    render.add_box(mut level, vec.vec3(-14.0, -10.0, -18.0), vec.vec3(14.0, 10.0, 18.0))
+    let cage = render.add_box(mut level, vec.vec3(-20.0, -20.0, -20.0), vec.vec3(20.0, 20.0, 20.0))
+    let plain = render.Canvas.sized(16, 16, [20; 4])
+    let fence = render.Canvas.new(32, 32) { m, i =>
+        let across = 32u64 >> m
+        if (i % across * 4 / across + i / across * 4 / across) % 2 == 0 { 255 } else { 20 }
+    }
+    level.textures = render.table_of([move plain, fence.named("{cage")])
+    for info in mut level.tex_infos { info.texture = 0 }
+    let first = level.tex_infos.len()
+    for i in 0..6 { level.tex_infos.push(bsp.TexInfo { texture: 1, ..level.tex_infos[i] }) }
+    let faces = level.models[cage.to_u64()].first_face.to_u64()
+    for i in faces..faces + 6 { level.faces[i].tex_info += first.to_u32() }
+    level.light = Vec.filled(4096, 0u8)
+    for face in mut level.faces {
+        face.light = 0
+        face.styles = [0, 255, 255, 255]
+    }
+    let world = render.World.new(move level, render.numbered())
+    let shapes = [render.Shape.Brushes(1), .Brushes(cage), world.add_model(crate(.Solid)), world.add_model(crate(.Holes))]
+    let scenes: Vec<render.Scene> = []
+    for _ in 0..6 {
+        let camera = render.Camera {
+            eye: vec.vec3(20.0 + t.pick(280).to_f32(), 20.0, 30.0 + t.pick(70).to_f32())
+            angles: vec.vec3(t.pick(30).to_f32() - 10.0, 60.0 + t.pick(60).to_f32(), t.pick(20).to_f32())
+        }
+        let scene = render.Scene { camera, shadows: .All(render.ShadowRoom {}), time: t.pick(100).to_f64() }
+        for n in 0..3 {
+            let place = vec.vec3(50.0 + n.to_f32() * 90.0 + t.pick(40).to_f32(), 150.0 + t.pick(80).to_f32(), 0.0)
+            place.z = 20.0 + t.pick(90).to_f32()
+            scene.lights.push(render.DynamicLight { place, radius: 300.0, colour: [0.4; 3], number: .Some(n) })
+            for turn in 0..3 {
+                let way = vec.vec3(t.pick(60).to_f32() - 30.0, turn.to_f32() * 120.0 + t.pick(80).to_f32(), 0.0)
+                let far = vec.Axes.from_angles(way).forward.scale(40.0 + t.pick(30).to_f32())
+                let angles = vec.vec3(t.pick(360).to_f32(), t.pick(360).to_f32(), t.pick(360).to_f32())
+                let scale = 0.5 + t.pick(5).to_f32() / 10.0
+                scene.things.push(render.Thing { shape: shapes[t.pick(4)], place: place.add(far), angles, scale })
+            }
+        }
+        scenes.push(move scene)
+    }
+    (move world, scenes)
+}
+
+/// A model of a crate, and one with holes in it. Every side can be seen from both sides, so no eye sees through more
+/// than a light gets through.
+priv fn crate(paint: models.Paint) -> models.Model {
+    let vertices: Vec<models.Vertex> = []
+    for i in 0u16..8 {
+        vertices.push(models.Vertex { place: [(i & 1) * 200, (i >> 1 & 1) * 200, (i >> 2) * 200], normal: [0, 0, 127] })
+    }
+    let triangles: Vec<models.Triangle> = []
+    for side in [[0u32, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]] {
+        for order in [[0u64, 1, 2], [0, 2, 1], [0, 2, 3], [0, 3, 2]] {
+            let own = models.Triangle { corners: [models.Corner { vertex: 0, s: 0.0, t: 0.0 }; 3] }
+            for n in 0..3 {
+                let i = order[n]
+                let (s, t): (f32, f32) = (if i == 1 || i == 2 { 32.0 } else { 0.0 }, if i > 1 { 32.0 } else { 0.0 })
+                own.corners[n] = models.Corner { vertex: side[i], s, t }
+            }
+            triangles.push(move own)
+        }
+    }
+    let picture: Vec<u8> = [if (i / 8 + i / 256) % 2 == 0 { 255 } else { 20 } for i in 0u64..1024]
+    models.Model {
+        width: 32, height: 32, skins: [models.Skin { first_picture: 0, picture_count: 1, interval: 0.1 }]
+        pictures: [move picture], paint, parts: [models.Part { name: "", first: 0, count: triangles.len().to_u32() }]
+        triangles, frames: [models.Frame { first_pose: 0, pose_count: 1, interval: 0.1 }], frame_info: [], vertices
+        vertex_count: 8, scale: vec.vec3(0.15, 0.1, 0.2), origin: vec.vec3(-15.0, -10.0, -20.0), spins: false
+        trail: .None
+    }
+}
+
+/// Whether two pictures have other colours at a pixel, by more than `leeway`.
+priv fn differs(a: [u8], b: [u8], at: u64, leeway: i64) -> bool {
+    for i in at..at + 3 { if (a[i].to_i64() - b[i].to_i64()).abs() > leeway { return true } }
+    false
+}

@@ -74,6 +74,15 @@ pub struct Frame {
     /// Whether the sky is six pictures, and where they are.
     pub has_box: u32 = 0
     pub sides: [Side; 6] = [Side { start: 0, width: 1, height: 1 }; 6]
+    /// How many texels each side of a light has in the texture for shadows, or 0 if there are none. How many of those
+    /// something fills that is as wide as it's far ahead, and how many sides are in a row.
+    pub shadow_texels: f32 = 0.0
+    pub shadow_pixels: f32 = 1.0
+    pub shadow_columns: u32 = 1
+    /// How far a place on a face is lifted off it before it's looked up, for each unit that it's ahead of the light. And
+    /// what counts as its depth where that is one unit.
+    pub shadow_lift: f32 = 0.0
+    pub shadow_nearness: f32 = 0.0
 }
 
 /// One picture of the sky.
@@ -108,6 +117,10 @@ pub struct Eye {
     /// The light that it has wherever it is, if it brings its own.
     pub has_own_light: u32
     pub own_light: f32
+    /// How a way goes along the axes of the level, for something in it that has moved and turned.
+    pub to_east: [f32; 3] = [1.0, 0.0, 0.0]
+    pub to_north: [f32; 3] = [0.0, 1.0, 0.0]
+    pub to_up: [f32; 3] = [0.0, 0.0, 1.0]
 }
 
 /// A corner of a face.
@@ -180,6 +193,12 @@ pub struct Light {
     pub colour: [f32; 3]
     /// Where the bits start that say which faces it can light, plus 1. With 0 it's all that are near enough.
     pub faces: u32 = 0
+    /// Its number among those that cast shadows, plus 1. With 0 it casts none.
+    pub caster: u32 = 0
+    /// How much its shadows take away, from 0 to 1.
+    pub strength: f32 = 0.0
+    /// Where the picture of each side is, plus 1. With 0 there's none, and everything there is lit.
+    pub slots: [u32; 6] = [0; 6]
 }
 
 /// A model as it is in a picture. Its vertices are at their numbers times `scale`, plus `origin`.
@@ -255,6 +274,13 @@ pub fn frame_for_tone(area: render.Area, waves: [f32]) -> Frame {
     }
 }
 
+/// How many texels a place on a face is lifted off it before it's looked up. A shadow's edge is smoothed over two texels
+/// each way, and with less than that a face would be in its own shadow. With more, light would get in where walls meet.
+priv const LIFTED: f64 = 2.0
+
+/// How much nearer to the light it counts then, for what rounding does.
+priv const NEARER_TO_LIGHT: f64 = 1.0 + 1.0 / 256.0
+
 pub fn frame_of(world: render.World, listing: render.Listing, area: render.Area, anisotropy: u32) -> Frame {
     let mode = listing.mode
     let sides = [Side { start: 0, width: 1, height: 1 }; 6]
@@ -263,7 +289,7 @@ pub fn frame_of(world: render.World, listing: render.Listing, area: render.Area,
             sides[i] = Side { start: box.sides[i].start, width: box.sides[i].width, height: box.sides[i].height }
         }
     }
-    Frame {
+    let frame = Frame {
         width: area.width.to_f32(), height: area.height.to_f32(), left: area.left.to_f32(), top: area.top.to_f32()
         anisotropy: std.num.clamp(anisotropy, 1, 16), is_sharp: bit(mode == render.SHARP),
         blends_near: bit(mode.blends_near), blends_far: bit(mode.blends_far)
@@ -278,6 +304,14 @@ pub fn frame_of(world: render.World, listing: render.Listing, area: render.Area,
         sky_fog: if listing.haze is .Some(haze) { haze.sky } else { 0.0 },
         fog: fog_of(listing), has_box: bit(world.sky is .Some(_)), sides
     }
+    if listing.shadows.room is .Some(room) && !listing.shadows.sides.is_empty() {
+        frame.shadow_texels = room.texels.to_f32()
+        frame.shadow_pixels = room.pixels().to_f32()
+        frame.shadow_columns = render.SIDES_IN_ROW.to_u32()
+        frame.shadow_lift = (LIFTED / room.pixels()).to_f32()
+        frame.shadow_nearness = (render.NEAREST_TO_LIGHT * NEARER_TO_LIGHT).to_f32()
+    }
+    frame
 }
 
 /// What's left of a number without the whole ones in it.
@@ -301,6 +335,7 @@ priv fn eye_of(body: render.Body, listing: render.Listing, run: render.Run) -> E
     let view = body.view
     let (ahead, near) = (view.forward.scale(view.scale), view.limits[4])
     let nearest = near.dist - near.inwards.dot(view.eye)
+    let level = body.level_axes(listing.bodies[0])
     Eye {
         eye: three(view.eye), nearness: (nearest * body.nearer / MAX_NEARER).to_f32(), nearest: nearest.to_f32()
         right: three(view.right.scale(view.scale * view.pixels_x / view.middle_x)),
@@ -313,6 +348,24 @@ priv fn eye_of(body: render.Body, listing: render.Listing, run: render.Run) -> E
         thickness: thickness_of(listing, view.scale / body.nearer),
         fog: if run.overlay == .Covers { fog_of(listing) } else { [0.0; 3] }
         has_own_light: bit(body.own_light is .Some(_)), own_light: body.own_light ?? 0.0
+        to_east: three(level.x.scale(view.scale)), to_north: three(level.y.scale(view.scale))
+        to_up: three(level.z.scale(view.scale))
+    }
+}
+
+/// The eye of a light that looks to one of its sides, for something that may cast a shadow there.
+pub fn eye_for_shadow(listing: render.Listing, side: render.Side, run: render.Run) -> Eye {
+    let body = listing.shadows.bodies[run.body.to_u64()]
+    let view = side.view(body.view)
+    let near = view.limits[4]
+    let nearest = (near.dist - near.inwards.dot(view.eye)).to_f32()
+    Eye {
+        eye: three(view.eye), nearness: nearest, nearest
+        right: three(view.right.scale(view.scale * view.pixels_x / view.middle_x))
+        up: three(view.down.scale(-view.scale * view.pixels_y / view.middle_y))
+        forward: three(view.forward.scale(view.scale)), fineness: 1.0, strength: 1.0
+        first_shown: if body.is_pressed { listing.calm.len().to_u32() } else { 0 }, first_light: 0, light_count: 0
+        thickness: 0.0, fog: [0.0; 3], has_own_light: 0, own_light: 0.0
     }
 }
 
@@ -341,10 +394,18 @@ pub fn lights_of(listing: render.Listing) -> Vec<Light> {
     let in_level = if listing.lit_faces.is_empty() { 0 } else { listing.bodies[0].light_count.to_u64() }
     Vec.from_fn(listing.lights.len()) { i =>
         let render.LocalLight { light, source } = listing.lights[i]
-        Light {
+        let own = Light {
             place: [light.place.x, light.place.y, light.place.z], radius: light.radius, colour: light.colour
             faces: if i < in_level { source * listing.face_words.to_u32() + 1 } else { 0 }
         }
+        for n in 0..listing.shadows.lights.len() {
+            let caster = listing.shadows.lights[n]
+            if caster.light != source { continue }
+            own.caster = n.to_u32() + 1
+            own.strength = caster.strength
+            for side in 0..6 { if caster.slots[side] is .Some(slot) { own.slots[side] = slot.to_u32() + 1 } }
+        }
+        own
     }
 }
 

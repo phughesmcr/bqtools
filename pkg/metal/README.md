@@ -22,6 +22,7 @@ window.bind_external(slot, .MetalTexture, card.picture(), true)
 - **Several views:** with a `card.add` for each, a picture has several views, each in a part of it, for programs of games and for several players at one screen. `finish` gives each part a tone of its own, and what no part covers is black.
 - **Texels:** you bring them between `add` and `finish`, one batch after the other: while `card.next_texel()` is a place, `card.take_texels` takes what `world.textures.next` has from there on. The card keeps them, so [the world needn't](../render/README.md#pictures-that-come-later).
 - **Quality:** `card.set_quality(drawcalls.Quality { samples: 4, anisotropy: 16 })` gives more than `render` has. With several samples in each pixel, edges are smooth. With `anisotropy`, floors and walls seen at a flat angle stay clear far away. The default is 1 for both, and then the two pictures look the same.
+- **Shadows:** if the scene has `shadows: .All(room)`, the card first draws what [each of the lights sees](../render/README.md#shadows-of-moving-lights). Only the first view of a picture that asks for shadows has them. In the others, walls stop the light.
 - **Errors:** no card, no room on it or a shader that it refuses is an `Error` with a `message`. Nothing is half done then, and `renderer.draw` still works, so a game should go on with that.
 - **Waiting:** `finish` waits until the card is done, so a window never gets half a picture. Three pictures take turns, as a window can still show an older one.
 
@@ -31,7 +32,7 @@ window.bind_external(slot, .MetalTexture, card.picture(), true)
 
 Texels, samples of light and faces lie in plain lists, as in `render`, and the shaders do the same steps with them. So the two pictures only differ in some pixels along edges. What can be looked through comes last, from far to near, and then the picture gets its tone: its brightness, its tint, and its waves under water.
 
-The tests draw the same scenes with both and compare them. Without a card they do nothing. `MTL_DEBUG_LAYER=1 blood test pkg/metal` runs them with Metal's own checks.
+The tests draw the same scenes with both and compare them. For shadows, `render` draws what each light sees, and that says which places have to be dark. Without a card they do nothing. `MTL_DEBUG_LAYER=1 blood test pkg/metal` runs them with Metal's own checks.
 
 ## Why the shaders aren't in Blood
 

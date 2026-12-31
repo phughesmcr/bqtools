@@ -30,8 +30,11 @@ pub linear struct Card {
     priv work: Option<Work>
     priv samples: u64 = 1
     priv anisotropy: u32 = 1
-    /// Whether something is on it already.
+    /// Whether something is on it already, and whether one of its views has shadows.
     priv has_parts: bool = false
+    priv has_shadows: bool = false
+    /// What the lights see.
+    priv shadows: Shadows
     /// Where each model starts among those of the world.
     priv places: Vec<drawcalls.Place> = []
     /// Which world and which of its faces those are, as the listing counts them.
@@ -74,8 +77,10 @@ priv fn Card.ready() -> Card needs { System } fails { drawcalls.Error } {
     depths.push(new_depth_test(device, compare: AS_NEAR)?)
     depths.push(new_depth_test(device, compare: NEARER)?)
     depths.push(new_depth_test(device, compare: ANYWHERE, writes: true)?)
+    let shadows = Shadows.new(device, library)?
     Card {
-        device: move device, queue: move queue, library: move library, pipelines: move pipelines, last: move last
+        shadows: move shadows, device: move device, queue: move queue, library: move library,
+        pipelines: move pipelines, last: move last
         blanks: move blanks, depths: move depths, world: Vec.new(), films: Vec.new()
         level: .None, texels: .None, easel: .None, work: .None
     }
@@ -122,10 +127,11 @@ pub fn Card.set_quality(mut c: Card, quality: drawcalls.Quality) needs { System 
 /// Lets go of all that it has.
 pub fn Card.close(move c: Card) needs { System } {
     let Card {
-        device, queue, library, pipelines, last, blanks, depths, world, texels, level, films, easel, work, ..
+        device, queue, library, pipelines, last, blanks, depths, world, texels, level, films, easel, work, shadows, ..
     } = move c
     if move work is .Some(one) { one.stop() }
     if move easel is .Some(one) { one.release() }
+    shadows.release()
     release_lists(move films)
     release_any(move level)
     release_any(move texels)
@@ -154,7 +160,7 @@ pub fn Card.begin(mut c: Card, width: u64, height: u64) needs { System } fails {
 
 /// Draws one view into a part of it. What is outside of `room`, which is a part of it too, is cut off. If the listing
 /// doesn't have the level, what is there already stays behind it. It should be the same listing each time, filled
-/// anew: its turns say what has to be copied again.
+/// anew: its turns say what has to be copied again. Only the first view that has shadows gets them.
 pub fn Card.add(
     mut c: Card, world: render.World, listing: render.Listing, area: render.Area, room: render.Area
 ) needs { System } fails { drawcalls.Error } {
@@ -164,7 +170,12 @@ pub fn Card.add(
     let .Some(shown) = drawcalls.shown_of(area, room, width, height) else { return }
     with_pool() {
         c.take_world(world, listing)?
-        c.paint(brush, world, listing, area, shown)?
+        let is_first = !c.has_shadows
+        if listing.shadows.room is .Some(pictures) && is_first && !listing.shadows.sides.is_empty() {
+            c.draw_shadows(listing, pictures)?
+            c.has_shadows = true
+        }
+        c.paint(brush, world, listing, area, shown, is_first)?
     }?
 }
 
@@ -229,6 +240,7 @@ priv fn Card.complete(mut c: Card, parts: [(render.Tone, render.Area)]) needs { 
     let .Some(work) = c.work.take() else { return }
     let .Some(easel) = c.easel.take() else { return work.stop() }
     defer c.use(move easel)
+    c.shadows.commit()
     easel.finish(move work) { brush =>
         brush.use_plain(c.last)
         for i in 0..areas.len() {
@@ -245,6 +257,8 @@ priv fn Card.complete(mut c: Card, parts: [(render.Tone, render.Area)]) needs { 
 priv fn Card.stop(mut c: Card) needs { System } {
     if c.work.take() is .Some(work) { work.stop() }
     c.has_parts = false
+    c.has_shadows = false
+    c.shadows.forget()
 }
 
 /// Gets something to draw on that is as big as the picture.
@@ -294,14 +308,20 @@ priv fn Card.take_world(mut c: Card, world: render.World, listing: render.Listin
     }
 }
 
+/// Which texture shows in the place of each, for what is calm and then for what is pressed.
+priv fn new_list_of_shown(device: Held, listing: render.Listing) -> Held needs { System } fails { drawcalls.Error } {
+    let textures = listing.calm.clone()
+    textures.append_copy(listing.pressed)
+    new_list(device, textures)?
+}
+
 priv fn Card.paint(
     mut c: Card, brush: Brush, world: render.World, listing: render.Listing, area: render.Area, shown: render.Area
+    has_shadows: bool
 ) needs { System } fails { drawcalls.Error } {
     let own: Vec<Listed> = Vec.new()
     defer release_lists(move own)
-    let textures = listing.calm.clone()
-    textures.append_copy(listing.pressed)
-    own.push(Listed { list: .Shown, held: new_list(c.device, textures)? })
+    own.push(Listed { list: .Shown, held: new_list_of_shown(c.device, listing)? })
     own.push(Listed { list: .Styles, held: new_list_of_floats(c.device, listing.styles)? })
     own.push(Listed { list: .Lights, held: new_list_of_lights(c.device, drawcalls.lights_of(listing))? })
     own.push(Listed { list: .LitFaces, held: new_list(c.device, listing.lit_faces)? })
@@ -324,7 +344,10 @@ priv fn Card.paint(
         brush.draw(0, 3)
     }
     c.has_parts = true
-    brush.put_frame(drawcalls.frame_of(world, listing, area, c.anisotropy))
+    let frame = drawcalls.frame_of(world, listing, area, c.anisotropy)
+    if !has_shadows { frame.shadow_texels = 0.0 }
+    brush.put_frame(frame)
+    brush.use_texture(c.shadows.texture, 1)
     for one in c.world { brush.put_list(one.list, one.held) }
     for one in c.films { brush.put_list(one.list, one.held) }
     for one in own { brush.put_list(one.list, one.held) }
