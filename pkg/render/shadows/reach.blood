@@ -1,0 +1,215 @@
+/// What a light that isn't part of the level can light: only what's near enough, and only what the level's visibility
+/// table says can be seen from where it is. So most of its light stays on its own side of a wall, at no cost for each
+/// pixel.
+namespace render
+
+/// The distance goes up to a multiple of this when faces are looked for. Most lights shrink or flicker, and what was
+/// found for one stays good as long as it's in the same place and reaches no further.
+priv const STEP: f32 = 64.0
+
+/// What one light can light.
+pub struct Reach {
+    /// The faces of the level itself that can get some of its light, by their numbers. A few can be among them that are
+    /// a bit too far away by now, and their light is 0.
+    pub faces: Vec<u32> = []
+    /// The box around each of these.
+    priv rooms: Vec<vec.Bounds> = []
+    /// Whether each face of the level is among them.
+    priv has: Vec<bool>
+    priv light: DynamicLight = UNLIT
+    /// How far away the faces can be that were looked for.
+    priv radius: f32 = 0.0
+    /// The leaf that the light is in, and the table's row for it.
+    priv leaf: Option<u32> = .None
+    priv row: Vec<u8>
+    /// Whether nobody can say what's seen from there.
+    priv sees_all: bool = false
+    /// What is still to do on the way through a tree.
+    priv ahead: Vec<bsp.Child> = []
+}
+
+/// How far away faces are looked for, for a light that reaches so far.
+fn rounded_up(radius: f32) -> f32 { (radius / STEP).ceil() * STEP }
+
+/// No light at all.
+priv const UNLIT: DynamicLight = DynamicLight { place: vec.ZERO, radius: 0.0, colour: [0.0; 3] }
+
+fn Reach.new(world: World) -> Reach {
+    Reach {
+        has: Vec.filled(world.faces.len(), false), row: Vec.filled((world.level.cluster_count() + 7) / 8, 0)
+    }
+}
+
+/// Finds out what this light can light, if that isn't known already.
+fn Reach.look(mut r: Reach, world: World, light: DynamicLight) {
+    let is_known = r.knows(light)
+    r.light = if light.is_sound() { light } else { UNLIT }
+    if is_known { return }
+    for f in r.faces { r.has[f.to_u64()] = false }
+    r.faces.clear()
+    r.rooms.clear()
+    r.radius = rounded_up(r.light.radius)
+    if !(r.radius > 0.0) || world.level.models.is_empty() { return }
+    r.look_from(world.level, leaf_at(world.level, light.place))
+    let (far, stock) = (DynamicLight { radius: r.radius, ..light }, world.stock(.Level))
+    let ahead = std.mem.take(mut r.ahead)
+    if r.sees_all {
+        world.visit_lit(0, far, mut ahead) { f, room => r.add(f, room) }
+    } else {
+        world.level.visit_near(world.level.models[0].root, far, mut ahead) { child =>
+            if child is .Leaf(i) && r.sees(world.level, i) {
+                let leaf = world.level.leaves[i.to_u64()]
+                for f in world.level.marks[leaf.first_mark.to_u64()..][..leaf.mark_count.to_u64()] {
+                    if !r.has[f.to_u64()] && stock.is_lit(f, far) is .Some(room) { r.add(f, room) }
+                }
+            }
+        }
+    }
+    r.ahead = move ahead
+}
+
+/// Whether what was found is as good for this light.
+priv fn Reach.knows(r: Reach, light: DynamicLight) -> bool {
+    light.is_sound() && light.place == r.light.place && light.radius <= r.radius && light.radius > 0.0
+}
+
+priv fn Reach.add(mut r: Reach, f: u32, room: vec.Bounds) {
+    r.has[f.to_u64()] = true
+    r.faces.push(f)
+    r.rooms.push(room)
+}
+
+/// Reads the table's row for a leaf. As with `Sight`, you see everything from inside a wall, and so you do in a level
+/// that nobody has worked this out for.
+priv fn Reach.look_from(mut r: Reach, level: bsp.Level, leaf: u32) {
+    if r.leaf == .Some(leaf) { return }
+    r.leaf = .Some(leaf)
+    let row = level.row(leaf.to_u64())
+    r.sees_all = leaf == 0 || row < 0 || level.visibility.is_empty()
+    if !r.sees_all { bsp.unpack_row(level.visibility, row, mut r.row) }
+}
+
+/// Whether the table says that some of a leaf can be seen from the light.
+fn Reach.sees(r: Reach, level: bsp.Level, leaf: u32) -> bool {
+    let bit = if level.game == .Quake2 {
+        let .Some(cluster) = level.leaves[leaf.to_u64()].cluster else { return false }
+        cluster.to_u64()
+    } else {
+        if leaf == 0 { return false }
+        leaf.to_u64() - 1
+    }
+    bit / 8 < r.row.len() && r.row[bit / 8] & 1u8 << (bit % 8).to_u8() != 0
+}
+
+/// Whether a face of the level itself is among those that it can light.
+pub fn Reach.has_face(r: Reach, f: u32) -> bool { r.has[f.to_u64()] }
+
+/// Whether it can light something in a box, such as a door or a monster.
+pub fn Reach.may_light(mut r: Reach, world: World, room: vec.Bounds) -> bool {
+    if !r.light.reaches(room.low, room.high) || world.level.models.is_empty() { return false }
+    if r.sees_all { return true }
+    r.ahead.clear()
+    r.ahead.push(world.level.models[0].root)
+    while (try r.ahead.pop()) is .Ok(child) {
+        match child {
+            .Leaf(i) => if r.sees(world.level, i) { return true }
+            .Node(i) => {
+                let node = world.level.nodes[i.to_u64()]
+                let plane = world.level.planes[node.plane.to_u64()]
+                let (low, high) = plane.heights_of(room)
+                if high >= 0.0 { r.ahead.push(node.front) }
+                if low <= 0.0 { r.ahead.push(node.back) }
+            }
+        }
+    }
+    false
+}
+
+/// How far the lowest and the highest corner of a box are in front of a plane.
+priv fn bsp.Plane.heights_of(plane: bsp.Plane, box: vec.Bounds) -> (f32, f32) {
+    let middle = height_above(plane, box.middle())
+    let half = box.high.sub(box.low).scale(0.5)
+    let most = half.x * plane.normal.x.abs() + half.y * plane.normal.y.abs() + half.z * plane.normal.z.abs()
+    (middle - most, middle + most)
+}
+
+/// Goes through the tree below `root` as far as a light reaches, and visits its nodes and leaves there.
+priv fn bsp.Level.visit_near(
+    level: bsp.Level, root: bsp.Child, light: DynamicLight, mut ahead: Vec<bsp.Child>, visit: (bsp.Child) -> ()
+) {
+    ahead.clear()
+    ahead.push(root)
+    while (try ahead.pop()) is .Ok(child) {
+        visit(child)
+        let .Node(i) = child else { continue }
+        let node = level.nodes[i.to_u64()]
+        let height = height_above(level.planes[node.plane.to_u64()], light.place)
+        if height > -light.radius { ahead.push(node.front) }
+        if height < light.radius { ahead.push(node.back) }
+    }
+}
+
+/// Visits the faces of a shape made of brushes that turn towards a light and are within its reach, each with the box
+/// around it. The light is in the shape's own terms, as if that had stayed where it was made.
+///
+/// The level and its doors have trees that lead to these faces. One such door can be as large as the level, so that
+/// counts. Something with a level file of its own has none here, and all of its faces get asked.
+fn World.visit_lit(
+    w: World, shape: u32, light: DynamicLight, mut ahead: Vec<bsp.Child>, visit: (u32, vec.Bounds) -> ()
+) {
+    let .Some((half, part)) = w.part(shape) else { return }
+    let stock = w.stock(half)
+    if half == .Level && shape.to_u64() < w.level.models.len() && w.level.models[shape.to_u64()].root is .Node(top) {
+        w.level.visit_near(.Node(top), light, mut ahead) { child =>
+            if child is .Node(i) {
+                let node = w.level.nodes[i.to_u64()]
+                for f in node.first_face..node.first_face + node.face_count {
+                    if stock.is_lit(f, light) is .Some(room) { visit(f, room) }
+                }
+            }
+        }
+        return
+    }
+    for f in part.first_face..part.first_face + part.face_count {
+        if stock.is_lit(f, light) is .Some(room) { visit(f, room) }
+    }
+}
+
+/// The box around a face, if a light is in front of it and near enough.
+fn Stock.is_lit(s: Stock, f: u32, light: DynamicLight) -> Option<vec.Bounds> {
+    let face = s.faces[f.to_u64()]
+    let above = face.normal.dot(vec.Vec3F64.from_vec3(light.place)) - face.dist
+    if !(above > 0.0 && above < light.radius.to_f64()) || face.corner_count == 0 { return .None }
+    let corners = s.corners[face.first_corner.to_u64()..][..face.corner_count.to_u64()]
+    let room = vec.Bounds.around(corners[0], corners[1..])
+    if light.reaches(room.low, room.high) { .Some(room) } else { .None }
+}
+
+/// The sides on which the light shines on some of the level's own faces that can be in the picture. `sight` is what the
+/// eye can see by the level's table.
+fn Reach.sides_seen(r: Reach, world: World, eye: View, sight: Sight, spread: f64) -> SideSet {
+    let (seen, stock) = (SideSet {}, world.stock(.Level))
+    for i in 0..r.faces.len() {
+        let (f, room) = (r.faces[i].to_u64(), r.rooms[i])
+        let face = stock.faces[f]
+        if !sight.faces[f] || !(face.normal.dot(eye.eye) > face.dist) { continue }
+        if !r.light.reaches(room.low, room.high) || !eye.may_show(room.low, room.high) { continue }
+        seen.add(SideSet.showing(room.moved(r.light.place.scale(-1.0)), spread))
+    }
+    seen
+}
+
+/// Finds out for each light of a scene what it can light, in the order in which the scene has them. What's known about
+/// one that has stayed where it was goes along with it, wherever it is in the list now.
+fn look_from_lights(mut reaches: Vec<Reach>, world: World, lights: [DynamicLight]) {
+    while reaches.len() < lights.len() { reaches.push(Reach.new(world)) }
+    for i in 0..lights.len() {
+        for j in i..reaches.len() {
+            if reaches[j].knows(lights[i]) {
+                reaches.swap(i, j)
+                break
+            }
+        }
+        reaches[i].look(world, lights[i])
+    }
+}
