@@ -24,7 +24,7 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 - **A gamepad shakes after a hit, a shot or an explosion.** FTEQW leaves that to a mod. Ironwail goes by how loud a sound is, so a monster's roar shakes it too.
 - **A gamepad's menu button lets another player in.** In FTEQW, `cl_splitscreen` says how many play, and each gamepad gets the next number.
 - **`cl_sbar` is 1**, with the bar below the level as in Quake. FTEQW has 0. Only we have `cl_sbar 3`.
-- **`crosshair` has two marks.** FTEQW has many more. These grow with the window.
+- **`crosshair` has two marks**, and with a number less than 0 any letter of the game's font, as in Ironwail. FTEQW has many more marks. These grow with the window.
 - **`lookstrafe` counts only with `+mlook`**, which needs a key only with `freelook 0`. In FTEQW, `lookstrafe 1` alone means that the mouse never turns you.
 - **`sensitivity` is 3**, as in Quake. FTEQW has 10.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.

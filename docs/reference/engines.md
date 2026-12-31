@@ -593,7 +593,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Mini scoreboard in deathmatch | Yes | Yes | Yes | Yes | Yes | bqtools: not in Hexen II |
 | Scoreboard (+showscores) | Yes | Yes | Yes | Yes | Yes |  |
 | Recent team-say lines above bar | Yes | No | No | No | No | FTEQW `sbar_teamstatus` |
-| Crosshair styles | Yes | Partial | Off | Off | Yes | QSS: one glyph, on/off; bqtools cross or dot. Ironwail cross or dot, `crosshair` 0; DarkPlaces numbered pictures, `crosshair` 0 |
+| Crosshair styles | Yes | Partial | Off | Off | Yes | QSS: one glyph, on/off; bqtools and Ironwail cross, dot or any letter of the game's font. Ironwail `crosshair` 0; DarkPlaces numbered pictures, `crosshair` 0 |
 | Crosshair colour / size / alpha | Yes | Partial | Partial | Yes | Yes | QSS only `scr_crosshairscale`. Ironwail only `scr_crosshairscale`; DarkPlaces `crosshair_color_*`, `crosshair_size` |
 | Custom crosshair image | Yes | No | No | Partial | No | `crosshairimage`. DarkPlaces: replace the `gfx/crosshair1` etc. pictures; no setting for a file |
 | Zoom command (+zoom/togglezoom) | No | No | Yes | No | Yes | bqtools `zoom_fov` 30. FTEQW: only mod-driven viewzoom stat. Ironwail `zoom_fov` 30 |

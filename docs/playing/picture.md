@@ -23,7 +23,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `zoom_fov` | 30 | The same while you look closer with `+zoom` or `togglezoom` |
 | `chase_active` | 0 | 1 looks at you from behind |
 | `chase_back`, `chase_right`, `chase_up` | 100, 0, 16 | Where that camera is |
-| `crosshair` | 1 | 1 is a cross, 2 a dot and 0 nothing |
+| `crosshair` | 1 | 1 is a cross, 2 a dot and 0 nothing. A number less than 0 is a letter of the game's own font, as in Ironwail: -43 is letter 43, a `+` |
 | `crosshaircolor`, `crosshairalpha`, `scr_crosshairscale` | 0xffffff, 1, 1 | Its colour, how solid it is, and its size |
 | `crosshairsize` | 8 | Its size as FTEQW has it: 16 is twice as large, on top of `scr_crosshairscale` |
 | `r_drawviewmodel` | 1 | Your weapon. 0 hides it, and between 0 and 1 you can look through it |
