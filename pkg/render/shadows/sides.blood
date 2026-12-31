@@ -1,0 +1,198 @@
+/// The sides that a light looks to, and where what it sees there lies in the one texture that all shadows share.
+///
+/// A light sees what's in its way as six square pictures, one along each axis of the level and each way. A place is lit
+/// if nothing in the picture on its side is nearer to the light. Every renderer has to put a place on the same side and
+/// on the same texel when it draws such a picture and when it looks something up in it, so both are here, and the tests
+/// can ask them without a graphics card.
+namespace render
+
+/// How many lights can cast shadows at once. Each one that does costs a lookup for every pixel that it reaches.
+pub const MAX_CASTERS: u64 = 4
+
+/// For how many lights somebody wants shadows.
+pub type Casters = u64 where self <= MAX_CASTERS
+
+/// The number that comes closest to what somebody asks for.
+pub fn Casters.closest(count: u64) -> Casters { Casters(std.num.min(count, MAX_CASTERS)) }
+
+/// How many sides can have their pictures in the texture at once: all of those lights'.
+pub const MAX_SIDES: u64 = 24
+
+/// For how many sides there is room. Each has to be drawn, but most lights need only some of theirs.
+pub type Sides = u64 where self <= MAX_SIDES
+
+/// The number that comes closest to what somebody asks for.
+pub fn Sides.closest(count: u64) -> Sides { Sides(std.num.min(count, MAX_SIDES)) }
+
+/// The number of a picture in the texture. There's never one past its end.
+pub type Slot = u64 where self < MAX_SIDES
+
+/// How many texels a picture is wide and high.
+pub type SideTexels = u64 where self >= 64 && self <= 2048
+
+/// How many texels at each edge of a picture show what belongs to the next side, so that a shadow can be blurred there
+/// too.
+pub const SIDE_EDGE: u64 = 3
+
+/// How far ahead of a light something has to be to cast a shadow. An eye sees nothing nearer than 1, but a light that
+/// is as near to a wall as that would shine through it. With less, 24 bits wouldn't tell well what's far away.
+pub const NEAREST_TO_LIGHT: f64 = 0.125
+
+/// How many pictures lie side by side. With 512 texels for each, the texture is 2048 wide, which is the most that
+/// WebGL 2 promises.
+priv const IN_ROW: u64 = 4
+
+/// Which way a light looks: along `x`, `y`, against them, up and down.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Side { East, North, West, South, Up, Down }
+
+/// How many of them there are.
+priv const WAYS: u64 = 6
+
+/// Right, down and ahead in a side's picture, as directions in the level.
+priv fn Side.axes(side: Side) -> (vec.Vec3F64, vec.Vec3F64, vec.Vec3F64) {
+    let (east, north, up) = (vec.point(1.0, 0.0, 0.0), vec.point(0.0, 1.0, 0.0), vec.point(0.0, 0.0, 1.0))
+    let (west, south, down) = (vec.point(-1.0, 0.0, 0.0), vec.point(0.0, -1.0, 0.0), vec.point(0.0, 0.0, -1.0))
+    match side {
+        .East => (south, down, east)
+        .North => (east, down, north)
+        .West => (north, down, west)
+        .South => (west, down, south)
+        .Up => (south, east, up)
+        .Down => (south, west, down)
+    }
+}
+
+/// The side on which a place is that lies this way from the light.
+pub fn Side.towards(way: vec.Vec3F64) -> Side {
+    let (x, y, z) = (way.x.abs(), way.y.abs(), way.z.abs())
+    if x >= y && x >= z { return if way.x >= 0.0 { .East } else { .West } }
+    if y >= z { return if way.y >= 0.0 { .North } else { .South } }
+    if way.z >= 0.0 { .Up } else { .Down }
+}
+
+/// The room that shadows have.
+@derive(Copy, Eq, Show)
+pub struct ShadowRoom {
+    /// With 0 there are no shadows.
+    pub lights: Casters = 4
+    pub sides: Sides = 24
+    /// With fewer, shadows are softer and less exact, and take less time.
+    pub texels: SideTexels = 512
+}
+
+/// How large the texture has to be. Without any sides it's empty.
+pub fn ShadowRoom.size(room: ShadowRoom) -> Size {
+    let sides: u64 = room.sides
+    Size { width: std.num.min(sides, IN_ROW) * room.texels, height: (sides + IN_ROW - 1) / IN_ROW * room.texels }
+}
+
+/// Where a picture lies in it.
+pub fn ShadowRoom.area_of(room: ShadowRoom, slot: Slot) -> Area {
+    let texels = room.texels
+    Area { left: slot % IN_ROW * texels, top: slot / IN_ROW * texels, width: texels, height: texels }
+}
+
+/// How many texels something fills that is as wide as it is far ahead. That leaves the edges for the next side.
+priv fn ShadowRoom.pixels(room: ShadowRoom) -> f64 { (room.texels / 2 - SIDE_EDGE).to_f64() }
+
+/// How far to the right something in a picture can be, for each unit ahead. It's a bit more than 1.
+fn ShadowRoom.spread(room: ShadowRoom) -> f64 { (room.texels / 2).to_f64() / room.pixels() }
+
+/// Where on its picture a place is, if it lies this way from the light: so many texels from the left and from the top.
+pub fn ShadowRoom.texel_of(room: ShadowRoom, way: vec.Vec3F64) -> (Side, f64, f64) {
+    let side = Side.towards(way)
+    let (right, down, ahead) = side.axes()
+    let (middle, scale) = ((room.texels / 2).to_f64(), room.pixels() / way.dot(ahead))
+    (side, middle + way.dot(right) * scale, middle + way.dot(down) * scale)
+}
+
+/// What a light at that place sees to the east. `Side.view` turns it to the other sides.
+fn ShadowRoom.view_from(room: ShadowRoom, light: vec.Vec3) -> View {
+    let (texels, pixels) = (room.texels, room.pixels())
+    let middle = (texels / 2).to_f64()
+    let (right, down, forward) = Side.East.axes()
+    View {
+        eye: vec.Vec3F64.from_vec3(light), right, down, forward, middle_x: middle, middle_y: middle, pixels_x: pixels,
+        pixels_y: pixels, nearest: NEAREST_TO_LIGHT, limits: [Limit { inwards: forward, dist: 0.0 }; 5]
+        size: Size { width: texels, height: texels },
+    }.with_limits()
+}
+
+/// What a light sees to a side, from what it sees to the east. That can be as something else sees it which has moved
+/// and turned: see `Body.view`.
+pub fn Side.view(side: Side, east: View) -> View {
+    // What the level's own axes are there.
+    let (x, y, z) = (east.forward, east.right.scale(-1.0), east.down.scale(-1.0))
+    let (right, down, forward) = side.axes()
+    View {
+        right: x.scale(right.x).add(y.scale(right.y)).add(z.scale(right.z))
+        down: x.scale(down.x).add(y.scale(down.y)).add(z.scale(down.z))
+        forward: x.scale(forward.x).add(y.scale(forward.y)).add(z.scale(forward.z))
+        ..east.clone()
+    }.with_limits()
+}
+
+/// The same view, with limits that go with where it looks.
+priv fn View.with_limits(move v: View) -> View {
+    let (wide, high) = (v.forward.scale(v.middle_x / v.pixels_x), v.forward.scale(v.middle_y / v.pixels_y))
+    let ahead = Limit.through(v.eye, v.forward.scale(v.scale))
+    v.limits = [
+        Limit.through(v.eye, wide.add(v.right).scale(v.scale)), Limit.through(v.eye, wide.sub(v.right).scale(v.scale)),
+        Limit.through(v.eye, high.add(v.down).scale(v.scale)), Limit.through(v.eye, high.sub(v.down).scale(v.scale)),
+        Limit { dist: ahead.dist + v.nearest, ..ahead },
+    ]
+    v
+}
+
+/// Some sides of a light: whether each is among them, by its number.
+@derive(Copy, Eq, Show)
+struct SideSet { has: [bool; 6] = [false; 6] }
+
+/// Which way a place lies from the light, along the axes of the level, if this is the light's view to the east. It can
+/// be a place in something that has moved and turned, with a view that's relative to that.
+fn View.way_to(east: View, place: vec.Vec3) -> vec.Vec3F64 {
+    let seen = east.from_eye(place)
+    vec.point(seen.z, -seen.x, -seen.y)
+}
+
+/// The sides on whose pictures a box can show, edges and all. The box is given as it lies from the light, along the
+/// axes of the level.
+fn SideSet.showing(box: vec.Bounds, spread: f64) -> SideSet {
+    let (low, high) = (vec.Vec3F64.from_vec3(box.low), vec.Vec3F64.from_vec3(box.high))
+    let set = SideSet {}
+    for i in 0..WAYS {
+        let (right, down, ahead) = Side.of(i).axes()
+        // Where the box is widest, it's as far ahead as it gets.
+        let (_, far) = span(low, high, ahead)
+        let most = far * spread
+        let ((left, end), (top, bottom)) = (span(low, high, right), span(low, high, down))
+        set.has[i] = far > 0.0 && left <= most && end >= -most && top <= most && bottom >= -most
+    }
+    set
+}
+
+/// From where to where a box goes along an axis, or against it.
+priv fn span(low: vec.Vec3F64, high: vec.Vec3F64, axis: vec.Vec3F64) -> (f64, f64) {
+    let (a, b) = (low.dot(axis), high.dot(axis))
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+fn SideSet.add(mut set: SideSet, other: SideSet) { for i in 0..WAYS { set.has[i] = set.has[i] || other.has[i] } }
+
+/// Those that are in both.
+fn SideSet.shared(set: SideSet, other: SideSet) -> SideSet {
+    let both = SideSet {}
+    for i in 0..WAYS { both.has[i] = set.has[i] && other.has[i] }
+    both
+}
+
+fn SideSet.contains(set: SideSet, side: Side) -> bool { set.has[side.index()] }
+
+fn SideSet.count(set: SideSet) -> u64 {
+    let count: u64 = 0
+    for has in set.has { if has { count += 1 } }
+    count
+}
+
+fn SideSet.is_empty(set: SideSet) -> bool { !(set.has.any { has => has }) }

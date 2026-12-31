@@ -22,7 +22,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Constant tables | [progs/op.blood](../../pkg/progs/op.blood) |
 | Contracts: `requires` and `ensures` | [qcvm/machine/calls.blood](../../pkg/qcvm/machine/calls.blood), [qcvm/builtins/random.blood](../../pkg/qcvm/builtins/random.blood) |
 | Safe code that is fast: sizes that let the compiler drop bounds checks, and `defer` | [qcvm/machine/loop.blood](../../pkg/qcvm/machine/loop.blood) |
-| Refinement types: `Places` is a number from 1 to 16, so what takes one has no check to forget | [qcserver/game/players.blood](../../pkg/qcserver/game/players.blood) |
+| Refinement types: `Places` is a number from 1 to 16, so what takes one has no check to forget. A `Slot` is always inside of the texture that shadows share | [qcserver/game/players.blood](../../pkg/qcserver/game/players.blood), [render/shadows/sides.blood](../../pkg/render/shadows/sides.blood) |
 | Budgets: a test that fails if the interpreter allocates | [qcvm/machine/run_tests.blood](../../pkg/qcvm/machine/run_tests.blood) |
 | Model checking: `verify` tries every order in which two tasks can fill and empty their queues, or packets can get lost | [play/session/load_tasks_tests.blood](../../pkg/play/session/load_tasks_tests.blood), [nq/order_tests.blood](../../pkg/nq/order_tests.blood) |
 | Fuzzing: damaged files never crash it | [progs/load_tests.blood](../../pkg/progs/load_tests.blood), [qcserver/world/level_tests.blood](../../pkg/qcserver/world/level_tests.blood) |
