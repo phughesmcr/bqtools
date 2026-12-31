@@ -54,7 +54,7 @@ color 0x40FF40 0x20A0FF
 
 Save, and fire again: the fire is green and blue. The console says how long that took: `effectinfo.txt: read in 0.3 ms, shown 22.4 after the save`.
 
-An effect can have several kinds of particles. Add smoke at the end of the file, under the same name:
+An effect can have several kinds of particles. Add smoke at the end of the file, after an empty line and under the same name:
 
 ```text
 effect TE_EXPLOSION

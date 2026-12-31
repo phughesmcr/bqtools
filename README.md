@@ -44,7 +44,7 @@ sh examples/horde/make.sh
 ./bqplay horde/maps/start.bsp --live examples/horde
 ```
 
-Then change `fire(mut w, me, gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood.
+Then change `fire(mut w, me, gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood. A mod's explosions, smoke and sparks [change the same way](docs/modding/effects.md), and that takes only a text file.
 
 ## Play
 

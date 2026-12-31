@@ -4,19 +4,21 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.4
 
+Explosions, shots and blood have a new look, rockets throw shadows, and fire and lamps glow. Mods show effects of their own, and you can change one while you play. If you host a game with a password and go to another with `game NAME`, please update: the next one was open to everyone.
+
 **For players.**
 
-- The light of rockets, explosions and shots stops at walls, and up to four such lights at once throw shadows: of walls, doors, monsters and items. It went through walls, as in Quake. `r_dynamic_shadows` says how many do, `r_dynamic_shadows 0` has it as it was, and so has [`classic 1`](docs/playing/like-quake.md). If the processor draws the level, two lights have shadows, and only of walls and doors.
-- Fire, explosions, lava, teleporters and lamps glow faintly into what's around them. `r_bloom 2` has them glow more, and `r_bloom 0` not at all, as does [`classic 1`](docs/playing/like-quake.md). It takes a graphics card, and on a phone's web page it's off.
+- Quake has a new look: explosions are fire that turns to smoke, rockets leave smoke that hangs in the air for a second, and blood is drops and red mist. A mod's own effects come before ours. [`cl_particles_quake 1`](docs/playing/picture.md#what-it-shows) brings back the dots.
+- The light of rockets, explosions and shots stops at walls, and up to four such lights at once throw shadows: of walls, doors, monsters and items. It went through walls, as in Quake. `r_dynamic_shadows` says how many do, and `r_dynamic_shadows 0` has it as it was. If the processor draws the level, two lights have shadows, and only of walls and doors.
+- Fire, explosions, lava, teleporters and lamps glow faintly into what's around them. `r_bloom 2` has them glow more, and `r_bloom 0` not at all. It takes a graphics card, and on a phone's web page it's off.
+- Explosions, shots and blood leave marks on walls, also on doors and lifts. They fade after a minute. `cl_decals 0` does without them, and `cl_decals_max` and `cl_decals_time` say how many there are and for how long.
+- Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them. Quake's light stays with a rocket or an explosion whose effect brings none. On a server of FTEQW's you see those that the server's program lets go off, but not what things leave behind them.
+- A mod whose folder has nothing but effects is in the menu, and `-game` takes it.
+- Horde has explosions of its own, with sparks, smoke and stains. Its boilers burst with steam, and what you pick up gleams. The web page has all of that too.
+- [`classic 1`](docs/playing/like-quake.md) also brings back Quake's plain dots, its fireball and light that goes through walls. Nothing leaves marks or glows then. It changed only how the game feels. With it, the picture is that of 0.1.3 with `r_particles 2`, which has the dots plain instead of glowing.
 - On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
-- Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them. Quake's light stays with a rocket or an explosion whose effect brings none. On a server of FTEQW's you see those that the server's program lets go off, but not what things leave behind them.
-- Quake has a new look: explosions are fire that turns to smoke, rockets leave smoke that hangs in the air for a second, and blood is drops and red mist. A mod's own effects come before ours. [`cl_particles_quake 1`](docs/playing/picture.md#what-it-shows) brings back the dots.
-- Horde has explosions of its own, with sparks, smoke and stains. Its boilers burst with steam, and what you pick up gleams. The web page has all of that too.
-- Explosions, shots and blood leave marks on walls, also on doors and lifts. They fade after a minute. `cl_decals 0` does without them, and `cl_decals_max` and `cl_decals_time` say how many there are and for how long.
-- [`classic 1`](docs/playing/like-quake.md) also brings back Quake's plain dots and its fireball, and leaves no marks. It changed only how the game feels. With it, the picture is that of 0.1.3 with `r_particles 2`, which has the dots plain instead of glowing.
-- A mod whose folder has nothing but effects is in the menu, and `-game` takes it.
 - When the processor draws the level, as it usually does on Linux, a picture in it that a mod's program makes anew shows at once.
 
 **For those who host a game.**
@@ -41,7 +43,7 @@ What each version brings, for those who use it. The text of a version is also th
 **For those who write QuakeC.**
 
 - [Change an explosion while you play](docs/modding/effects.md): with `live` or `--live`, a change to `effectinfo.txt`, `particles/NAME.cfg` or a picture of theirs shows with the next effect. A mistake shows in a corner until it's gone, and the game goes on as it was. [All words](docs/reference/effect-files.md) that such a file can have are on one page.
-- `particleeffectnum` takes any name, and [a file of the mod](pkg/scene/README.md#effects-of-a-mod) says what the effect looks like. It knew 12 names, and showed Quake's own particles for them.
+- `particleeffectnum` takes any name, and [a file of the mod](pkg/scene/README.md#effects-of-a-mod) says what the effect looks like. It knew 12 names, and showed Quake's own particles for them. `checkextension` says yes to `FTE_SV_POINTPARTICLES`, so mods such as Arcane Dimensions use effects of their own.
 - In `effectinfo.txt`, `type decal` and the lines that begin with `stain` leave marks on walls. A few [words of our own](pkg/effects/README.md#words-of-our-own) let a particle start late, change over its life, take the light of its place and end softly at a wall, and there are pictures for it that a mod needn't bring.
 - `trailparticles` does something, and so do the fields `traileffectnum` and `emiteffectnum`, or `traileffect` and `emiteffect` in a map.
 - In a program for players, `boxparticles` shows such an effect all over a box, and `particleeffectquery` gives its name.

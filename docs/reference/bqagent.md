@@ -55,7 +55,7 @@ tick 424, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `look` | Lists what's in sight, and how far the player can walk each way |
 | `map` | Draws what the player has seen of the level, from above |
 | `inventory` | Lists weapons, ammunition, keys and powers, and counts kills and secrets |
-| `picture FILE.png` | Writes what the player sees into this file, but not what a mod's own program (`csprogs.dat`) draws. If there is one by that name, it's replaced |
+| `picture FILE.png` | Writes what the player sees into this file, but not what a mod's own program (`csprogs.dat`) draws. The first one in a level doesn't show explosions, smoke or marks from before it, so take one early if you need those. If there's a file by that name, it's replaced |
 | `save NAME` | Keeps the game in memory by this name, until the program ends |
 | `load NAME` | Goes back to that |
 
