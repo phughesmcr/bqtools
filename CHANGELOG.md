@@ -13,6 +13,13 @@ What each version brings, for those who use it. The text of a version is also th
 - Something thinks once in a frame at most, as in Quake. In programs of version 7 and in QuakeWorld's it can think several times.
 - `sv_maxvelocity` is 2000 by default, and was 10000. It still is for programs of version 7.
 - For a frame, a player who steps up something still counts as standing on the floor below, as in Quake. In programs of version 7 it's the step at once.
+- A made-up player walked every level of 16 games and mods and of Brutalist Jam 3 for a minute. All of them run, and [what mods still ask for](pkg/qcserver/README.md#what-mods-still-ask-for) is a short list.
+- A mod can have crosshairs of its own: `crosshair` with a number less than 0 is a letter of the game's font, as in Ironwail. Brutalist Jam 3 has one for each weapon.
+- If you turn the tints down with `gl_cshiftpercent`, Copper and the mods made from it draw their own again. They look for `gl_farclip`, which wasn't there.
+
+**For those who write QuakeC.**
+
+- `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
 
 ## 0.1.4
 

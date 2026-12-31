@@ -109,6 +109,16 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
 - **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so. [Effects of a mod](../netserver/README.md#effects-of-a-mod) reach some of them.
 
+## What mods still ask for
+
+A made-up player walked each level of 16 games and mods and of Brutalist Jam 3, for a minute. Of what they call, only `ex_draw_bounds` isn't there. It draws boxes for whoever looks for a mistake in `mg3`, and without it nothing else changes. The rest is what they ask for and don't get:
+
+- **Solid things that turn in Dimension of the Machine and `mg3`** turn as a picture and stay in the way as they were made: fans, cogwheels and the rings of teleporters. Their program turns them itself and doesn't ask for `DP_SV_ROTATINGBMODEL`. It's the same in Ironwail and QSS. We couldn't see what the re-release's own engine does.
+- **`EX_EXTENDED_EF`** would give the death knight's shots in Dimension of the Machine the glow of a candle. Ironwail doesn't have that glow either. The other two of the re-release's glows work.
+- **`EX_MOVETYPE_GIB`** is refused, and gibs bounce as in Quake.
+- **`DP_SV_POINTPARTICLES`, `DP_GFX_FOG` and `FTE_PART_NAMESPACE_EFFECTINFO`** are refused, and Arcane Dimensions has another way for each. QSS says no to the first too, as mods that hear yes take the engine for DarkPlaces.
+- **`QUAKE_EX`** is refused, as only the re-release's engine is that.
+
 ## Another program while it runs
 
 `server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 1 ms on an M4 Pro for `e1m1`, and up to 7 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`.
