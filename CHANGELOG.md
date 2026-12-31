@@ -11,6 +11,7 @@ What each version brings, for those who use it. The text of a version is also th
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
 - Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them. Quake's light stays with a rocket or an explosion whose effect brings none. On a server of FTEQW's you see those that the server's program lets go off, but not what things leave behind them.
 - Quake has a new look: explosions are fire that turns to smoke, rockets leave smoke that hangs in the air for a second, and blood is drops and red mist. A mod's own effects come before ours. [`cl_particles_quake 1`](docs/playing/picture.md#what-it-shows) brings back the dots.
+- Horde has explosions of its own, with sparks, smoke and stains. Its boilers burst with steam, and what you pick up gleams. The web page has all of that too.
 - Explosions, shots and blood leave marks on walls, also on doors and lifts. They fade after a minute. `cl_decals 0` does without them, and `cl_decals_max` and `cl_decals_time` say how many there are and for how long.
 - [`classic 1`](docs/playing/like-quake.md) also brings back Quake's plain dots and its fireball, and leaves no marks. It changed only how the game feels. With it, the picture is that of 0.1.3 with `r_particles 2`, which has the dots plain instead of glowing.
 - A mod whose folder has nothing but effects is in the menu, and `-game` takes it.
@@ -37,6 +38,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who write QuakeC.**
 
+- [Change an explosion while you play](docs/modding/effects.md): with `live` or `--live`, a change to `effectinfo.txt`, `particles/NAME.cfg` or a picture of theirs shows with the next effect. A mistake shows in a corner until it's gone, and the game goes on as it was. [All words](docs/reference/effect-files.md) that such a file can have are on one page.
 - `particleeffectnum` takes any name, and [a file of the mod](pkg/scene/README.md#effects-of-a-mod) says what the effect looks like. It knew 12 names, and showed Quake's own particles for them.
 - In `effectinfo.txt`, `type decal` and the lines that begin with `stain` leave marks on walls. A few [words of our own](pkg/effects/README.md#words-of-our-own) let a particle start late, change over its life, take the light of its place and end softly at a wall, and there are pictures for it that a mod needn't bring.
 - `trailparticles` does something, and so do the fields `traileffectnum` and `emiteffectnum`, or `traileffect` and `emiteffect` in a map.
@@ -51,6 +53,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 **For those who write games in Blood.**
 
+- `particleeffectnum` and `pointparticles` are there for a game in Blood, and [horde's effects](examples/horde/effects.blood) show how to use them.
 - `bqcc` takes a `for` through all values of an enum, such as `for kind in Kind.values()`.
 
 ## 0.1.3

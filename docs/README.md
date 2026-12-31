@@ -35,6 +35,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 
 - [Make your first mod](modding/first-mod.md): pictures, a map, code and an archive
 - [Change the code while the game runs](modding/live.md): live QuakeC
+- [Change an explosion while you play](modding/effects.md): effects from a text file
 - [Test a mod without a screen](modding/testing.md)
 - [A mod in Blood](modding/in-blood.md)
 - [Move from fteqcc](modding/from-fteqcc.md)

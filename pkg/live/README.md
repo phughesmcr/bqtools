@@ -15,7 +15,7 @@ loop {
 
 A task of its own compiles, so no frame waits for that. [qcc](../qcc/README.md) does it in the same process, and writes no file. [engine](../engine/live.blood) has the game go on with a program, and [qcserver](../qcserver/README.md#another-program-while-it-runs) says what becomes of a level.
 
-Another task watches files that need no compiler, such as [a mod's effects](../scene/README.md#effects-of-a-mod):
+Another task watches files that need no compiler, such as [a mod's effects](../../docs/modding/effects.md):
 
 ```text
 let watching = fork { live.watch_files(lists, saves) }

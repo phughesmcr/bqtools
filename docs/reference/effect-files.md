@@ -67,6 +67,7 @@ If a file has only `TE_EXPLOSION`, all the others stay as they are. An explosion
 | `time MIN MAX` | It lives for so many seconds at most, even if it hasn't faded by then |
 | `rotate MIN MAX SPINMIN SPINMAX` | How far it's turned, and by how much more after each second, in degrees |
 | **`lit`** | It's as bright as the place where it is, as smoke should be. Without this it's as bright in the dark |
+| **`soft`** | It gets narrower beside a wall, so that this doesn't cut it off in a straight line. That's for a few large ones, such as smoke, as it takes more time to work out |
 | **`wait MIN MAX`** | It comes so many seconds after the call |
 | **`later PART COLOUR ALPHA SIZE`** | By this part of its life, from 0 to 1, it has this colour, and so many times the solidity and the size that it would have. There can be several |
 
@@ -133,6 +134,8 @@ Those of a game are on one sheet, `particles/particlefont.tga` or `.png`, of 8 b
 ## Mistakes
 
 A line that makes no sense is left out, and the console names it with its file and number. While [the effects are live](../modding/effects.md), it shows in the corner, and the effects stay as they were until it's gone.
+
+A word in place of a number counts as 0, as in DarkPlaces, and nothing says so: `count forty` shows no particles.
 
 `lightcorona`, `lightcubemapnum` and `forcenearest` are read, and show nothing.
 

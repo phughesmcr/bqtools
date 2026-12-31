@@ -50,6 +50,7 @@ The console says how long it took: `progs.dat: compiled in 5.7 ms, moved in 2.1,
 - **The level goes on where it was**, and [each thing in it](../../pkg/qcserver/README.md#another-program-while-it-runs) with what it was doing. What a spawn function sets counts from the next level on, or after `restart`.
 - **A `csprogs.dat` or a `menu.dat` works the same way.** If a new `csprogs.dat` draws the view and the old one didn't, or the other way round, it starts anew.
 - **A level's own file** needs no game, as in the example. Without `--live`, it takes the `progs.dat` beside it, or the one that `--program` names.
+- **The mod's effects are live too**, and `live` without any code watches them alone: [change an explosion while you play](effects.md).
 - **Nothing is written.** When you're done, compile the program with [bqcc](../reference/bqcc.md).
 - **Those who play from other machines** get the game's new code too, but not the `csprogs.dat`.
 

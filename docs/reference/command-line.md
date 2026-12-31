@@ -10,7 +10,7 @@ What bqplay takes when it starts. [bqagent](bqagent.md#options) takes those that
 | `--basedir DIR` | The folder that has `id1` or `data1` in it. No other counts then |
 | `--game NAME` | A mod or a mission pack. If one needs another, name both, and the last counts most |
 | `--program FILE` | Another `progs.dat` than the game's, such as one that you have just compiled |
-| `--live FILE` | [A `progs.src`](../modding/live.md), or a folder of Blood files, to compile and to go on with after each change. In quotes, it can have options of `bqcc` after it: `--live "progs.src -T fte"` |
+| `--live FILE` | [A `progs.src`](../modding/live.md), or a folder of Blood files, to compile and to go on with after each change. It watches [the effects](../modding/effects.md) too, and `+live` does that without any code. In quotes, it can have options of `bqcc` after it: `--live "progs.src -T fte"` |
 | `--command TEXT` | A console command that runs before the game starts, such as `skill 2`. You can give several |
 | `--saves DIR` | Where saves and settings go |
 
