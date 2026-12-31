@@ -9,6 +9,7 @@ How loud everything is, where the music comes from, and what to type to play som
 | Setting | Default | |
 |---|---|---|
 | `volume`, `bgmvolume` | 0.7, 0.3 | How loud the sounds and the music are, from 0 to 1 |
+| `bgmtype` | cd | Whether Hexen II plays recordings of its CD, `cd`, or its MIDI music, `midi` |
 | `ambient_level`, `ambient_fade` | 0.3, 100 | How loud water and wind are, and how fast that changes as you walk |
 | `snd_waterfx` | 1 | How much water muffles the sounds, from 0 to 2 |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters |
@@ -16,7 +17,9 @@ How loud everything is, where the music comes from, and what to type to play som
 
 ## Where the music comes from
 
-It's in `id1/music`, as `track02.ogg` and so on, which is how the re-release has it. The files can also be MP3, Opus or FLAC, such as `track02.mp3`. Without those files there's no music. A mod's own files come first. Hexen II's MIDI music plays on a Mac, and elsewhere only [from recordings](../../pkg/play/README.md#differences).
+It's in `id1/music`, as `track02.ogg` and so on, which is how the re-release has it. The files can also be MP3, Opus or FLAC, such as `track02.mp3`. Without those files there's no music. A mod's own files come first.
+
+Hexen II has its music on the CD and as MIDI files. The tracks of the CD go into `data1/music`, and play if they're there. The MIDI files only play on a Mac. If you have both there, **Options**, **Sound**, **Music from** chooses.
 
 ## Commands
 

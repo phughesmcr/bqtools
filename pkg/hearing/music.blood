@@ -20,8 +20,8 @@ priv const FADE: f32 = 1.0
 priv struct Tune {
     track: str
     then: Option<str>
-    /// In Hexen II, the name of the level's music in notes. A recording of that comes first, then the notes themselves,
-    /// and last the track, which not every level has.
+    /// In Hexen II, the name of the level's music in notes. The track is a recording of the same, and so is a file with
+    /// the name of the notes, which comes before it.
     notes: str = ""
 }
 
@@ -31,6 +31,8 @@ priv fn Tune.repeats(t: Tune) -> bool { t.then is .Some(then) && then == t.track
 /// A track that's open.
 priv struct Record {
     tune: Tune
+    /// Whether the player preferred notes when it was opened.
+    prefers_notes: bool
     tape: Tape
     converter: sound.Converter
 }
@@ -40,6 +42,10 @@ pub struct Music {
     priv tune: Option<Tune> = .None
     /// What the level's music is called in notes, in Hexen II.
     priv notes: str = ""
+    /// Whether to play those, and not a recording of them, where the game has both.
+    priv prefers_notes: bool = false
+    /// Whether it had both for the last track that somebody looked for.
+    priv has_choice: bool = false
     /// Whether that has just changed, so that nobody has looked for its file yet.
     priv is_new: bool = false
     priv playing: Option<Record> = .None
@@ -60,7 +66,7 @@ pub fn Music.play(mut m: Music, track: str, move then: Option<str>) {
     m.change(.Some(Tune { track: track.clone(), then }))
 }
 
-/// Plays the music of a level of Hexen II: what it's called in notes, if that can play, or else a track.
+/// Plays the music of a level of Hexen II: what it's called in notes, and which track is a recording of that.
 fn Music.play_notes(mut m: Music, name: str, track: str) {
     m.notes = name.clone()
     let is_none = track.is_empty() && name.is_empty()
@@ -72,6 +78,16 @@ fn Music.play_notes(mut m: Music, name: str, track: str) {
         }
     )
 }
+
+/// Changes whether notes play, or a recording of them, at once too if there are both.
+fn Music.prefer(mut m: Music, notes: bool) {
+    if m.prefers_notes == notes { return }
+    m.prefers_notes = notes
+    if m.has_choice && m.tune is .Some(_) { m.is_new = true }
+}
+
+/// Whether there are both notes and a recording for the player to choose from.
+pub fn Music.has_choice(m: Music) -> bool { m.has_choice }
 
 /// Another name for the music that plays.
 fn Music.rename(mut m: Music, name: str) {
@@ -166,6 +182,7 @@ priv fn Music.change_track(mut m: Music, game: engine.Game, is_audible: bool) ne
     m.next = .None
     if m.playing is .Some(Record { tape: .Notes(song), .. }) { Synthesiser.keep([song]) } else { Synthesiser.keep([]) }
     let goes_on = m.playing is .Some(record) && m.tune is .Some(tune) && record.tune == tune
+        && record.prefers_notes == m.prefers_notes
     if !goes_on && m.tune.clone() is .Some(tune) { m.next = m.open_track(game, tune) }
     m.fade = if is_audible && !goes_on { .Some(m.fade ?? FADE) } else { .None }
     if !is_audible && !goes_on { m.playing = m.next.take() }
@@ -183,7 +200,9 @@ priv fn Record.is_over(r: Record) -> bool { !r.tune.repeats() && r.tape.is_over(
 priv fn Music.open_track(mut m: Music, game: engine.Game, tune: Tune) -> Option<Record>
     needs { std.sys.Fs, Synthesiser }
 {
-    try { .Some(Record.open(game, tune)?) } catch {
+    let files = Files.find(game, tune)
+    m.has_choice = files.notes is .Some(_) && files.recording is .Some(_)
+    try { .Some(Record.open(game, tune, files, m.prefers_notes)?) } catch {
         CantPlay { why } => {
             if m.told.insert(why.clone()) { m.failures.push(why) }
             .None
@@ -191,14 +210,28 @@ priv fn Music.open_track(mut m: Music, game: engine.Game, tune: Tune) -> Option<
     }
 }
 
-priv fn Record.open(game: engine.Game, tune: Tune) -> Record needs { std.sys.Fs, Synthesiser } fails { CantPlay } {
-    let names: Vec<str> = []
-    if !tune.notes.is_empty() {
-        names.append_move(files_of_track(tune.notes))
-        if Synthesiser.is_there() { names.push("midi/${tune.notes}.mid") }
+/// The files that the game has for a tune.
+priv struct Files {
+    recording: Option<str>
+    /// If anything here can play them.
+    notes: Option<str>
+}
+
+priv fn Files.find(game: engine.Game, tune: Tune) -> Files needs { std.sys.Fs, Synthesiser } {
+    let recordings: Vec<str> = []
+    for name in [tune.notes.clone(), tune.track.clone()] { if !name.is_empty() { recordings.append_move(files_of_track(name)) } }
+    let can_play_notes = !tune.notes.is_empty() && Synthesiser.is_there()
+    Files {
+        recording: game.find_first(recordings)
+        notes: if can_play_notes { game.find_first(["midi/${tune.notes}.mid"]) } else { .None }
     }
-    if !tune.track.is_empty() { names.append_move(files_of_track(tune.track)) }
-    let .Some(file) = game.find_first(names) else {
+}
+
+priv fn Record.open(game: engine.Game, tune: Tune, files: Files, prefers_notes: bool) -> Record
+    needs { std.sys.Fs, Synthesiser } fails { CantPlay }
+{
+    let plays_notes = files.notes is .Some(_) && (prefers_notes || files.recording is .None)
+    let .Some(file) = if plays_notes { files.notes.clone() } else { files.recording.clone() } else {
         fail CantPlay {
             why: if tune.notes.is_empty() {
                 "There's no music for track ${tune.track}"
@@ -207,13 +240,13 @@ priv fn Record.open(game: engine.Game, tune: Tune) -> Record needs { std.sys.Fs,
             }
         }
     }
-    let files = game.read_files([file.clone()])
-    let .Some(bytes) = files.bytes.remove(file) else { fail why_silent(files, file) }
+    let read = game.read_files([file.clone()])
+    let .Some(bytes) = read.bytes.remove(file) else { fail why_silent(read, file) }
     let tape = Tape.from_bytes(bytes) catch { CantPlay { why } => fail CantPlay { why: "Can't play $file: $why" } }
     let .Some(converter) = sound.Converter.new(tape.rate(), tape.channels()) else {
         fail CantPlay { why: "Can't play $file: no music has ${tape.rate()} samples a second" }
     }
-    Record { tune: tune.clone(), tape, converter }
+    Record { tune: tune.clone(), prefers_notes, tape, converter }
 }
 
 /// The files that a track can be in. Number 2 is `track002` or `track02`, and a name can also be a path from the game's
