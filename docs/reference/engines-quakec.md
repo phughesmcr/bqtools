@@ -17,7 +17,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | Extended version 7, FTEQW 16-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
 | Extended version 7, FTEQW 32-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
 | Version 7, KK7 (KKQWSV) | Yes | No | No | No | No | FTEQW assumes it for unknown v7; bqtools refuses |
-| Hexen II progs | Yes | No | No | No | Yes | FTEQW: HEXEN2 in default config. Ironwail and DarkPlaces refuse Hexen II progs |
+| Hexen II progs | Yes | No | No | No | Yes | FTEQW: HEXEN2 in default config. Ironwail and DarkPlaces refuse Hexen II progs. bqtools also reads the 32-bit ones of the unofficial patch 1.15 |
 | Compressed progs | Yes | No | No | No | No |  |
 | System defs CRC check | Yes | Yes | Yes | No | No | bqtools uses CRC to tell the game apart, not to refuse a program. DarkPlaces only logs a CRC it does not know |
 | Rerelease (2021) progs detected/adapted | Partial | Partial | Partial | No | Yes | QSS: detects `ex_` builtins; FTEQW: notrerelease checks on extensions. Ironwail: `ex_` builtins, moved print builtin numbers, light flags |
