@@ -39,4 +39,4 @@ It shows what you have in a ring. Point at a weapon with the right stick and let
 
 Several players can [share a screen](hosting.md#several-at-one-screen), each with a gamepad. On Linux, a gamepad is read from `/dev/input`, if [the system lets you](../../pkg/gamepad/README.md).
 
-We only tried this with made-up input so far, and not with a real gamepad.
+We tried this with a PlayStation 5 controller over Bluetooth on a Mac, which also shook, and otherwise only with made-up input. Nobody has tried another gamepad, or one on Linux.

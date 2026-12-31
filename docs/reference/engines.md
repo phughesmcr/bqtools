@@ -569,7 +569,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Gamepad support | Yes | Yes | Yes | Off | Yes | bqtools: up to 4, not tried on a real one yet. DarkPlaces `joy_enable` 0 |
+| Gamepad support | Yes | Yes | Yes | Off | Yes | bqtools: up to 4, tried with one PlayStation 5 controller on a Mac. DarkPlaces `joy_enable` 0 |
 | Deadzones / response curve | Yes | Yes | Yes | Partial | Yes | `joy_deadzone_*`, `joy_exponent*`; FTEQW `joyexponent`, `joyradialdeadzone`. Ironwail `joy_deadzone_*`, `joy_exponent*`; DarkPlaces deadzones only, no curve |
 | Swap sticks / invert | Partial | Yes | Yes | Partial | Yes | `joy_swapmovelook`, `joy_invert`. FTEQW gives each axis a job, with `joyadvaxisx` and the like. Ironwail `joy_swapmovelook`, `joy_invert`; DarkPlaces gives each axis a job and a signed sensitivity (`joy_axisforward` etc.) |
 | Rumble | Partial | No | Yes | No | Yes | FTEQW: only via CSQC builtin (mods). bqtools `joy_rumble` 0.5, on. Ironwail `joy_rumble` 0.3, driven by the sound being played |

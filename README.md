@@ -136,8 +136,8 @@ This is a version before 1.0, so options, file names and the libraries can still
 **These are experiments:**
 
 - **An agent as a player.** Agents have fought each other and pressed the buttons of Quake's first level, and they get stuck in ways that people don't.
-- **The tools on Windows.** The tests pass on GitHub's machines, and we haven't used them on another.
-- **Gamepads.** They're only tried with made-up input.
+- **The tools on Windows.** The tests pass on GitHub's machines, and each of the tools has run on one PC with Windows 11.
+- **Gamepads.** A PlayStation 5 controller works on a Mac, and on Windows in the web page. Nobody has tried another, or one on Linux.
 - **Quake II and Half-Life.** You can walk through their levels, but there's nobody to fight.
 
 [What's next](docs/roadmap.md) is on the roadmap, and [what differs on purpose](docs/differences.md) has a page too.

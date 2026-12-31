@@ -56,13 +56,14 @@ The commands that name something in `examples/` need [the repository](https://gi
 
 ## The tools on Windows
 
-These are experimental. All tests pass on Windows Server 2025, which GitHub has for that, and we tried no other Windows. The processor needs AVX2. Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
+These are experimental. All tests pass on Windows Server 2025, which GitHub has for that, and each of the tools has run on one PC with Windows 11. The processor needs AVX2. Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
 
 They aren't signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
 
 What doesn't work there yet:
 
 - **The game.** It isn't in the download, as it has no mouse look, no sound and no gamepads on Windows.
+- **`*` in the name of a file.** PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
 - **Typing in `bqserver`.** Give it commands with `--command` or `--config` when you start it.
 - **`bqagent --with-others`** waits for your next line before the game goes on.
 
