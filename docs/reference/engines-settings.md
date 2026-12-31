@@ -1221,7 +1221,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `gl_lodbias` | - | - | `auto` | - | - | Sharper or softer textures far away |
 | `gl_max_lightmapsize` | - | - | - | `512` | - | maximum allowed texture size for lightmap textures, use larger values to improve rendering speed, as long as there is enough |
 | `gl_max_size` | `8192` | `0` | `0` | `2048` | - | Specifies the maximum texture size that the engine may use |
-| `gl_maxdist` | `0` | `16384` as `gl_farclip` | `65536` as `gl_farclip` | - | - | How far you can see |
+| `gl_maxdist` | `0` | `16384` as `gl_farclip` | `65536` as `gl_farclip` | - | `65536` as `gl_farclip`, for mods to read | How far you can see |
 | `gl_menutint_shader` | `1` | - | - | - | - | Controls the use of GLSL to desaturate the background when drawing the menu, like quake's dos software renderer used to do |
 | `gl_mindist` | `1` | - | - | - | - | Distance to the near clip plane |
 | `gl_motionblur` | `0` | - | - | - | - |  |
