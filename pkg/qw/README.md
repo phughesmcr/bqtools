@@ -52,9 +52,16 @@ Some games have a program for the server and another for each player's machine, 
 
 It hides nothing: anyone between a player and the server can read and change everything, as in QuakeWorld.
 
+## Effects of a mod
+
+A server tells the number of a name with `LateEffect`. `Effect` and `Trail` then say where one shows. These are FTEQW's messages, which it only sends to those who take [programs for players](#programs-for-players). This package only passes on the names: what they look like is in files on the player's machine.
+
+FTEQW says which things leave an effect as part of its other way to send what's in sight, which [isn't here](#differences). So our programs have a message of their own for that.
+
 ## What it was tried with
 
 - **FTEQW's and mvdsv's servers**, on the same machine, while a player ran and jumped. On FTEQW's, none of 2,207 answers was 0.3 units or more from the guess. On mvdsv's, 4 of 2,600 differed from it. With 100 ms there and back, 10 ms of jitter and 5% lost, 1 of 956 answers from FTEQW's was a unit or more off, and none of 963 from mvdsv's. FTEQW's needs `sv_nqplayerphysics 0` for that, since it moves players by Quake's rules if the game is id's own.
+- **Effects of a mod**, from FTEQW's server to our client and from ours to FTEQW's: those that a program lets go off showed in the same places, and what things leave didn't.
 - **Recordings**: 13 whole games of up to 20 minutes from real servers read to their ends.
 - **Damaged messages**: a fuzzer sends them, and the tests lose, repeat and mix up packets on the way.
 
@@ -64,6 +71,7 @@ It hides nothing: anyone between a player and the server can read and change eve
 
 - **Hexen II's events**, for its effects.
 - **How a player moves** where QuakeWorld's rules don't hold, such as in Hexen II or while flying.
+- **Which things leave an effect of a mod**, by the numbers that the server gave their names.
 - **The level's time**, with each answer. By that, others move evenly on the screen even if packets come unevenly.
 
 ## Differences
@@ -74,7 +82,7 @@ These are from QuakeWorld and FTEQW:
 - **Files come in chunks, with up to 256 under way**, as from FTEQW and mvdsv. QuakeWorld gives one piece for each round trip. At 50 ms, a level of 1.3 MB from FTEQW's server takes 3 seconds and not 97.
 - **A download doesn't hold up the next level.** QuakeWorld waits until the old level's file is there.
 - **`skins` starts the game only once the level is loaded.** A server that says it earlier could put a player into a level that they don't see yet.
-- **It asks for few additions.** `WANTED` has the ones for more models, sounds and things, places as floats, things of any size, files in chunks, [programs for players](#programs-for-players), and Hexen II with `has_hexen`. FTEQW's other way to send what's in sight isn't there, and a recording with that doesn't open. Voices, tints and a game's own particles are dropped.
+- **It asks for few additions.** `WANTED` has the ones for more models, sounds and things, places as floats, things of any size, files in chunks, [programs for players](#programs-for-players), and Hexen II with `has_hexen`. FTEQW's other way to send what's in sight isn't there, and a recording with that doesn't open. Voices and tints are dropped.
 - **A sound that a game names late can be heard, but a model stays unseen.** FTEQW shows both.
 - **What a thing says about itself needs its length with it.** FTEQW's servers leave that out unless `sv_csqcdebug` is 1, and don't say which it is. So a game's program and a player's here can't talk on them.
 - **Nothing is sent to a server but moves and commands.** QuakeWorld could also upload a picture of the player's screen.

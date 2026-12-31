@@ -73,7 +73,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **`ex_prompt` keeps a player where they are** while it asks, such as which team to join. All answers show with a number, and the digit takes one. In FTEQW three show, and the control to step to the right takes one. That works here too.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
-- **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so.
+- **Players on other machines don't see what a program puts into somebody's hand**, nor light alone, rain and snow. Quake's protocol has no way to say so. [Effects of a mod](../netserver/README.md#effects-of-a-mod) reach some of them.
 
 ## Another program while it runs
 

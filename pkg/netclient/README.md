@@ -28,6 +28,7 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 - **`Link` is the connection.** Nobody can tell from an address which kind of server is there. So it asks in QuakeWorld's way and in Quake's, and stays with the first server that lets the player in. If a QuakeWorld server has answered, however late, it waits for that one, as FTEQW's servers know both ways. Where the player came in but doesn't stay, it says goodbye.
 - **`DemoPlayer` plays a recording**: a `.dem` of Quake, a `.qwd` of a player in QuakeWorld, or an `.mvd` of a whole game. It can jump, and go faster or slower.
 - **`Snapshot` is all that there is to see at one moment**, with what has happened since the last one. It's in the values of [qcserver](../qcserver/README.md), whatever the protocol, so a client shows it as it shows its own game.
+- **`Told.Effects` has the names of [a mod's effects](../qw/README.md#effects-of-a-mod)** that the server has told so far, so that their files are read before one shows.
 - **`Ending` says why it's over.** To put that in words is up to whoever shows it.
 - **A level can wait for its files.** After `wait_for`, `take_due` returns nothing until they've come or the server doesn't give them.
 

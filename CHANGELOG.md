@@ -9,13 +9,14 @@ What each version brings, for those who use it. The text of a version is also th
 - On a lift of somebody else's server, your feet stay on it. On one at 40 units a second, you sank in by 3.5 units on the way up and hung as far above it on the way down, and on one at 150 by up to 12.
 - The game no longer stands still for good if you go to another level while it looks up the addresses of several servers.
 - A recording of a whole QuakeWorld game (`.mvd`) goes on after a gap, and also if it starts in the middle of a level.
-- Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them.
+- Mods show their own explosions, smoke and sparks, as DarkPlaces and FTEQW do. They describe them in `effectinfo.txt` or in `particles/NAME.cfg`, and Arcane Dimensions is one of them. On a server of FTEQW's you see those that the server's program lets go off, but not what things leave behind them.
 - When the processor draws the level, as it usually does on Linux, a picture in it that a mod's program makes anew shows at once.
 
 **For those who host a game.**
 
 - [`game NAME`](docs/reference/console.md) keeps who may join, the port, the password and the one from `rcon_password`. The next game was open to everyone, on the usual port and without a password.
 - `port 65535` works.
+- Players with bqtools or FTEQW see a mod's own explosions and trails on your server too, if they have the mod. [All others](pkg/netserver/README.md#effects-of-a-mod) see Quake's.
 - A third player can join from an address that two others had before. One of those two took the packets that were for the new one.
 - Whoever gets the place of a player who left, such as a bot, sees all that the game shows. Some of it was hidden if that player had a program of the server's running.
 

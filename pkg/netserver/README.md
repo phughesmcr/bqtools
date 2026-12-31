@@ -78,6 +78,16 @@ If the game has a `csprogs.dat`, players hear which one it is, and get the file 
 
 Players of Quake's own protocol get the game's usual looks.
 
+### Effects of a mod
+
+A program can ask for an effect by a name, which [a file of the mod](../scene/README.md#effects-of-a-mod) describes. Who sees it depends on what they play with, and they need that file themselves:
+
+| | What a program lets go off | What a thing leaves behind it |
+| --- | --- | --- |
+| Our own players, by QuakeWorld's protocol | yes | yes, for the 64 nearest things |
+| FTEQW's, by QuakeWorld's protocol | yes | no |
+| All others | what Quake has for it, if anything | no |
+
 ### Those who only watch
 
 Players of QuakeWorld's protocol can join [to watch](../../docs/playing/with-others.md#watching). `maxspectators` says how many: 8 by default, and up to 16. They take no player's place.
