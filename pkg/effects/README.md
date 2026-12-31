@@ -20,10 +20,9 @@ A description says how a particle starts and how much changes in a second, and n
 |---|---|
 | `effectinfo.txt` | A line `effect NAME` starts a burst, and those after it say more about it. Several with one name come together. |
 | `particles/particlefont.txt` | Which part of which picture has which number. Without it, `particles/particlefont` is a sheet of 8 by 8. |
-
 | `particles/NAME.cfg` | A block `r_part EFFECT { … }` for each burst, and one with a plus, `+EFFECT`, comes besides the others. Its effects are found as `NAME.EFFECT`. |
 
-What is wrong with a file comes back as lines for the console, and the rest of the file counts. A word that nobody knows is named once. There's room for 4096 bursts, and as many cells, colours and stages.
+What is wrong with a file comes back as lines for the console, and the rest of the file counts. A word that nobody knows is named once. There's room for 4096 bursts, and as many cells, colours and stages, and up to 64 names in a row can bring each other along.
 
 ## Differences
 
