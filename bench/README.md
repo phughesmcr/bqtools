@@ -21,7 +21,7 @@ The programs to download are built with `--lto full` too, and so was all that we
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It has no `--lto`, so its times are those of an ordinary build, and only good to compare with each other. It times the VM, bqcc, [qc2b](../pkg/qc2b/README.md), a server, the reading and writing of a level, and the drawing of a view and of a map:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It has no `--lto`, so its times are those of an ordinary build, and only good to compare with each other. It times the VM, bqcc, [qc2b](../pkg/qc2b/README.md), a server, the reading and writing of a level, the drawing of a view and of a map, and the lists of what casts shadows:
 
 ```bash
 blood bench --save before
