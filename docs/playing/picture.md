@@ -53,7 +53,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `gl_flashblend` | 0 | 1 shows those lights as balls instead, as the first GLQuake did |
 | `r_shadows` | 0 | How dark the shadow under a monster or an item is, from 0 to 1 |
 | `r_noshadow_list` | bolts and lasers | Models without one, with commas between their names |
-| `r_particles` | 1 | How sparks, blood, smoke and trails look: 1 has them glow, streak and fade, 2 makes them plain dots as in Quake, and 0 leaves them out |
+| `r_particles` | 1 | How sparks, blood, smoke and trails look: 1 has them glow, streak and fade, 2 makes them plain dots as in Quake, and 0 leaves them out. Only 0 changes the effects of a mod, which have pictures of their own |
 | `cl_deadbodyfilter` | 0 | 1 hides players who lie dead, and 2 also those who are falling |
 | `cl_gibfilter` | 0 | 1 hides what's left of players and monsters that were blown to pieces, but not a monster's head |
 | `r_lerpmodels` | 1 | Which models go smoothly from pose to pose. 1 leaves out the flash of a gun and the models of `r_nolerp_list`, 2 leaves out nothing, and with 0 none do, as in the first Quake. In the menu it's **Smooth movement**: on, full and off |
