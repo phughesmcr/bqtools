@@ -27,7 +27,7 @@ Buttons, triggers, keys and monsters start most of what moves in those games. No
 - **What comes only later in a level isn't there**, such as a wall that falls in, and what falls over then stands. A shot takes that away, and also what a player could push.
 - **Nothing hurts**, neither lava nor a fall. A player who falls out of the level is back at its start.
 
-It has been tried in the levels of both games' free demos.
+It has been tried in the levels of Quake II's free demo, and in all 135 on Half-Life's discs of 2001, with Team Fortress Classic and Deathmatch Classic. Of the 238 ways out in Half-Life itself, 233 lead on. Nothing in the game calls the other five, so they aren't there.
 
 ## What's heard
 

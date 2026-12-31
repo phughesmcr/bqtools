@@ -188,7 +188,7 @@ A program for Hexen II or its mission pack Portal of Praevus says so in its head
 - **Ways to move.** Things can go along with another, get pushed or swim, players can fly, crouch or be hasted, and each thing has a gravity and a friction of its own.
 - **What it shows.** `HexenEvent` has its effects, lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces.
 
-Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Nobody has played them through, and the whole game is untried.
+Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Then scripts tried those and the 42 levels of the whole game with every class: all weapons and artifacts, all 92 ways out, and saving and loading. Nobody has played them through.
 
 These things differ from the original:
 
