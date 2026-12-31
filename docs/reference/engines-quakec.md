@@ -410,7 +410,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `base64encode` |  | SCM | - | - | - | Yes |
 | `bitshift` | 218 | SC | SCM | - | SC | Yes |
 | `bound` | 96 | SCM | SCM | SC | SCM | Yes |
-| `boxparticles` | 502 | C | - | - | C | Nothing |
+| `boxparticles` | 502 | C | - | - | C | Yes |
 | `bprint` | 23 | SCM | S | S | SM | Yes |
 | `breakpoint` | 6 | SC | SC | SC | SC | Yes |
 | `brush_calcfacepoints` |  | SC | - | - | - | Nothing |
@@ -830,7 +830,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `particle3` | 85 | SC | - | - | - | Yes |
 | `particle4` | 86 | SC | - | - | - | Yes |
 | `particleeffectnum` | 335 | SC | SC | - | SC | Yes |
-| `particleeffectquery` | 374 | C | - | - | - | Nothing |
+| `particleeffectquery` | 374 | C | - | - | - | Partial |
 | `particleexplosion` | 81 | S | - | - | - | Yes |
 | `particletheme` | 524 | - | - | - | C | - |
 | `particlethemefree` | 526 | - | - | - | C | - |

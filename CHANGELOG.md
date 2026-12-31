@@ -35,6 +35,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 - `particleeffectnum` takes any name, and [a file of the mod](pkg/scene/README.md#effects-of-a-mod) says what the effect looks like. It knew 12 names, and showed Quake's own particles for them.
 - `trailparticles` does something, and so do the fields `traileffectnum` and `emiteffectnum`, or `traileffect` and `emiteffect` in a map.
+- In a program for players, `boxparticles` shows such an effect all over a box, and `particleeffectquery` gives its name.
 - `pointparticles` no longer plays the sound of an explosion with `te_explosion`, as in FTEQW.
 - `bqcc` goes on after a stray bracket in a function behind a `!`, and says where it is. It stopped with a fault of its own.
 - An `accessor` for values of its own name, such as `accessor a : a`, is an error instead of a crash.
