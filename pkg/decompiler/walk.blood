@@ -17,10 +17,20 @@ struct State {
     from: Option<Place> = .None
     /// Whether it's known already that several ways lead to where it is.
     is_met: bool = false
-    /// What the jump looks at that it's before, and whether that's true if the jump goes the first way.
-    asked: Option<(u64, bool)> = .None
+    asked: Option<Asked> = .None
     /// What jumps have settled on the way here: which values count as true, and which don't.
     settled: Map<u64, bool> = Map.new()
+}
+
+/// What the jump looks at that a side is before.
+@derive(Copy)
+struct Asked {
+    core: u64
+    /// Whether that's true if the jump goes the first way.
+    is_so: bool
+    /// The word that the jump reads, if it's a jump of the program's own, and whether that's true when `core` isn't.
+    word: Option<u64>
+    is_not: bool
 }
 
 priv struct Place {
@@ -39,6 +49,7 @@ priv fn State.twin(s: State) -> State {
         subject: s.subject.clone(),
         equal: s.equal,
         is_joined: s.is_joined,
+        asked: s.asked,
         settled: s.settled.clone(),
     }
 }
@@ -52,6 +63,8 @@ struct Walker {
     known: Map<(u64, u64), bool> = Map.new()
     /// The nodes of words that a function hasn't written yet, and of globals since the last call.
     first_words: Map<(u64, u64), u64> = Map.new()
+    /// By a number, the node of whether it's zero.
+    zeros: Map<u64, u64> = Map.new()
     shared: Map<u64, u64> = Map.new()
     now: u64 = 0
     /// How much has been compared where ways met.
@@ -80,10 +93,12 @@ enum Logic {
 }
 
 /// What's been the same whenever both sides were at two statements: a word of the first and one of the second. And the
-/// words that had nothing in them yet, each time.
+/// words that had nothing in them yet, each time. And with `Logic.AsJumps`, those that had the same number each time, so
+/// that what a jump has settled isn't asked again.
 priv struct Meeting {
     pairs: Vec<(u64, u64)>
     unset: [Set<u64>; 2]
+    settled: [Map<u64, u32>; 2]
 }
 
 /// What went to a field, on both sides.
@@ -104,9 +119,9 @@ priv struct Later {
 priv const MAX_VISITS: u64 = 100000
 
 /// How many words of one side can be compared with words of the other where ways meet, over a whole function. It grows
-/// with the square of how many the function still reads there, so a file can be made to take hours. A function that a
-/// compiler made stays far below it.
-priv const MAX_COMPARED: u64 = 4_000_000
+/// with the square of how many the function still reads there, so a file can be made to take hours. The most that a
+/// function of a real program has needed is 5.9 million.
+priv const MAX_COMPARED: u64 = 10_000_000
 
 priv const TOO_MUCH: str = "more in it than can be compared"
 
@@ -156,22 +171,19 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
             }
             match (a, b) {
                 (.Branch(_, yes, no), .Branch(_, other_yes, other_no)) => {
-                    let first = states[0].twin()
-                    let second = states[1].twin()
-                    first.at = no
-                    second.at = other_no
-                    w.settle(mut first, states[0].asked, false)
-                    w.settle(mut second, states[1].asked, false)
+                    let others = [states[0].twin(), states[1].twin()]
+                    others[0].at = no
+                    others[1].at = other_no
+                    w.settle(mut others, false)
                     queue.push(Later {
-                        states: [first, second],
+                        states: others,
                         shared: w.shared.clone(),
                         memory: w.memory,
                         written: w.written.clone(),
                     })
                     states[0].at = yes
                     states[1].at = other_yes
-                    w.settle(mut states[0], states[0].asked, true)
-                    w.settle(mut states[1], states[1].asked, true)
+                    w.settle(mut states, true)
                 }
                 (.Call(callee, _), _) => {
                     if w.differing_global(states) is .Some(name) {
@@ -390,10 +402,21 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
     }
     w.compared += (needed[0].len() + 1) * (needed[1].len() + 1)
     if w.compared > MAX_COMPARED { return .None }
+    let before = met.lookup((x, y))
+    let settled: [Map<u64, u32>; 2] = [Map.new(), Map.new()]
+    if w.logic is .AsJumps {
+        for side in 0..2 {
+            for word in needed[side] {
+                let node = w.read(side, states[side], word)
+                let .Some(number) = w.known_word(node) else { continue }
+                if before is .Some(meeting) && meeting.settled[side].lookup(word) != .Some(number) { continue }
+                settled[side].insert(word, number)
+            }
+        }
+    }
     let pairs: Vec<(u64, u64)> = []
     // Those of `pairs` that are from before, which aren't to be taken twice.
     let kept: Set<(u64, u64)> = Set.new()
-    let before = met.lookup((x, y))
     if before is .Some(meeting) {
         for (a, b) in meeting.pairs {
             let first = w.read(0, states[0], a)
@@ -402,9 +425,11 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
                 let _ = kept.insert((a, b))
             }
         }
-        let is_news = [(needed[side].any { word =>
-            meeting.unset[side].contains(word) && !unset[side].contains(word)
-        }) for side in 0..2]
+        let is_news = [
+            settled[side].len() < meeting.settled[side].len() || (needed[side].any { word =>
+                meeting.unset[side].contains(word) && !unset[side].contains(word)
+            }) for side in 0..2
+        ]
         if pairs.len() == meeting.pairs.len() && !is_news[0] && !is_news[1] { return .Some(false) }
     }
     let mine = [(a, w.read(0, states[0], a)) for a in needed[0]]
@@ -430,7 +455,7 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
             let _ = still[side].insert(word)
         }
     }
-    met.insert((x, y), Meeting { pairs: pairs.clone(), unset: still })
+    met.insert((x, y), Meeting { pairs: pairs.clone(), unset: still, settled: settled.clone() })
     // Those that are the same as each other get one new node.
     let nodes: [Map<u64, u64>; 2] = [Map.new(), Map.new()]
     for (a, b) in pairs {
@@ -455,6 +480,12 @@ priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states
     }
     for side in 0..2 {
         for word in needed[side] {
+            if settled[side].lookup(word) is .Some(number) {
+                let node = w.read(side, states[side], word)
+                // A sum would get longer each time that something is added to it.
+                nodes[side].insert(word, if w.nodes[node] is .Made(_, _, _) { w.node(.Number(number)) } else { node })
+                continue
+            }
             // One that has had nothing in it can still have anything.
             if !nodes[side].contains(word) && !unset[side].contains(word) {
                 nodes[side].insert(word, w.node(.Known(0)))

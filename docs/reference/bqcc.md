@@ -104,7 +104,7 @@ What stays as it is:
 What it costs:
 
 - `-g` works with each level, and each statement has the line that it's from. But locals have no names in the debugger. A line can be left without code, and a breakpoint on it then stands for the next one that has some.
-- `bqcvm decompile` can't turn every function [back into QuakeC](bqcvm.md#back-into-quakec), and what it writes may not compile.
+- What `bqcvm decompile` turns [back into QuakeC](bqcvm.md#back-into-quakec) does the same, but it's harder to read: locals have no names, and from `-O2` on there are more `goto`s.
 
 With `--std=qcc`, `-O` only leaves out names, as code for that dialect may rely on what `qcc` leaves behind.
 

@@ -65,6 +65,9 @@ struct Layout {
     locals: Vec<Vec<Local>>
     /// Whether any function has a name for more than its parameters.
     names_locals: bool
+    /// Whether a jump on a number goes by its bits, to which minus zero is true, and `!` by the number. `bqcc -O` keeps
+    /// the two apart. `fteqcc` leaves out any `!` before a jump, so there it's no use asking.
+    tells_minus_zero: bool
     /// How many words of what each function returns its callers use, if they agree.
     returned: Vec<Option<u64>>
     /// The functions that say that a parameter is a vector, and get a single word for it: which, and which of their
@@ -161,6 +164,7 @@ fn Layout.new(p: progs.Program) -> Layout {
         ends: ends_of(p)
         locals
         names_locals
+        tells_minus_zero: maker is .Fteqcc && !names_locals && keeps_nots(p)
         returned: Vec.filled(p.functions().len(), .None)
         owners
         declares: find_declared(p, written)
@@ -334,6 +338,7 @@ priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)
     for f in 1..p.functions().len() {
         let .Code(first) = p.functions()[f].body else { continue }
         let own = Own.new(p, l, f)
+        own.find_reused(p, first, l.ends[f])
         // Where each argument of the next call comes from.
         let passed: [Option<u64>; 8] = [.None; 8]
         for s in p.statements()[first..l.ends[f]] {
@@ -363,11 +368,24 @@ priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)
 /// Finds how much of a function's result the statements after a call read.
 priv fn Layout.find_returned(mut l: Layout, p: progs.Program) {
     let disagree = Vec.filled(l.returned.len(), false)
-    let callee: Option<u64> = .None
+    // Which ones someone takes a vector from. Someone else can still take only the first part.
+    let is_vector = Vec.filled(l.returned.len(), false)
+    let is_target = Vec.filled(p.statements().len() + 1, false)
     for s in p.statements() {
+        if s.op is .Goto | .If | .IfNot | .IfF | .IfNotF && s.to.to_u64() < is_target.len() {
+            is_target[s.to.to_u64()] = true
+        }
+    }
+    let callee: Option<u64> = .None
+    for at in 0..p.statements().len() {
+        let s = p.statements()[at]
+        if is_target[at] { callee = .None }
         if callee is .Some(f) {
             for source in sources(s) {
                 let .Some(site) = source else { continue }
+                if site.at > progs.RETURN && site.at < progs.PARMS || site.at == progs.RETURN && site.width == 3 {
+                    is_vector[f] = true
+                }
                 if site.at != progs.RETURN || site.is_open { continue }
                 if l.returned[f] is .Some(width) && width != site.width { disagree[f] = true }
                 l.returned[f] = .Some(site.width)
@@ -378,7 +396,11 @@ priv fn Layout.find_returned(mut l: Layout, p: progs.Program) {
         }
     }
     for f in 0..disagree.len() {
-        if disagree[f] || l.returned[f] is .Some(width) && width != 1 && width != 3 { l.returned[f] = .None }
+        if is_vector[f] {
+            l.returned[f] = .Some(3)
+        } else if disagree[f] || l.returned[f] is .Some(width) && width != 1 && width != 3 {
+            l.returned[f] = .None
+        }
     }
 }
 
@@ -459,7 +481,7 @@ priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addr
     if kind is .Int && defined is .Float | .Text | .Entity | .Function { kind = defined }
     // `bqcc -O 1` leaves out what says that the elements are functions, but not what's done with them.
     if s.code is .LoadAI && kind is .Int && defined is .Void && l.parts[first] is .Some(_) && !l.written[first] {
-        if i + 1 == p.statements().len() || !takes_function(p.statements()[i + 1], s.c) { return .None }
+        if !leads_to_function(p, i, s.c) { return .None }
         kind = .Function
     }
     if stride == 3 && defined is .Vector && l.parts[first] is .Some(part) {
@@ -571,6 +593,15 @@ priv fn addressed_by(p: progs.Program) -> Set<u64> {
     addressed
 }
 
+/// Whether what statement `i` puts in a global is taken for a function soon after, as long as nobody jumps.
+priv fn leads_to_function(p: progs.Program, i: u64, at: u32) -> bool {
+    for s in p.statements()[i + 1..std.num.min(i + 1 + CHECK_REACH, p.statements().len())] {
+        if takes_function(s, at) { return true }
+        if s.result() == .Some(at) || s.op is .Goto | .Return | .Done { return false }
+    }
+    false
+}
+
 /// Whether the statement takes what's in a global for a function.
 priv fn takes_function(s: progs.Statement, at: u32) -> bool {
     s.a == at && s.code.a() is .Function || s.b == at && s.code.b() is .Function
@@ -656,6 +687,20 @@ priv fn maker_of(p: progs.Program, written: [bool]) -> Maker {
         if s.op is .Store && is_parameter(s.b.to_u64()) { return .Fteqcc }
     }
     .Qcc
+}
+
+/// Whether a compiler wrote `!` for a number where it could have turned the jump after it around. One that turned a
+/// jump around, and never wrote `!` before one, takes the two for the same.
+priv fn keeps_nots(p: progs.Program) -> bool {
+    let turns = false
+    for i in 1..p.statements().len() {
+        let (before, s) = (p.statements()[i - 1], p.statements()[i])
+        if !(s.op is .If | .IfNot) || before.result() != .Some(s.a) { continue }
+        if before.code is .NotF { return true }
+        let is_number = before.code is .LoadF | .AddF | .SubF | .MulF | .DivF
+        if s.op is .If && is_number && s.to.to_u64() > i { turns = true }
+    }
+    !turns
 }
 
 /// Whose locals a global is among.

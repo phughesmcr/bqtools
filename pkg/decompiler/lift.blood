@@ -31,6 +31,10 @@ struct Lifter {
     variables: Vec<Variable> = []
     /// The variable of each value that has to be in one, by what `Links.variable` gives.
     kept: Map<u64, (u64, u64)> = Map.new()
+    /// The same for each address of a field: the variable of its entity, and the field.
+    places: Map<u64, (u64, Value)> = Map.new()
+    /// The values that start as a copy of a parameter's word: which one, and which word of it.
+    copied: Vec<(u64, u64, u64)> = []
     steps: Vec<Step> = []
     waiting: Vec<Waiting> = []
     now: u64
@@ -74,10 +78,11 @@ priv struct Tried {
 priv fn lift_with(p: progs.Program, l: Layout, f: u64, move skips: Skips) -> Tried {
     let .Code(first) = p.functions()[f].body else { return Tried { lifted: Lifted {} } }
     let has_skips = !skips.is_empty()
-    let links = Links.new(p, l, f, skips)
+    let (own, links) = Links.new(p, l, f, skips)
     let refused = links.refused.clone()
-    let lifter = Lifter { p, l, own: Own.new(p, l, f), links, now: first, first, refused }
+    let lifter = Lifter { p, l, own, links, now: first, first, refused }
     lifter.find_variables(f)
+    lifter.copy_parameters()
     let blocks: Vec<Block> = []
     for i in 0..lifter.links.stretches.len() {
         let end = lifter.block(i)
@@ -176,11 +181,13 @@ priv fn Lifter.find_variables(mut c: Lifter, f: u64) {
         }
         at += width
     }
+    c.find_parameters()
+    c.find_places()
     // Then those that no name is left of, each as wide as all that's put there.
     let spans: Map<u64, Span> = Map.new()
     for i in 0..c.links.made.len() {
         let root = c.links.variable(i)
-        if !c.links.made[root].is_kept { continue }
+        if !c.links.made[root].is_kept || c.kept.contains(root) || c.places.contains(root) { continue }
         let made = c.links.made[i]
         if made.by is .None && made.at >= progs.RESERVED && !c.l.written[made.at] && c.p.globals()[made.at] != 0 {
             c.fail_with("a vector that starts with a value and changes in part")
@@ -196,12 +203,103 @@ priv fn Lifter.find_variables(mut c: Lifter, f: u64) {
         if !c.kept.contains(root) {
             if span.end - span.first > 3 { c.fail_with("a variable that no name says the size of") }
             // What a call returns could be a vector, and isn't often.
+            let is_vector = c.links.made[root].is_vector || c.is_first_part(root)
+            let is_single = c.links.made[root].is_single && !is_vector && span.first < progs.RESERVED
             c.kept.insert(root, (c.variables.len(), span.first))
             c.variables.push(Variable {
                 at: if span.first < progs.RESERVED { .None } else { .Some(span.first) },
-                width: if span.end - span.first > 1 { 3 } else { 1 },
+                width: if span.end - span.first > 1 && !is_single { 3 } else { 1 },
+                kind: if is_vector { .Some(.Vector) } else { .None },
             })
         }
+    }
+}
+
+/// Whether it's a vector that a call returns, of which only the first part is read here.
+priv fn Lifter.is_first_part(c: Lifter, root: u64) -> bool {
+    if !c.links.made[root].is_single { return false }
+    for i in 0..c.links.made.len() {
+        if c.links.variable(i) != root { continue }
+        let .Some(at) = c.links.made[i].by else { continue }
+        if !c.links.is_call[at - c.first] { continue }
+        let .Some(callee) = c.l.known_callee(c.p, c.p.statements()[at].a.to_u64()) else { continue }
+        if c.l.returned[callee] == .Some(3) { return true }
+    }
+    false
+}
+
+/// Finds which values are still the parameters whose places they have. Those that are made of several parameters, or of
+/// one and something beside it, get a variable of their own that starts as a copy.
+priv fn Lifter.find_parameters(mut c: Lifter) {
+    // The parameter of each variable that has one from the start, or none if it isn't that alone.
+    let whose: Map<u64, Option<u64>> = Map.new()
+    for i in 0..c.links.made.len() {
+        let made = c.links.made[i]
+        if made.by is .Some(_) || !c.own.reused.contains(made.at) { continue }
+        let .Some((parameter, _)) = c.own.words.lookup(made.at) else { continue }
+        let root = c.links.variable(i)
+        let is_alone = (whose.lookup(root) ?? .Some(parameter)) == .Some(parameter)
+        whose.insert(root, if is_alone { .Some(parameter) } else { .None })
+    }
+    for i in 0..c.links.made.len() {
+        let root = c.links.variable(i)
+        let .Some(.Some(parameter)) = whose.lookup(root) else { continue }
+        let made = c.links.made[i]
+        let is_inside = [made.at + k for k in 0..made.width].all { word =>
+            c.own.words.lookup(word) is .Some((other, _)) && other == parameter
+        }
+        if !is_inside { whose.insert(root, .None) }
+    }
+    for i in 0..c.links.made.len() {
+        let made = c.links.made[i]
+        let root = c.links.variable(i)
+        if made.by is .Some(_) || !whose.contains(root) { continue }
+        let .Some((parameter, offset)) = c.own.words.lookup(made.at) else { continue }
+        if whose.lookup(root) == .Some(.Some(parameter)) {
+            c.kept.insert(root, (parameter, made.at - offset))
+        } else {
+            c.copied.push((i, parameter, offset))
+        }
+    }
+}
+
+/// Starts the variables that are made of parameters.
+priv fn Lifter.copy_parameters(mut c: Lifter) {
+    if c.copied.is_empty() { return }
+    if c.links.is_repeated { c.fail_with("parameters that become a vector in a loop") }
+    for (made, parameter, offset) in std.mem.take(mut c.copied) {
+        let .Some((variable, start)) = c.kept.lookup(c.links.variable(made)) else { continue }
+        let to: Value = .Own(variable, c.links.made[made].at - start, .One)
+        c.steps.push(.Store(to, .Own(parameter, offset, .One)))
+    }
+}
+
+/// Finds the addresses that more than an expression uses. QuakeC has no variable for one, but it does for the entity,
+/// and for the field if that isn't always the same.
+priv fn Lifter.find_places(mut c: Lifter) {
+    // The field of each, or none if there are several.
+    let fields: Map<u64, Option<u64>> = Map.new()
+    let others: Set<u64> = Set.new()
+    for i in 0..c.links.made.len() {
+        let root = c.links.variable(i)
+        if !c.links.made[root].is_kept { continue }
+        if c.links.made[i].by is .Some(at) && c.p.statements()[at].op is .Address {
+            let field = c.p.statements()[at].b.to_u64()
+            let is_same = !c.l.written[field] && (fields.lookup(root) ?? .Some(field)) == .Some(field)
+            fields.insert(root, if is_same { .Some(field) } else { .None })
+        } else {
+            let _ = others.insert(root)
+        }
+    }
+    let roots = fields.entries()
+    roots.sort_by { a, b => a.0.cmp(b.0) }
+    for (root, field) in roots {
+        if others.contains(root) { continue }
+        let entity = c.variables.len()
+        c.variables.push(Variable { width: 1, is_held: true })
+        let value: Value = if field is .Some(at) { .Global(at, .One) } else { .Own(entity + 1, 0, .Any) }
+        if field is .None { c.variables.push(Variable { width: 1, is_held: true }) }
+        c.places.insert(root, (entity, value))
     }
 }
 
@@ -263,6 +361,11 @@ fn Lifter.take(mut c: Lifter, s: progs.Statement, k: u64) -> Term {
     if c.links.sources[c.now - c.first][k] is .Some(made) {
         let root = c.links.variable(made)
         if c.kept.lookup(root) is .Some((variable, start)) { return c.variable(variable, site.at - start, width) }
+        if c.places.lookup(root) is .Some((entity, field)) {
+            let effects = Effects { own: [entity] }
+            if field is .Own(i, _, _) { effects.own.push(i) }
+            return c.made(.Place(.Own(entity, 0, .Any), field.clone(), .Any), effects, c.now, 1)
+        }
         return c.take_waiting(made)
     }
     if c.own.words.lookup(site.at) is .Some((variable, offset)) { return c.variable(variable, offset, width) }
@@ -288,6 +391,8 @@ fn Lifter.give(mut c: Lifter, site: Site, move term: Term) {
     if is_parameter(site.at) {
         let i = (site.at - progs.PARMS) / 3
         if progs.parm(i) != site.at { c.fail_with("a part of an argument") }
+        if c.links.results[c.now - c.first] is .Some(made) { term = c.share_argument(site, made, term) }
+        if c.links.results[c.now - c.first] is .Some(made) && !c.links.made[made].is_passed { return }
         c.waiting.push(Waiting { role: .Argument(i), term })
         return
     }
@@ -296,6 +401,10 @@ fn Lifter.give(mut c: Lifter, site: Site, move term: Term) {
         let root = c.links.variable(made)
         if c.kept.lookup(root) is .Some((variable, start)) {
             c.store(.Own(variable, site.at - start, width), Effects { changed_own: .Some(variable) }, term)
+            return
+        }
+        if c.places.lookup(root) is .Some((entity, field)) {
+            c.keep_place(entity, field.clone(), term)
             return
         }
         let reads = c.links.made[made].reads
@@ -312,6 +421,38 @@ fn Lifter.give(mut c: Lifter, site: Site, move term: Term) {
     }
     let words = Span { first: site.at, end: site.at + site.width }
     c.store(.Global(site.at, width), Effects { changed_globals: .Some(words) }, term)
+}
+
+/// Puts an address in the variables that it has.
+priv fn Lifter.keep_place(mut c: Lifter, entity: u64, move field: Value, move term: Term) {
+    let .Place(of, which, _) = term.value else { return }
+    if field is .Own(i, _, _) {
+        // Both are looked at before either changes.
+        let held = c.hold(Term { value: of, time: term.time, start: term.start, effects: term.effects.clone() })
+        of = held.value
+        let looked = Term { value: which, time: term.time, start: term.start, effects: term.effects.clone() }
+        c.store(field, Effects { changed_own: .Some(i) }, looked)
+        term.effects = held.effects
+        term.time = c.now
+    }
+    let looked = Term { value: of, time: term.time, start: term.start, effects: term.effects, depth: term.depth }
+    c.store(.Own(entity, 0, .Any), Effects { changed_own: .Some(entity) }, looked)
+}
+
+/// A value that's an argument, and that others read from there. All of them get it from a variable then, and so does
+/// the call if it takes it too.
+priv fn Lifter.share_argument(mut c: Lifter, site: Site, made: u64, move term: Term) -> Term {
+    let root = c.links.variable(made)
+    if c.kept.lookup(root) is .Some((variable, start)) {
+        c.store(.Own(variable, site.at - start, .Any), Effects { changed_own: .Some(variable) }, term)
+        return c.variable(variable, site.at - start, .Any)
+    }
+    let reads = c.links.made[made].reads
+    if reads == 0 { return term }
+    let is_passed = c.links.made[made].is_passed
+    if is_passed && !term.value.is_leaf() { term = c.hold(term) }
+    c.waiting.push(Waiting { role: .Uses(made, reads), term: term.clone() })
+    term
 }
 
 fn Lifter.store(mut c: Lifter, move target: Value, move changes: Effects, move term: Term) {

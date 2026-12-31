@@ -31,7 +31,9 @@ decompiler.result_kind(program, f)                               // only what fu
 - **What's a `class`.** Its functions come back with odd names. They can be read, but not compiled again.
 - **The type of a small number** in a place that takes any type. `5.6e-45` could be the start of a text, so it goes by the program's text.
 
-Some functions stay empty, with a comment that says why: those that take the address of a variable of their own, return a `struct`, use more of what the last call left behind than its result, or are damaged. [`bqcc -O`](../../docs/reference/bqcc.md#a-faster-program) makes more of these. It also keeps values of several types in one place, one after another, and the source of such a program may not compile.
+Some functions stay empty, with a comment that says why: those that take the address of a variable of their own, return a `struct`, use more of what the last call left behind than its result, or are damaged.
+
+What [`bqcc -O`](../../docs/reference/bqcc.md#a-faster-program) made comes back too, but it's less like what somebody wrote. The names of locals are gone, and each value that shared a place with others has a variable of its own. From `-O2` on there are more `goto`s, as the compiler has moved code. An `if` can have nothing but an `else`: a jump takes minus zero for true, `!` takes it for false, and the source keeps the two apart.
 
 ## How well it works
 
@@ -46,10 +48,12 @@ These programs were turned back and compiled again. `compare` looks at what othe
 | Alkaline 1.2 | 5,692 | 5,690 |
 | Quoth, Copper and LibreQuake | 9,088 | 9,088 |
 | Brutalist Jam 3 | 3,775 | 3,771 |
-| FortressOne's three programs, of version 7 | 2,477 | 2,379 |
-| Nazi Zombies: Portable | 2,063 | 2,043 |
+| FortressOne's three programs, of version 7 | 2,477 | 2,387 |
+| Nazi Zombies: Portable | 2,063 | 2,044 |
 
-`compare` would rather name a function too many than one too few. Of FortressOne's 98, 74 have no code, and `compare` names the other 24. We read three of those: `BroadcastHitFlag` and `ClientKill` do the same, and `clearString` has lost what it puts into its array.
+We also compiled Copper, id's QuakeC for QuakeWorld, and FTEQW's `csqctest` and `basemod` at `-O1`, `-O2` and `-O3`. That's 7,407 functions at each level. All came back with their code, and all do the same.
+
+`compare` would rather name a function too many than one too few. Of FortressOne's 90, 69 have no code, and `compare` names the other 21. We read three of those: `BroadcastHitFlag` and `ClientKill` do the same, and `clearString` has lost what it puts into its array.
 
 Alkaline's `worldspawn` is among those that can't be turned back, so its levels don't play the same.
 

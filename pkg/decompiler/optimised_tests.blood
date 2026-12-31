@@ -1,0 +1,147 @@
+/// What `bqcc -O` makes of a program: values that share a place, and jumps that it moved, joined or turned around.
+namespace decompiler
+
+/// What each of these functions uses.
+priv const SHARED: str = """
+    entity self;
+    void end_sys_globals;
+    .float health, count;
+    .vector origin;
+    .entity enemy;
+    .string classname;
+    void end_sys_fields;
+    entity() spawn = #14;
+    void(string s) print = #25;
+    string(float x) ftos = #26;
+    float a, b, g;
+    vector v;
+    entity(entity from, .string field, string text) find = #18;
+    float(float x) ask = { g = g + x; return x; };
+    void(entity e, float n) hurt = { e.health = e.health - n; };
+    void(vector at, float n) put = { v = at * n; };
+
+    """
+
+/// Declarations and functions that each come back as source which does the same.
+priv const OPTIMISED: [(str, str); 13] = [
+    ("a parameter's place that's used again", """
+        void(float x) f = { local float y; y = ask(x) + 1; print(ftos(y)); y = ask(2) * y; print(ftos(y)); };
+        """)
+    ("values of other types in one place", """
+        void(entity e) f = {
+            local entity other;
+            local string name;
+            local float n;
+            other = e.enemy; hurt(other, 1);
+            name = e.classname; print(name);
+            n = e.count; print(ftos(n));
+        };
+        """)
+    ("a field's address that several branches share", """
+        void(entity e, float n) f = {
+            if (n > 1) e.health = 1; else if (n) e.health = ask(n); else e.health = 3;
+            e.health = e.health + 1;
+        };
+        """)
+    ("an argument that's read back", """
+        void(entity e) f = { e.count = ask(1) + 1; hurt(e, e.count); print(ftos(e.count)); };
+        """)
+    ("parameters that are one vector", """
+        vector(float x, float y, float z) f = { local vector w; w_x = x; w_y = y; w_z = z; return w; };
+        """)
+    ("a loop that asks at its end", """
+        void(float n) f = {
+            local entity e;
+            e = find(self, classname, "door");
+            while (e) { hurt(e, n); e = find(e, classname, "door"); }
+        };
+        """)
+    ("a loop that a product ends", """
+        void(float n) f = { while (a < 3) { a = a + 1; if (ask(-2) * n) break; } print("done"); };
+        """)
+    ("a jump on a number beside one on its opposite", """
+        void(entity e) f = {
+            if (a) if (b) print("both");
+            if (!a) print("none");
+            if (ask(1) && e.count || !a) print("one");
+        };
+        """)
+    ("three parts, the last of which was settled before", """
+        void(entity e, float n) f = {
+            if (n & 1 && a || n & 2 && !a) { hurt(e, 1); return; }
+            print("safe");
+        };
+        """)
+    ("a loop in a loop", """
+        void(float n) f = {
+            local float i, k;
+            for (i = 0; i < n; i = i + 1) for (k = i; k < 3; k = k + 1) { if (k == a) break; put(self.origin, k); }
+        };
+        """)
+    ("a variable that starts as a function", """
+        void() foo = { a = 1; };
+        void() next = foo;
+        void() f = { next(); next = foo; };
+        """)
+    ("a right side that's left out in a loop, and a place that it shares", """
+        void(float i) f = {
+            local float n, x;
+            x = i;
+            n = 0;
+            while (n < 3) {
+                n = n + 1;
+                if (a && self.count) g = 1; else { ask(1); ask(2); }
+                x = 0.5;
+                if (a) break;
+            }
+            print(ftos(x));
+        };
+        """)
+    ("a vector and its parts", """
+        void(entity e) f = {
+            local vector at;
+            at = e.origin; at_z = at_z + 8; put(at, 1);
+            at = at + e.origin * ask(2); e.origin = at; e.count = at_x;
+        };
+        """)
+]
+
+/// What `bqcc -O` makes of these.
+priv fn optimised(source: str, target: str, optimise: u8) -> progs.Program
+    fails { quakec.Diagnostic, qcc.Refused, qcc.TooBig, progs.Error }
+{
+    let file = quakec.parse("game.qc", "#pragma target $target\n$SHARED$source")?
+    let code = qcc.compile_with([file], quakec.FTEQCC, qcc.Extras { is_small: true, optimise })?
+    progs.Program.from_bytes(code.program)?
+}
+
+test "what `bqcc -O` makes comes back as source that does the same" provide { std.tasks.PoolTasks } {
+    let wrong: Vec<str> = []
+    for (what, piece) in OPTIMISED {
+        for target in ["id", "fte"] {
+            for optimise in 1u8..4 {
+                let trouble = trouble_with_program(optimised(piece, target, optimise)?)?
+                if !trouble.is_empty() { wrong.push("$what, for $target at level $optimise: $trouble") }
+            }
+        }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+/// What function `f` comes back as.
+priv fn code_of(source: str) -> str
+    needs { std.tasks.Tasks } fails { quakec.Diagnostic, qcc.Refused, qcc.TooBig, progs.Error }
+{
+    let program = optimised(source, "id", 1)?
+    let made = decompile(program) { number => qcvm.usual_name(program, number) }
+    let text = std.text.from_utf8_lossy(made.files[made.files.len() - 1].text)
+    text[text.find(") f =") ?? 0..].clone()
+}
+
+/// A jump takes minus zero for true, and `!` and `&&` take it for false. The product can be that.
+test "a jump that goes by the bits doesn't come back as a `!` or an `&&`" provide { std.tasks.PoolTasks } {
+    let loops = code_of("void(float n) f = { while (1) { a = a + 1; if (ask(-2) * n) break; } };")?
+    assert !loops.contains("!") && loops.contains("break")
+    let jumps = code_of("void(entity e) f = { if (e.count) if (b) print(\"both\"); if (!b) print(\"none\"); };")?
+    assert !jumps.contains("&&") && jumps.contains("if (!b)")
+}

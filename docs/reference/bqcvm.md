@@ -133,7 +133,7 @@ Compiled again, 2 do the same, 2 of them with the same instructions
 
 It compiles that again as `bqcc` would, compares the two, and names each function that isn't the same. In Quake 1.06 all are the same. Without `-o`, the folder is in the current one and has the program's name. If any of the files is there already, it writes nothing.
 
-Comments are gone, and so are the names of constants and frames. From a program that `bqcc -O1` or more made, some functions come back without their code, and the source may not compile. [decompiler](../../pkg/decompiler/README.md#what-it-cant-know) says what else can't be known.
+Comments are gone, and so are the names of constants and frames. A program that `bqcc -O1` or more made comes back as well, though without the names of its locals, and with more `goto`s from `-O2` on. [decompiler](../../pkg/decompiler/README.md#what-it-cant-know) says what else can't be known.
 
 ## A trace
 
