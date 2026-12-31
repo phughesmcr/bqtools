@@ -22,6 +22,8 @@ pub struct Stage {
     priv hand: Hand = Hand {}
     priv actors: Vec<Actor> = []
     priv blazes: Vec<Blaze> = []
+    /// How many of them there have been so far.
+    priv blaze_count: u64 = 0
     priv dust: particles.Particles
     /// The effects that the mod describes itself, and the doors that their particles met last.
     priv cloud: particles.Cloud
@@ -39,6 +41,8 @@ pub struct Stage {
     priv fixtures: Vec<Standing> = []
     /// What goes on in Hexen II besides.
     priv spectacle: Spectacle = Spectacle {}
+    /// Where its props start among the things of the scene.
+    priv first_prop: u32 = 0
     /// The time that liquids and flickering lights show, and whether a frame has come since.
     priv flow_time: f64
     priv is_new: bool = true
@@ -154,14 +158,22 @@ priv fn Stage.hear(mut s: Stage, event: qcserver.Event) {
 /// Adds the light that comes with an event in Quake.
 priv fn Stage.light_up(mut s: Stage, event: qcserver.Event) {
     let .Some(blaze) = Blaze.from_event(event, s.time) else { return }
-    s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze })
+    s.blaze_count += 1
+    s.blazes.push(s.numbered(blaze, .Blaze, s.blaze_count))
 }
 
 /// Lights up a shot, in place of the last one by the same shooter.
 priv fn Stage.fire(mut s: Stage, shooter: qcserver.Thing) {
     s.blazes.retain { blaze => blaze.gun != .Some(shooter.entity) }
     let blaze = Blaze.from_shot(shooter, mut s.random, s.time)
-    s.blazes.push(if s.scenery.is_hexen { blaze.in_hexen() } else { blaze })
+    s.blazes.push(s.numbered(blaze, .Shot, shooter.entity.index.to_u64()))
+}
+
+/// A blaze in the colours of the game, with a number by which its shadows know it.
+priv fn Stage.numbered(s: Stage, move blaze: Blaze, source: LightSource, i: u64) -> Blaze {
+    let own = if s.scenery.is_hexen { blaze.in_hexen() } else { blaze }
+    own.light.number = .Some(source.number(i))
+    own
 }
 
 /// Lets time pass for the particles, and has whatever flies leave more of them behind.
@@ -272,7 +284,7 @@ priv fn Stage.set_scene(mut s: Stage, options: ViewOptions, bolts: [Bolt], now: 
     )
     s.scene.shows_level = options.draw_options.shows_level
     s.scene.has_steady_light = options.draw_options.has_steady_light
-    s.scene.things.clear()
+    s.clear_things()
     s.scene.sheets.clear()
     s.add_fixtures()
     s.add_things(bolts, options.body)
@@ -330,10 +342,10 @@ pub fn Stage.heed(mut s: Stage, move lists: Lists) {
 priv const SHADOWS_REACH: f32 = 256.0
 
 /// Puts something that looks like that into the scene, with its shadow.
-fn Stage.put(mut s: Stage, move thing: render.Thing, costume: Costume) {
+fn Stage.put(mut s: Stage, move thing: render.Thing, costume: Costume) -> Option<u32> {
+    if !s.draw_options.things.has(thing.shape) { return .None }
     if costume.is_stiff && s.draw_options.smooths != .All { thing.is_stiff = true }
     let casts = s.draw_options.shadows > 0.0 && s.scene.shows_level && !costume.is_shadowless && !costume.glows
-        && s.draw_options.things.has(thing.shape)
     // Nobody sees what is far behind the eye.
     if casts && thing.place.sub(s.scene.camera.eye).dot(
         vec.Axes.from_angles(s.scene.camera.angles).forward
@@ -341,6 +353,13 @@ fn Stage.put(mut s: Stage, move thing: render.Thing, costume: Costume) {
         s.scenery.world.shade(thing, s.time, s.draw_options.shadows, mut s.scene.sheets)
     }
     s.scene.things.push(move thing)
+    .Some(s.scene.things.len().to_u32() - 1)
+}
+
+/// Takes all things out of the scene.
+fn Stage.clear_things(mut s: Stage) {
+    s.scene.things.clear()
+    for actor in mut s.actors { actor.shown_as = .None }
 }
 
 /// How many degrees a picture of 4 by 3 would show, for a view so wide and high.
@@ -457,15 +476,18 @@ fn Stage.add_fixtures(mut s: Stage) {
 fn Stage.add_things(mut s: Stage, bolts: [Bolt], body: Option<OwnBody>) {
     let time = s.time
     let eye = s.scene.camera.eye
-    for actor in s.actors {
+    let actors = std.mem.take(mut s.actors)
+    for actor in mut actors {
         let .Some(costume) = s.costume_on(actor) else { continue }
         let thing = actor.shown(costume, time, s.draw_options.smooths)
         if costume.is_fireball && s.has_fire(thing.place) { continue }
         if body is .Some(own) && actor.thing.entity == s.player { thing.place = own.place }
         s.scenery.wardrobe.put_on(mut thing, costume, actor.thing.appearance, eye, time)
-        s.put(move thing, costume)
+        actor.shown_as = s.put(move thing, costume)
     }
+    s.actors = move actors
     let homes = [s.place_of(entity) for entity in s.spectacle.anchors()]
+    s.first_prop = s.scene.things.len().to_u32()
     s.spectacle.show(mut s.scene.things, s.scenery, mut s.dust, eye, time, homes)
     for bolt in bolts {
         // Lightning from the player's own gun stays with the player, who may have moved since.
@@ -512,22 +534,40 @@ priv fn Scenery.add_lights(
 
 /// Lights up all that gives light now. What doesn't show itself can still glow.
 fn Stage.add_lights(mut s: Stage) {
-    for blaze in s.blazes { if blaze.at(s.time) is .Some(light) { s.scene.lights.push(light) } }
+    for blaze in s.blazes {
+        let .Some(light) = blaze.at(s.time) else { continue }
+        if blaze.gun is .Some(shooter) { light.carrier = s.shown_as { actor => actor.thing.entity == shooter } }
+        s.scene.lights.push(light)
+    }
     for actor in s.actors {
         if actor.is_held() { continue }
         let place = actor.motion.at(s.time).place
         let flicker = flicker_of(actor.thing.entity, s.time)
+        let first = s.scene.lights.len()
         s.scenery.add_lights(mut s.scene.lights, actor, place, flicker)
+        number_lights(mut s.scene.lights, first, .Thing, actor.thing.entity.index.to_u64(), actor.shown_as)
     }
-    s.spectacle.add_lights(mut s.scene.lights, s.time)
-    for bygone in s.bygones { add_lights_of(bygone.cloud, mut s.scene.lights) }
-    add_lights_of(s.cloud, mut s.scene.lights)
+    s.spectacle.add_lights(mut s.scene.lights, s.time, s.first_prop)
+    let lights = std.mem.take(mut s.scene.lights)
+    for bygone in s.bygones { s.add_lights_of(bygone.cloud, mut lights) }
+    s.add_lights_of(s.cloud, mut lights)
+    s.scene.lights = move lights
 }
 
-priv fn add_lights_of(cloud: particles.Cloud, mut to: Vec<render.DynamicLight>) {
+priv fn Stage.add_lights_of(s: Stage, cloud: particles.Cloud, mut to: Vec<render.DynamicLight>) {
     cloud.each_light { lamp =>
-        to.push(render.DynamicLight { place: lamp.place, radius: lamp.radius, colour: lamp.colour })
+        to.push(render.DynamicLight {
+            place: lamp.place, radius: lamp.radius, colour: lamp.colour
+            number: if lamp.has_shadows { .Some(lamp.number) } else { .None }
+            carrier: s.shown_as { actor => actor.wake.has(lamp) || actor.outflow.has(lamp) }
+        })
     }
+}
+
+/// The number that the first such actor has among the things of the scene, if it shows.
+priv fn Stage.shown_as(s: Stage, is_it: Actor -> bool from { is_it }) -> Option<u32> {
+    let i = s.actors.find_index { actor => is_it(actor) }?
+    s.actors[i].shown_as
 }
 
 /// Puts the weapon in the player's hand, for somebody who looks like that, and whatever else the program wants there.
