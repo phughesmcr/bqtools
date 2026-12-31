@@ -21,6 +21,8 @@ done
 
 mkdir -p "$game/maps"
 "$work/bqcc" "$root"/examples/horde/*.blood -o "$game/progs.dat"
+# What its explosions look like, in engines that know such files.
+cp "$root/examples/horde/effectinfo.txt" "$game/"
 "$work/forge" "$root/examples/forge/castings" "$root/examples/forge/recordings" "$work/art" ${weight:+"$weight"}
 "$work/bqpack" make "$work/horde.wad" "$work/art/wad"
 # The map names the WAD, which has to lie beside it.
