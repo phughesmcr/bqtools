@@ -45,6 +45,7 @@ These programs were turned back and compiled again. `compare` looks at what othe
 | Arcane Dimensions | 9,792 | 9,788 |
 | Alkaline 1.2 | 5,692 | 5,690 |
 | Quoth, Copper and LibreQuake | 9,088 | 9,088 |
+| Brutalist Jam 3 | 3,775 | 3,771 |
 
 Alkaline's `worldspawn` is among those that can't be turned back, so its levels don't play the same.
 
