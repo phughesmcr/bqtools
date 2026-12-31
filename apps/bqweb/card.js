@@ -5,7 +5,7 @@
 const [STEPS, FRESH, CORNERS, UNIFORMS, BLOCKERS] = [0, 1, 2, 3, 4];
 
 /// How many numbers a `glcommon.Step` has, how many texels its textures have in a line, and the most groups of four numbers that a shader takes.
-const PER_STEP = 20;
+export const PER_STEP = 20;
 const ACROSS = 2048;
 const MAX_FOURS = 32;
 

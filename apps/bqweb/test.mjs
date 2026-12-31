@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 // Older versions of Node take a `.js` for something else than a module, unless it comes like this.
 const load = async name => import(`data:text/javascript,${encodeURIComponent(await readFile(new URL(name, import.meta.url), "utf8"))}`);
 const { Game } = await load("bqweb.js");
+const { PER_STEP } = await load("card.js");
 const { Fingers, Sharpness, Walk, scrollAt, stickFor } = await load("touch.js");
 
 const [wasm, program, level, horde] = await Promise.all(process.argv.slice(2, 6).map(path => readFile(path)));
@@ -60,7 +61,9 @@ const worldLines = game => {
 // With a graphics card, the page gets steps instead of pixels. There's none in Node to take them.
 assert.ok(first.samples === 0 && game.text("shader", 0, 0).startsWith("#version 300 es") && game.text("shader", 99, 0) === "");
 game.call("card", game.table, "", now);
-assert.ok(goOn(game, 1).samples === 1 && game.list(0, steps => steps.length) % 17 === 0 && worldLines(game) > 0);
+assert.ok(goOn(game, 1).samples === 1 && worldLines(game) > 0);
+const numbers = game.list(0, steps => steps.length);
+assert.ok(numbers > 0 && numbers % PER_STEP === 0, "the page takes as many numbers for a step as the game gives it");
 const texels = () => {
     const parts = [];
     while (game.texels((line, lines, words) => parts.push({ line, lines, count: words.length / 8192 })));
