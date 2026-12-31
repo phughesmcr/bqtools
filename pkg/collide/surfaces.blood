@@ -9,6 +9,9 @@ pub struct Surfaces {
     /// Only the tables that say where the walls are, what is on them and how bright they are.
     priv level: bsp.Level = bsp.Level {}
     priv textures: Vec<Texture> = []
+    /// A box around each face that `nearest` has come by, with some room to spare. Few programs ask, so most levels
+    /// need none.
+    priv boxes: Vec<Option<vec.Bounds>> = []
 }
 
 priv struct Texture {
@@ -28,13 +31,21 @@ pub struct FaceRange {
 /// The blocks with a finer grid for the light, or with other styles.
 priv const LIGHT_BLOCKS: [str; 4] = ["LMSHIFT", "DECOUPLED_LM", "LMOFFSET", "LMSTYLE"]
 
+/// How much room the box around a face has to spare, as its corners are rounded and so aren't quite on its plane.
+priv const SLACK: f32 = 1.0
+
 /// Those of a level that has none to show.
 pub fn Surfaces.none() -> Surfaces { Surfaces {} }
 
+fn Surfaces.new(move level: bsp.Level, move textures: Vec<Texture>) -> Surfaces {
+    let boxes: Vec<Option<vec.Bounds>> = Vec.filled(level.faces.len(), .None)
+    Surfaces { level, textures, boxes }
+}
+
 fn Surfaces.from_file(file: bsp.File) -> Surfaces fails { bsp.Error } {
     let textures = file.textures()?
-    Surfaces {
-        level: bsp.Level {
+    Surfaces.new(
+        bsp.Level {
             game: file.format().game(),
             planes: file.planes()?,
             vertices: file.vertices()?,
@@ -49,11 +60,11 @@ fn Surfaces.from_file(file: bsp.File) -> Surfaces fails { bsp.Error } {
                 for name in LIGHT_BLOCKS if file.extra_lump(name) is .Some(data)
             ],
         },
-        textures: Vec.from_fn(textures.len()) { i =>
+        Vec.from_fn(textures.len()) { i =>
             let .Some(texture) = textures.get(i) else { return Texture { name: [], width: 0.0, height: 0.0 } }
             Texture { name: texture.name.to_vec(), width: texture.width.to_f32(), height: texture.height.to_f32() }
         },
-    }
+    )
 }
 
 /// The name of a texture, by its number in the file. It's empty if there is none.
@@ -72,6 +83,26 @@ pub fn Surfaces.texture_of(s: Surfaces, face: u64) -> u64 { s.tex_info(face).tex
 pub fn Surfaces.corners(s: Surfaces, face: u64) -> Vec<vec.Vec3> {
     let it = s.level.faces[face]
     Vec.from_fn(it.edge_count.to_u64()) { i => s.level.corner(it, i.to_u32()) }
+}
+
+/// A box that the whole face is in, and any place that `nearest_place` finds on it. Without corners that's any at all.
+priv fn Surfaces.box_around(mut s: Surfaces, face: u64) -> vec.Bounds {
+    if s.boxes[face] is .Some(known) { return known }
+    let it = s.level.faces[face]
+    if it.edge_count == 0 {
+        let far = std.f32.INFINITY
+        return vec.Bounds { low: vec.vec3(-far, -far, -far), high: vec.vec3(far, far, far) }
+    }
+    let low = s.level.corner(it, 0)
+    let high = low
+    for i in 1..it.edge_count {
+        let corner = s.level.corner(it, i)
+        low = low.min(corner)
+        high = high.max(corner)
+    }
+    let box = vec.Bounds { low, high }.widened(SLACK)
+    s.boxes[face] = .Some(box)
+    box
 }
 
 /// Which way a face looks.
@@ -102,22 +133,24 @@ pub fn Surfaces.texture_place(s: Surfaces, face: u64, p: vec.Vec3) -> (f32, f32)
 
 /// The point of a face that is nearest to `p`.
 pub fn Surfaces.nearest_place(s: Surfaces, face: u64, p: vec.Vec3) -> vec.Vec3 {
-    let corners = s.corners(face)
-    if corners.is_empty() { return p }
-    let plane = s.level.planes[s.level.faces[face].plane.to_u64()]
+    let it = s.level.faces[face]
+    if it.edge_count == 0 { return p }
+    let plane = s.level.planes[it.plane.to_u64()]
     let normal = plane.normal
     let flat = p.sub(normal.scale(normal.dot(p) - plane.dist))
     let (is_left, is_right) = (false, false)
-    let best = corners[0]
-    for i in 0..corners.len() {
-        let from = corners[i]
-        let way = corners[(i + 1) % corners.len()].sub(from)
+    let from = s.level.corner(it, 0)
+    let best = from
+    for i in 1..=it.edge_count {
+        let to = s.level.corner(it, if i == it.edge_count { 0 } else { i })
+        let way = to.sub(from)
         let side = way.cross(flat.sub(from)).dot(normal)
         is_left = is_left || side > 0.0
         is_right = is_right || side < 0.0
         let along = if way.is_zero() { 0.0 } else { std.num.clamp(flat.sub(from).dot(way) / way.dot(way), 0.0, 1.0) }
         let on_edge = from.add(way.scale(along))
         if distance_squared(on_edge, flat) < distance_squared(best, flat) { best = on_edge }
+        from = to
     }
     // A point beside no edge is on the face itself.
     if is_left && is_right { best } else { flat }
@@ -131,8 +164,9 @@ priv fn distance_squared(a: vec.Vec3, b: vec.Vec3) -> f32 {
 /// The face of a model that is nearest to `p`, and of several the first.
 ///
 /// All faces of a node lie on its plane. So whatever is behind a plane further away than the best so far can be left
-/// out, and a level with many thousands of faces takes a look at a few.
-pub fn Surfaces.nearest(s: Surfaces, faces: FaceRange, p: vec.Vec3) -> Option<u64> {
+/// out, and a level with many thousands of faces takes a look at a few. A long floor has hundreds on one plane, and
+/// their boxes say which of those are near.
+pub fn Surfaces.nearest(mut s: Surfaces, faces: FaceRange, p: vec.Vec3) -> Option<u64> {
     let best: Option<u64> = .None
     let least = std.f32.INFINITY
     let todo: Vec<(bsp.Child, f32)> = [(faces.root, 0.0)]
@@ -155,6 +189,8 @@ pub fn Surfaces.nearest(s: Surfaces, faces: FaceRange, p: vec.Vec3) -> Option<u6
             let cost = s.level.faces[face].edge_count.to_u64() + 1
             if cost > left { return best }
             left -= cost
+            let box = s.box_around(face)
+            if distance_squared(p.max(box.low).min(box.high), p) > least { continue }
             let distance = distance_squared(s.nearest_place(face, p), p)
             let is_better = distance < least || distance == least && face < (best ?? 0)
             if is_better && face >= faces.first && face < faces.first + faces.count {
