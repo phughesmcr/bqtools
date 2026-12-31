@@ -62,6 +62,11 @@ Explosions, shots and blood have a new look, rockets throw shadows, and fire and
 - `particleeffectnum` and `pointparticles` are there for a game in Blood, and [horde's effects](examples/horde/effects.blood) show how to use them.
 - `bqcc` takes a `for` through all values of an enum, such as `for kind in Kind.values()`.
 
+**On Windows.**
+
+- `bqcc` compiles a game in Blood whose files are named with `\`, as in `game\package.blood`. It took that file for a part of the game, and stopped.
+- `bqcc --emit=blood` calls the package after its folder. If the path had a `\` in it, the name was the whole path.
+
 ## 0.1.3
 
 Agents and scripts can play, you move at once on servers of Quake's own protocol, and the programs for the command line are there for Windows as an experiment. If you play on servers of others, or run one, please update: strangers can do less harm.
