@@ -2,6 +2,16 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.5
+
+**For players and mods.**
+
+- Things move as in Quake. We ran id's 32 levels on id's own server and on ours, and compared [every field of every thing](pkg/qcserver/README.md#held-against-ids-own-server). Monsters turn and step as they do there, items have the same boxes, walls slow you down by as much, and lifts, nails and corpses do the same. Where Quake, Ironwail and Quakespasm-Spiked agreed, ours had followed FTEQW.
+- What a door or a train is made of no longer turns for a mod that doesn't ask for it with `DP_SV_ROTATINGBMODEL`. In Quake only the picture turns, and levels can have something turned that would then be in the way. Programs of version 7 and Hexen II's still have it.
+- What you do counts before a mod's `StartFrame`, and not after it.
+- `vectoangles` gives whole degrees, and `team` begins at 1, as in Quake.
+- `sv_maxvelocity` is 2000 by default, and was 10000.
+
 ## 0.1.4
 
 Explosions, shots and blood have a new look, rockets throw shadows, and fire and lamps glow. Mods show effects of their own, and you can change one while you play. If you host a game with a password and go to another with `game NAME`, please update: the next one was open to everyone.

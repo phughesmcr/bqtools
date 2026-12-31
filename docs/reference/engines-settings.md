@@ -1908,7 +1908,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `collision_impactnudge` | - | - | - | `0.03125` | - | how much to back off from the impact |
 | `collision_triangle_axialsides` | - | - | - | `1` | - | generate axially-aligned edge planes on triangles - otherwise use perpendicular edge planes |
 | `collision_triangle_bevelsides` | - | - | - | `0` | - | generate sloped edge planes on triangles - if 0, see axialedgeplanes |
-| `edgefriction` | - | `2` | `2` | `1` | - | More friction at a ledge |
+| `edgefriction` | - | `2` | `2` | `1` | `2` | More friction at a ledge |
 | `pm_airstep` | "" | "" | - | - | - | Allows players to step up while jumping |
 | `pm_autobunny` | "" | "" | - | - | - | Players will continue jumping without needing to release the jump button |
 | `pm_bunnyfriction` | "" | `1` | - | - | - | Replicates NQ behaviour, ensuring that there's at least a frame of friction while jumping - friction is proportional to tick rate |
@@ -1982,7 +1982,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `sv_maxairspeed` | - | - | - | `30` | `30` | The most speed that a player steers in the air |
 | `sv_maxspeed` | `320` | `320` | `320` | `320` | `320` | The most speed of a player |
 | `sv_maxtic` | `0.1` | - | - | - | - | The maximum interval between running physics frames |
-| `sv_maxvelocity` | `10000` | `2000` | `2000` | `2000` | `10000` | The most speed of anything |
+| `sv_maxvelocity` | `10000` | `2000` | `2000` | `2000` | `2000` | The most speed of anything |
 | `sv_mintic` | `0.013` | - | - | - | - | The minimum interval between running physics frames |
 | `sv_nostep` | - | `0` | `0` | `0` | - | Players don't climb steps |
 | `sv_nqplayerphysics` | `auto` | `1` | - | - | - | Disable player prediction and run NQ-style player physics instead |

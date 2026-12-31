@@ -4,7 +4,7 @@
 
 What FTEQW, QSS, Ironwail, DarkPlaces and bqtools can do, side by side.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with what 0.1.4 changed in the picture. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with what 0.1.4 changed in the picture and 0.1.5 in how things move. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
 
 - [Settings](engines-settings.md): each one and its value at the start
 - [Commands](engines-commands.md) of the console
@@ -434,7 +434,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Rotating brush collision | Yes | Partial | No | Yes | Yes | QSS: only after the mod asks for `DP_SV_ROTATINGBMODEL` |
+| Rotating brush collision | Yes | Partial | No | Yes | Partial | QSS: only after the mod asks for `DP_SV_ROTATINGBMODEL`. bqtools: if the mod has that name in it, or is version 7 or Hexen II's |
 | Capsule collision | Partial | No | No | No | No | FTEQW: capsule vs bbox marked NYI. DarkPlaces has capsules only in its ODE code, which is not built |
 | Arbitrary gravity direction | Yes | No | No | No | No | `gravitydir` |
 | Per-entity `.gravity` | Yes | Yes | Yes | Yes | Yes |  |
@@ -442,7 +442,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Game code takes over physics (`customphysics`) | Yes | Yes | No | No | No |  |
 | `SV_RunClientCommand` / `SV_PlayerPhysics` hooks | Yes | Yes | No | Yes | Yes | DarkPlaces `SV_PlayerPhysics`, not `SV_RunClientCommand` |
 | QW-style or NQ-style player movement choice | Yes | Yes | No | No | Partial | `sv_nqplayerphysics` (FTEQW `auto`, QSS `1`). bqtools decides by the client's protocol, no setting. DarkPlaces `sv_airaccel_qw` reaches only its client's prediction and the game's program |
-| `sv_maxvelocity` default | 10000 | 2000 | 2000 | 2000 | 10000 |  |
+| `sv_maxvelocity` default | 10000 | 2000 | 2000 | 2000 | 2000 |  |
 | `sv_gravity`, `sv_friction`, `sv_stopspeed`, `sv_maxspeed`, `sv_accelerate` | Yes | Yes | Yes | Yes | Yes |  |
 | `sv_airaccelerate`, `sv_wateraccelerate`, `sv_waterfriction`, `sv_spectatormaxspeed` | Yes | Yes | No | Partial | No | bqtools uses accelerate and friction for water too. DarkPlaces has all but `sv_spectatormaxspeed`; -1 means as on the ground |
 | `edgefriction` | Yes | Yes | Yes | Off | Yes | Default 2. DarkPlaces `edgefriction` default 1, which adds none; Ironwail 2 |

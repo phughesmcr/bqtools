@@ -35,7 +35,7 @@ CONTRIBUTING.md has what to run, how to test and what to leave out.
 - The project is GPL-2.0-or-later. Take code only from where that allows it, and say so in `COPYRIGHT`, or for a whole package in its own `NOTICE.md` in `vendor/`.
 - Doom 3 and TrenchBroom are GPL-3: read about their ideas, and copy nothing.
 - Don't open the source of `quake2-rerelease-dll`, and take no code from Half-Life's SDK. Their licences don't fit ours.
-- FTEQW is the measure for what a mod can tell, and the 2021 re-release for what has to run. Do better than both wherever a mod can't tell.
+- What id's engine, Ironwail and Quakespasm-Spiked agree on is the measure for what a mod can tell, FTEQW for what only it has, and the 2021 re-release for what has to run. Do better than both wherever a mod can't tell.
 
 ## Text
 
