@@ -1,0 +1,314 @@
+/// Makes a program that's been compiled do the same in fewer statements, with fewer globals.
+///
+/// Each function is taken apart into blocks, and each of its values gets a place of its own. Then what's known of the
+/// values makes the steps better, and what nobody wants is left out. In the end the values get places again, as few as
+/// will do.
+///
+/// What QuakeC leaves to the engine stays as it is. An engine may look at any global with a name when it's called, or
+/// change it, so each has what the source says at every call. Which statements a program stops at, if it runs too many,
+/// does change, but it never runs more than before, and an endless loop is still one.
+namespace qcc
+
+/// From this level on, code can move.
+priv const MOVES: u8 = 2
+
+/// From this one on, it can be there twice.
+priv const COPIES: u8 = 3
+
+/// How often a function is gone through at most. Few get better after the second time.
+priv const ROUNDS: u64 = 4
+
+/// Where a function's code and its words are.
+@derive(Copy)
+priv struct Written {
+    /// Its number in the program.
+    number: u32
+    /// Its statements.
+    first: u64
+    end: u64
+    /// Its own words, of which the first are its parameters.
+    first_local: u64
+    own: u64
+    parameters: u64
+    /// How many of them the VM saves.
+    saved: u64
+}
+
+/// Which function each global belongs to, and whether it has to stay where it is.
+priv struct Belongings {
+    owner: Vec<u32>
+    stays: std.BitSet
+    /// The first and the last global of the widest name that each has, which an address may reach.
+    span: Vec<(u32, u32)>
+}
+
+/// The owner of a global that no function has to itself.
+priv const NOBODY: u32 = 0xffff_ffff
+
+/// Makes the program better, as far as its level says.
+fn Compiler.optimise(mut c: Compiler) {
+    // The numbers of functions and fields are known by now.
+    for (to, from) in std.mem.take(mut c.copies) {
+        c.out.globals[to] = c.out.globals[from]
+    }
+    if c.extras.has_lines {
+        let lines = c.line_of_each()
+        for at in 0..c.code.len() {
+            c.code[at].line = lines[at]
+        }
+    }
+    let belongings = c.belongings()
+    c.settle_constants(belongings)
+    let code: Vec<Instruction> = [c.code[0]]
+    let shared: u64 = 0
+    for f in 0..c.written.len() {
+        let made = c.written[f]
+        let better = c.better(f, belongings)
+        c.written[f].first = code.len()
+        if better is .Some((statements, frame)) {
+            c.written[f].own = frame.own
+            c.written[f].saved = frame.own
+            shared = std.num.max(shared, frame.shared)
+            code.append_copy(statements)
+        } else {
+            code.append_copy(c.code.slice(made.first, made.end))
+        }
+        c.written[f].end = code.len()
+    }
+    c.code = code
+    if c.extras.has_lines { c.lines = [(at, c.code[at].line.to_u64()) for at in 0..c.code.len()] }
+    c.close_up(shared, belongings)
+}
+
+/// Finds whose each global is, and which are used in ways that a function's code doesn't show.
+priv fn Compiler.belongings(c: Compiler) -> Belongings {
+    let count = c.out.globals.len()
+    let all = Belongings {
+        owner: Vec.filled(count, NOBODY),
+        stays: std.BitSet.new(),
+        span: Vec.from_fn(count) { at => (at.to_u32(), at.to_u32()) },
+    }
+    for f in 0..c.written.len() {
+        for at in c.written[f].first_local..c.written[f].first_local + c.written[f].own {
+            all.owner[at] = f.to_u32()
+        }
+    }
+    for def in c.defs {
+        let words = if def.ty is .Field(_) { 1 } else { def.ty.words() }
+        for at in def.at..def.at + words {
+            let (first, last) = all.span[at]
+            if last - first + 1 < words.to_u32() { all.span[at] = (def.at.to_u32(), (def.at + words - 1).to_u32()) }
+        }
+    }
+    // A local with a first value has it from the start.
+    for at in 0..count {
+        if all.owner[at] != NOBODY && c.out.globals[at] != 0 { all.keep(at, c.written) }
+    }
+    for (to, at) in c.pointers {
+        all.keep(to, c.written)
+        all.keep(at, c.written)
+    }
+    for f in 0..c.written.len() {
+        for s in c.code[c.written[f].first..c.written[f].end] {
+            if takes_place(s.code) { all.keep(s.a, c.written) }
+            for words in [s.reads()[0], s.reads()[1], s.reads()[2], s.result()] {
+                for at in words.at..words.at + words.count {
+                    if at < count && all.owner[at] != f.to_u32() && all.owner[at] != NOBODY { all.keep(at, c.written) }
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Has a global stay where it is, with all that has the same name. If it has none, all of its function's stay.
+priv fn Belongings.keep(mut all: Belongings, at: u64, made: [Written]) {
+    let (first, last) = all.span[at]
+    let _ = all.stays.set(at)
+    if first == last && all.owner[at] != NOBODY {
+        let Written { first_local, own, .. } = made[all.owner[at].to_u64()]
+        for word in first_local..first_local + own {
+            let _ = all.stays.set(word)
+        }
+        return
+    }
+    for word in first..last + 1 {
+        let _ = all.stays.set(word.to_u64())
+    }
+}
+
+/// Finds the globals that nothing changes: constants, and what stands for a function or a field.
+priv fn Compiler.settle_constants(mut c: Compiler, all: Belongings) {
+    let end = c.end_of_shared()
+    for def in c.defs {
+        let is_constant = match def.ty {
+            .Field(_) if !def.is_variable => true
+            _ => def.is_initialized && !def.is_assigned && !def.is_var && !def.name.starts_with("autocvar_")
+        }
+        if !is_constant || def.is_local || def.at < end || c.is_translated(def) { continue }
+        for at in def.at..def.at + if def.ty is .Field(_) { 1 } else { def.ty.words() } {
+            if !all.stays.get(at) { let _ = c.settled.set(at) }
+        }
+    }
+    for s in c.code {
+        let result = s.result()
+        for at in result.at..result.at + result.count {
+            let _ = c.settled.clear(at)
+        }
+    }
+}
+
+/// Whether an engine may put this text in another language.
+priv fn Compiler.is_translated(c: Compiler, def: Def) -> bool { def.name.starts_with("dotranslate_") }
+
+/// Where the globals end that an engine knows by their places.
+priv fn Compiler.end_of_shared(c: Compiler) -> u64 {
+    if c.defs.find_index({ def => def.name == "end_sys_globals" }) is .Some(i) { c.defs[i].at } else { 0 }
+}
+
+/// A better way to do what a function does, and the words that it takes. There's none if it's left as it is.
+priv fn Compiler.better(mut c: Compiler, f: u64, all: Belongings) -> Option<(Vec<Instruction>, Frame)> {
+    let made = c.written[f]
+    let code = c.code[made.first..made.end].to_vec()
+    // No compiler writes these, and they jump in a way of their own.
+    if code.any({ s => progs.OPS[s.code.index()].op is .Switch | .Case }) { return .None }
+    let taken = std.BitSet.new()
+    for word in 0..made.own {
+        if all.stays.get(made.first_local + word) { let _ = taken.set(word) }
+    }
+    for at in 0..code.len() {
+        code[at] = own_operands(code[at], made, taken)?
+    }
+    let level = c.extras.optimise
+    let b = Body.new(code, made.own, made.parameters)
+    b.drop_unreached()
+    let count = code.len()
+    for _ in 0..ROUNDS {
+        b.rename()
+        if level >= MOVES { c.skip_sides(mut b) }
+        c.follow(mut b, level >= MOVES)
+        for i in b.order {
+            c.test_directly(mut b.blocks[i])
+        }
+        b.straighten(level >= MOVES)
+        c.give_directly(mut b)
+        b.drop_unwanted()
+        let now = b.statements().len()
+        if now >= count { break }
+        count = now
+    }
+    if level >= MOVES { b.arrange() }
+    if level >= COPIES {
+        b.copy_short()
+        b.drop_unreached()
+        c.follow(mut b, true)
+        b.drop_unwanted()
+    }
+    b.straighten(level >= MOVES)
+    b.rename()
+    let frame = b.place(taken, Room { parameters: made.parameters, own: made.own })?
+    b.straighten(level >= MOVES)
+    let statements = b.statements()
+    if statements.len() > MAX_JUMP { return .None }
+    for at in 0..statements.len() {
+        let s = statements[at]
+        statements[at] = Instruction {
+            a: made.place_of(s.a), b: made.place_of(s.b), c: made.place_of(s.c), ..s
+        }
+    }
+    .Some((statements, frame))
+}
+
+/// Where the global is that one of the function's own words has become.
+priv fn Written.place_of(f: Written, at: u64) -> u64 {
+    if is_own(at) && at < SHARED { at - OWN + f.first_local } else { at }
+}
+
+/// The same instruction with the function's own words where they're told apart from globals. There's none if one of its
+/// operands is only partly in words that have to stay.
+priv fn own_operands(move s: Instruction, made: Written, taken: std.BitSet) -> Option<Instruction> {
+    let (reads, written) = (s.reads(), s.written())
+    for i in 0..3 {
+        let words = if written == .Some(i) { s.result() } else { reads[i] }
+        if words.count == 0 || words.at < made.first_local || words.at >= made.first_local + made.own { continue }
+        let first = words.at - made.first_local
+        let staying: u64 = 0
+        for word in first..first + words.count {
+            if taken.get(word) { staying += 1 }
+        }
+        if staying == words.count { continue }
+        if staying != 0 || first + words.count > made.own { return .None }
+        s = s.with(i, OWN + first)
+    }
+    .Some(s)
+}
+
+/// Marks so many from the first.
+priv fn keep(mut is_kept: Vec<bool>, first: u64, count: u64) {
+    for at in first..std.num.min(first + count, is_kept.len()) {
+        is_kept[at] = true
+    }
+}
+
+/// Leaves out the globals that nothing uses any more, and moves the rest together.
+priv fn Compiler.close_up(mut c: Compiler, shared: u64, all: Belongings) {
+    let count = c.out.globals.len()
+    let is_kept: Vec<bool> = Vec.filled(count, false)
+    keep(mut is_kept, 0, std.num.max(progs.RESERVED, c.end_of_shared() + 1))
+    for def in c.defs {
+        // A field's says where it is in an entity, which the program's list of them is made from.
+        if def.ty is .Field(_) { keep(mut is_kept, def.at, 1) } else if def.is_looked_up() {
+            keep(mut is_kept, def.at, def.ty.words())
+        }
+    }
+    for made in c.written {
+        keep(mut is_kept, made.first_local, made.own)
+    }
+    for (to, at) in c.pointers {
+        keep(mut is_kept, to, 1)
+        let (first, last) = all.span[at]
+        keep(mut is_kept, first.to_u64(), (last - first + 1).to_u64())
+    }
+    for s in c.code {
+        for words in [s.reads()[0], s.reads()[1], s.reads()[2], s.result()] {
+            keep(mut is_kept, words.at, words.count)
+        }
+        if takes_place(s.code) {
+            let (first, last) = all.span[s.a]
+            keep(mut is_kept, first.to_u64(), (last - first + 1).to_u64())
+        }
+    }
+    let place: Vec<u64> = Vec.with_capacity(count + 1)
+    let globals: Vec<u32> = []
+    for at in 0..count {
+        place.push(globals.len())
+        if is_kept[at] { globals.push(c.out.globals[at]) }
+    }
+    place.push(globals.len())
+    let end = globals.len()
+    c.out.globals = globals
+    let _ = c.add_words(shared)
+    for at in 0..c.code.len() {
+        let s = c.code[at]
+        let slots = s.slots()
+        for i in 0..3 {
+            let is_place = match slots[i] {
+                .Unused => is_call(s.code)
+                .Number | .Jump => false
+                _ => true
+            }
+            if is_place && s.operands()[i] != 0 {
+                let at = s.operands()[i]
+                s = s.with(i, if at >= SHARED { at - SHARED + end } else { place[at] })
+            }
+        }
+        c.code[at] = s
+    }
+    for i in 0..c.defs.len() {
+        c.defs[i].at = place[c.defs[i].at]
+    }
+    c.pointers = [(place[to], place[at]) for (to, at) in c.pointers]
+    for made in c.written {
+        c.out.place_function(made.number, made.first, place[made.first_local], made.saved)
+    }
+}

@@ -27,7 +27,7 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `-D NAME`, `-D NAME=VALUE` | Defines a macro |
 | `-I FOLDER` | Looks in this folder too for files that the source names |
 | `-W CODE`, `-W no-CODE`, `-W error-CODE` | Gives [a warning](#warnings), or doesn't, or refuses the program for it |
-| `-O1`, `-O2`, `-O3` | Leaves out the names that no engine looks up, so the file is smaller. All three mean the same, and the program plays the same |
+| `-O1`, `-O2`, `-O3` | Makes the program [faster and smaller](#a-faster-program). It plays the same |
 | `-g` | For debugging. Writes `progs.lno`, which has the line of each statement, for [bqcvm](bqcvm.md) and FTEQW. The program also stops at [an index past the end](quakec.md#an-index-past-the-end) of an array. Without `-g`, bqcc deletes a `progs.lno` from before that would now name the wrong lines |
 | `--engines` | Compiles, and then says [which engines have all that the mod calls](bqcvm.md#which-engines-have-it), with the line of each call |
 | `--json` | Says [what's wrong as JSON](#for-other-programs), on standard output |
@@ -68,6 +68,45 @@ With `--engines` too, there's also a line for each engine, which has `engine` an
 ```
 
 `refuses` says why the engine doesn't load the program. `optional` has what the mod asks about first, with its `question`, and `ignores` what the engine takes though nothing happens. `leaves_out` names the sides, `client` or `menu`, that the engine never runs. What's empty isn't there. An engine that lacks something doesn't change the exit code.
+
+## A faster program
+
+Without `-O`, the program has its code as the source says it. Each level does what those before it do, and more:
+
+| | What it does |
+|---|---|
+| `-O1` | Leaves out the names that no engine looks up. Works out what's known before the program runs, and has a value go straight to where it's for, instead of by a copy. Leaves out code that nothing reaches, jumps to jumps, and values that nobody wants. Locals that aren't needed at the same time share a place. The code keeps its order |
+| `-O2` | Moves and merges code. The second side of `&&` and `||` waits for the first if it calls nothing, a value that's there already isn't worked out or loaded again, and a short end that several ways lead to is there for each of them |
+| `-O3` | Has a loop test at its end, for one jump less each time around. The program is a little larger again |
+
+What that gains in [Copper](http://www.lunaran.com/copper/) 1.30, compiled for `id`, with every monster of a level awake:
+
+| | No `-O` | `-O1` | `-O2` | `-O3` |
+|---|---:|---:|---:|---:|
+| Statements in a frame of e1m3 | 4,288 | 3,659 | 3,224 | 3,223 |
+| e2m6 | 5,555 | 4,740 | 4,184 | 4,184 |
+| e3m5 | 3,444 | 2,958 | 2,574 | 2,574 |
+| e4m3 | 6,713 | 5,736 | 4,931 | 4,930 |
+| Statements in the file | 45,894 | 42,847 | 42,057 | 42,385 |
+| Words of globals | 12,271 | 6,568 | 6,579 | 6,579 |
+| Size of the file in bytes | 710,472 | 542,880 | 536,604 | 539,228 |
+
+A whole frame of these levels takes 4 to 6% less time with `-O1`, and 6 to 8% less with `-O2`, as most of it is the server's own work and not the program's. In [our benches](../../bench/README.md) of the interpreter alone, sums, vectors, pointers and calls take 13 to 21% less with `-O1`, and code that only loads and stores fields as long as before. The levels ran on an x86-64 processor under Linux.
+
+`-O2` is a good choice for a mod. `-O3` only gains where a program counts and adds in long loops, up to 10% of the statements in our own benches, and Copper has few of those.
+
+What stays as it is:
+
+- The program runs on the same engines, and never takes more statements than without `-O`, so none calls a loop a runaway that wasn't one.
+- What an engine, a level or the console can look up is there: all functions, all globals, the names of all but constants and locals, and all fields. A `var` or an `autocvar_` may change, so it counts as unknown.
+- What QuakeC leaves to the engine: whether minus zero and what's no number are true, what a call changes, and what a field of a removed entity has.
+
+What it costs:
+
+- `-g` works with each level, and each statement has the line that it's from. But locals have no names in the debugger. A line can be left without code, and a breakpoint on it then stands for the next one that has some.
+- `bqcvm decompile` can't turn every function [back into QuakeC](bqcvm.md#back-into-quakec), and what it writes may not compile.
+
+With `--std=qcc`, `-O` only leaves out names, as code for that dialect may rely on what `qcc` leaves behind.
 
 ## Two kinds of QuakeC
 

@@ -1,0 +1,252 @@
+/// Gives a function's own words their places in the end. Those that are never in use at the same time share one, and
+/// only what a call would spoil is among those that the VM saves.
+namespace qcc
+
+/// The places of a function's words that are taken from the start.
+@derive(Copy)
+priv struct Room {
+    /// How many words its parameters take, which a call puts first.
+    parameters: u64
+    /// How many it had before. Of what an array or a pointer may reach, each is one of these.
+    own: u64
+}
+
+/// What a function needs in the end.
+@derive(Copy, Eq)
+priv struct Frame {
+    /// How many words it has to itself, all of which the VM saves.
+    own: u64
+    /// How many of those that all functions share it uses.
+    shared: u64
+}
+
+/// Own words that have to stay next to each other.
+priv struct Group {
+    first: u64
+    count: u64
+    /// Where it has to go, or has gone.
+    place: Option<u64> = .None
+    /// Whether a call finds something in it that's wanted later.
+    is_saved: bool = false
+    /// Whether it's read before anything has set it.
+    is_lasting: bool = false
+    /// The groups that are in use while it is.
+    rivals: std.BitSet = std.BitSet.new()
+    /// The groups that it's copied to or from.
+    kin: Vec<u64> = []
+}
+
+/// Finds the groups, and which one each word is in.
+priv fn Body.groups(b: Body) -> (Vec<Group>, Vec<u64>) {
+    let is_tied: Vec<bool> = Vec.filled(b.own + 1, false)
+    let is_used: Vec<bool> = Vec.filled(b.own, false)
+    b.each_operand { words =>
+        if words.count > 0 && is_own(words.at) {
+            for word in words.at - OWN..words.at - OWN + words.count {
+                is_used[word] = true
+                if word > words.at - OWN { is_tied[word] = true }
+            }
+        }
+    }
+    let groups: Vec<Group> = []
+    let group_of: Vec<u64> = Vec.filled(b.own, 0)
+    for word in 0..b.own {
+        if !is_used[word] { continue }
+        if is_tied[word] { groups[groups.len() - 1].count += 1 } else { groups.push(Group { first: word, count: 1 }) }
+        group_of[word] = groups.len() - 1
+        if b.lasting.get(word) { groups[groups.len() - 1].is_lasting = true }
+    }
+    b.pinned.for_each { at, word =>
+        let word_at = at - OWN
+        if is_used[word_at] {
+            let group = groups[group_of[word_at]].first
+            // Its first word can only be one that came before in the function too.
+            groups[group_of[word_at]].place = .Some(word - (word_at - group))
+        }
+    }
+    (groups, group_of)
+}
+
+/// Shows `see` the words that each operand takes.
+priv fn Body.each_operand(b: Body, see: Words -> ()) {
+    for i in b.order {
+        for s in b.blocks[i].steps {
+            for read in s.reads() {
+                see(read)
+            }
+            see(s.result())
+        }
+        see(b.blocks[i].exit.reads())
+    }
+}
+
+/// Notes that two groups can't share a word.
+priv fn part(mut groups: Vec<Group>, one: u64, other: u64) {
+    if one == other { return }
+    let _ = groups[one].rivals.set(other)
+    let _ = groups[other].rivals.set(one)
+}
+
+/// Finds which groups are in use together, and which of them calls would spoil.
+priv fn Body.compare(b: Body, mut groups: Vec<Group>, group_of: [u64]) {
+    let live = b.liveness()
+    let first = live.start[b.order[0]].to_vec()
+    for one in first {
+        for other in first {
+            part(mut groups, group_of[one], group_of[other])
+        }
+    }
+    for i in b.order {
+        let now = live.end[i].clone()
+        want(mut now, b.blocks[i].exit.reads())
+        let steps = b.blocks[i].steps.view_of()
+        for back in 1..steps.len() + 1 {
+            let s = steps[steps.len() - back]
+            if effect(s.code) is .Calls { now.for_each_set { word => groups[group_of[word]].is_saved = true } }
+            let result = s.result()
+            if result.count > 0 && is_own(result.at) {
+                let group = group_of[result.at - OWN]
+                // A copy can share its place with what it's of, as long as neither changes.
+                let copied: Option<u64> = if is_store(s.code) && is_own(s.a) { .Some(group_of[s.a - OWN]) } else {
+                    .None
+                }
+                if copied is .Some(from) && !are_alike(groups[from], s.a - OWN, groups[group], s.b - OWN) {
+                    copied = .None
+                }
+                now.for_each_set { word =>
+                    if copied != .Some(group_of[word]) { part(mut groups, group, group_of[word]) }
+                }
+                if copied is .Some(from) {
+                    groups[group].kin.push(from)
+                    groups[from].kin.push(group)
+                } else if result.count > 1 {
+                    for read in s.reads() {
+                        if read.count > 0 && is_own(read.at) { part(mut groups, group, group_of[read.at - OWN]) }
+                    }
+                }
+            }
+            step_back(mut now, s)
+        }
+    }
+}
+
+/// Whether these words would be at the same place if the groups were.
+priv fn are_alike(one: Group, at: u64, other: Group, other_at: u64) -> bool {
+    one.count == other.count && at - one.first == other_at - other.first
+}
+
+/// Whether a group can have the words from `place` on.
+priv fn is_free(groups: [Group], i: u64, place: u64) -> bool {
+    let end = place + groups[i].count
+    let rival = groups[i].rivals.first_set()
+    while rival is .Some(k) {
+        if groups[k].place is .Some(at) && at < end && place < at + groups[k].count { return false }
+        rival = groups[i].rivals.next_set(k + 1)
+    }
+    // To copy words over some of themselves would spoil them.
+    groups[i].kin.all { k =>
+        !(groups[k].place is .Some(at) && at != place && at < end && place < at + groups[k].count)
+    }
+}
+
+/// Whether any of these words is in the set.
+priv fn meets_any(set: std.BitSet, words: Words) -> bool {
+    set.next_set(words.at) is .Some(at) && at < words.at + words.count
+}
+
+/// Whether it can, all before `edge` or all from there on, without any that's taken.
+priv fn fits(groups: [Group], i: u64, place: u64, taken: std.BitSet, edge: u64) -> bool {
+    let words = Words { at: place, count: groups[i].count }
+    (place + words.count <= edge || place >= edge) && is_free(groups, i, place) && !meets_any(taken, words)
+}
+
+/// Finds a place for a group: where what it's copied to or from is, if that's free, or else the first that is. It's all
+/// before `edge` or all from there on.
+priv fn settle(mut groups: Vec<Group>, i: u64, taken: std.BitSet, edge: u64) {
+    let best: Option<u64> = .None
+    for other in groups[i].kin {
+        if groups[other].place is .Some(place) && fits(groups, i, place, taken, edge) {
+            best = .Some(place)
+            break
+        }
+    }
+    let place: u64 = 0
+    while best is .None {
+        if fits(groups, i, place, taken, edge) { best = .Some(place) }
+        place += 1
+    }
+    groups[i].place = best
+}
+
+/// Gives every word its place, or none if they can't all have one. `taken` are those that have to stay where they are.
+fn Body.place(mut b: Body, taken: std.BitSet, room: Room) -> Option<Frame> {
+    let (groups, group_of) = b.groups()
+    b.compare(mut groups, group_of)
+    let saved: u64 = if taken.last_set() is .Some(last) { last + 1 } else { 0 }
+    let lasting = taken.clone()
+    for i in 0..groups.len() {
+        let Group { place, count, is_saved, is_lasting, .. } = groups[i]
+        let .Some(at) = place else { continue }
+        if !is_free(groups, i, at) || meets_any(taken, Words { at, count }) { return .None }
+        if is_saved || is_lasting { saved = std.num.max(saved, at + count) }
+    }
+    // Nothing else may have a place that holds something from the start, and every call sets the parameters'.
+    let before = taken.clone()
+    for at in 0..room.parameters {
+        let _ = before.set(at)
+    }
+    for i in 0..groups.len() {
+        if !groups[i].is_lasting { continue }
+        if groups[i].place is .None {
+            for k in 0..groups.len() {
+                part(mut groups, i, k)
+            }
+            settle(mut groups, i, before, std.u64.MAX)
+        }
+        let place = groups[i].place ?? 0
+        for at in place..place + groups[i].count {
+            let _ = lasting.set(at)
+        }
+        saved = std.num.max(saved, place + groups[i].count)
+    }
+    for i in 0..groups.len() {
+        if !groups[i].is_saved || groups[i].place is .Some(_) { continue }
+        settle(mut groups, i, lasting, std.u64.MAX)
+        saved = std.num.max(saved, (groups[i].place ?? 0) + groups[i].count)
+    }
+    // The parameters' are always counted, which is how whoever reads the program knows whose they are.
+    let own = std.num.max(saved, room.parameters)
+    if own > room.own { return .None }
+    let end = own
+    for i in 0..groups.len() {
+        if groups[i].place is .None { settle(mut groups, i, lasting, own) }
+        end = std.num.max(end, (groups[i].place ?? 0) + groups[i].count)
+    }
+    b.move_words { word =>
+        let group = groups[group_of[word]]
+        let place = (group.place ?? 0) + word - group.first
+        if place < own { OWN + place } else { SHARED + place - own }
+    }
+    .Some(Frame { own, shared: end - own })
+}
+
+/// Gives each of the function's own words another place.
+priv fn Body.move_words(mut b: Body, place: u64 -> u64) {
+    for i in b.order {
+        for at in 0..b.blocks[i].steps.len() {
+            let s = b.blocks[i].steps[at]
+            let (reads, written) = (s.reads(), s.written())
+            for k in 0..3 {
+                let words = if written == .Some(k) { s.result() } else { reads[k] }
+                if words.count > 0 && is_own(words.at) { s = s.with(k, place(words.at - OWN)) }
+            }
+            b.blocks[i].steps[at] = s
+        }
+        let read = b.blocks[i].exit.reads()
+        if read.count > 0 && is_own(read.at) {
+            b.blocks[i].exit = b.blocks[i].exit.with(place(read.at - OWN))
+        }
+        // What's copied to where it is needn't be.
+        b.blocks[i].steps.retain { s => !(is_store(s.code) && s.a == s.b) }
+    }
+}

@@ -1,0 +1,162 @@
+/// Follows what's known of each word while a function runs: that it holds what another does, or what was worked out
+/// already. Each use then takes the earliest place that has the value, and what's known from the start is worked out
+/// here.
+namespace qcc
+
+/// What's known at a point of a function.
+priv struct Facts {
+    /// Words that hold the same as another, which comes second.
+    copies: Vec<(u64, u64)> = []
+    /// What has been worked out or loaded, and is still where it was put.
+    results: Vec<Instruction> = []
+}
+
+/// Where the same value is, or the words themselves.
+priv fn Facts.source(f: Facts, words: Words) -> u64 {
+    let from = f.source_of_word(words.at)
+    for i in 1..words.count {
+        if f.source_of_word(words.at + i) != from + i { return words.at }
+    }
+    from
+}
+
+priv fn Facts.source_of_word(f: Facts, at: u64) -> u64 {
+    for (to, from) in f.copies {
+        if to == at { return from }
+    }
+    at
+}
+
+/// Forgets what was in these words.
+priv fn Facts.forget(mut f: Facts, words: Words) {
+    f.copies.retain { copy => !words.has(copy.0) && !words.has(copy.1) }
+    f.results.retain { s => !s.result().meets(words) && !(s.reads().any { read => read.meets(words) }) }
+}
+
+/// Whether these words are out of reach of any function elsewhere, or nothing changes them.
+priv fn Compiler.is_safe(c: Compiler, words: Words) -> bool {
+    words.count == 0 || is_own(words.at) || c.settled.get(words.at)
+}
+
+/// Forgets all that a function elsewhere can change.
+priv fn Compiler.forget_shared(c: Compiler, mut f: Facts) {
+    f.copies.retain { copy =>
+        c.is_safe(Words { at: copy.0, count: 1 }) && c.is_safe(Words { at: copy.1, count: 1 })
+    }
+    f.results.retain { s =>
+        !(effect(s.code) is .Looks) && c.is_safe(s.result()) && s.reads().all { read => c.is_safe(read) }
+    }
+}
+
+/// The bits of these words, if they never change.
+fn Compiler.settled_bits(c: Compiler, words: Words) -> Option<[u32; 3]> {
+    let bits = [0u32; 3]
+    for i in 0..std.num.min(words.count, 3) {
+        if is_own(words.at) || !c.settled.get(words.at + i) { return .None }
+        bits[i] = c.out.globals[words.at + i]
+    }
+    .Some(bits)
+}
+
+/// Forgets what a store through a pointer, or to a field, may change.
+priv fn Compiler.note_field(mut c: Compiler, mut f: Facts, s: Instruction) {
+    let is_named = progs.OPS[s.code.index()].op is .StoreField | .StoreFieldV || s.code == .StoreFieldI64
+    let stored: Option<Words> = if is_named {
+        c.field_words_at(s.b, s.code.c().width())
+    } else if s.c == 0 && f.results.find_index({ other => other.code == .Address && other.c == s.b }) is .Some(i) {
+        c.field_words_at(f.results[i].b, s.code.a().width())
+    } else {
+        .None
+    }
+    // Only FTEQW's pointers can go to globals too.
+    if !is_named && c.dialect.target is .Fte { c.forget_shared(mut f) }
+    f.results.retain { other =>
+        !(effect(other.code) is .Looks) || stored is .Some(words)
+            && c.field_words_at(other.b, other.result().count) is .Some(loaded) && !words.meets(loaded)
+    }
+}
+
+/// Which words of an entity a field has, if the global at `at` always holds that one.
+priv fn Compiler.field_words_at(c: Compiler, at: u64, width: u64) -> Option<Words> {
+    let bits = c.settled_bits(Words { at, count: 1 })?
+    .Some(Words { at: bits[0].to_u64(), count: width })
+}
+
+/// Goes through a function with what's known. Only if `may_merge` does it take a result that's there already for one
+/// that's worked out again.
+fn Compiler.follow(mut c: Compiler, mut b: Body, may_merge: bool) {
+    let ways = b.ways_in()
+    let at_end: Vec<Option<Facts>> = Vec.filled(b.blocks.len(), .None)
+    let before: Vec<Option<u64>> = Vec.filled(b.blocks.len(), .None)
+    for i in b.order {
+        for to in b.blocks[i].exit.ways() {
+            before[to] = .Some(i)
+        }
+    }
+    for i in b.order {
+        // What's known at the end of the only block before one is known in it too.
+        let facts = if ways[i] == 1 && before[i] is .Some(only) { at_end[only].clone() ?? Facts {} } else { Facts {} }
+        let steps: Vec<Instruction> = []
+        for s in std.mem.take(mut b.blocks[i].steps) {
+            if c.step(s, mut facts, may_merge) is .Some(better) { steps.push(better) }
+        }
+        b.blocks[i].steps = steps
+        let read = b.blocks[i].exit.reads()
+        if read.count > 0 { b.blocks[i].exit = b.blocks[i].exit.with(facts.source(read)) }
+        if b.blocks[i].exit is .Test(s, to, other) && c.settled_bits(s.reads()[0]) is .Some(bits) {
+            if jumps(s.code, bits[0]) is .Some(does) { b.blocks[i].exit = .Go(if does { to } else { other }, s.line) }
+        }
+        at_end[i] = .Some(facts)
+    }
+}
+
+/// Whether a jump is taken, given the bits that it goes by. Text isn't known here.
+priv fn jumps(code: progs.Opcode, bits: u32) -> Option<bool> {
+    match code {
+        .If => .Some(bits != 0)
+        .IfNot => .Some(bits == 0)
+        .IfF => .Some(std.f32.from_bits(bits) != 0.0)
+        .IfNotF => .Some(std.f32.from_bits(bits) == 0.0)
+        _ => .None
+    }
+}
+
+/// Makes a step better by what's known, and notes what it does. There's none if it does nothing.
+priv fn Compiler.step(mut c: Compiler, move s: Instruction, mut facts: Facts, may_merge: bool) -> Option<Instruction> {
+    let reads = s.reads()
+    for k in 0..3 {
+        if reads[k].count == 0 || s.written() == .Some(k) { continue }
+        let other = s.with(k, facts.source(reads[k]))
+        if other.is_sound() { s = other }
+    }
+    if c.worked_out(s) is .Some(copy) { s = copy }
+    let result = s.result()
+    let is_result = effect(s.code) is .Nothing | .Looks && !is_store(s.code) && s.written() == .Some(2)
+    if may_merge && is_result {
+        let (code, a, b) = (s.code, s.a, s.b)
+        if facts.results.find_index({ other => (other.code, other.a, other.b) == (code, a, b) }) is .Some(i) {
+            s = copying(s.code.c(), facts.results[i].c, s.c, s.line)
+        }
+    }
+    if is_store(s.code) {
+        let from = Words { at: s.a, count: result.count }
+        let sources = Vec.from_fn(result.count) { i => facts.source_of_word(from.at + i) }
+        if sources == Vec.from_fn(result.count, { i => facts.source_of_word(result.at + i) }) { return .None }
+        facts.forget(result)
+        for i in 0..result.count {
+            if !result.has(sources[i]) { facts.copies.push((result.at + i, sources[i])) }
+        }
+        return .Some(s)
+    }
+    if result.count > 0 { facts.forget(result) }
+    match effect(s.code) {
+        .Nothing | .Looks => {
+            let is_known = effect(s.code) is .Nothing || loads_field(s.code)
+            let is_lost = s.reads().any { read => read.meets(result) }
+            if may_merge && is_result && is_known && !is_lost { facts.results.push(s) }
+        }
+        .Stores => c.note_field(mut facts, s)
+        .Calls | .Acts => c.forget_shared(mut facts)
+    }
+    .Some(s)
+}

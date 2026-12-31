@@ -31,7 +31,7 @@ decompiler.result_kind(program, f)                               // only what fu
 - **What's a `class`.** Its functions come back with odd names. They can be read, but not compiled again.
 - **The type of a small number** in a place that takes any type. `5.6e-45` could be the start of a text, so it goes by the program's text.
 
-Some functions stay empty, with a comment that says why: those that take the address of a global or a field, use FTEQW's pointers to other things than entities, use what the last call left behind, or are damaged.
+Some functions stay empty, with a comment that says why: those that take the address of a global or a field, use FTEQW's pointers to other things than entities, use what the last call left behind, or are damaged. [`bqcc -O`](../../docs/reference/bqcc.md#a-faster-program) makes more of these. It also keeps values of several types in one place, one after another, and the source of such a program may not compile.
 
 ## How well it works
 

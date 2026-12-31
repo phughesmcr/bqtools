@@ -1,0 +1,203 @@
+/// What each level of `-O` makes of small functions, and that it leaves alone what QuakeC has an engine decide.
+namespace qcc
+
+priv const SHORT_GAME: str = """
+    entity self, other;
+    void end_sys_globals;
+    .float health, armor;
+    .entity enemy;
+    .vector origin;
+    void end_sys_fields;
+    entity() spawn = #14;
+    float g, h;
+    vector v;
+
+    """
+
+/// A program at a level of `-O`, with its lines.
+priv fn at_level(source: str, optimise: u8, target: str = "id") -> progs.Program
+    fails { quakec.Diagnostic, Refused, TooBig, progs.Error }
+{
+    let file = quakec.parse("test.qc", "#pragma target $target\n$SHORT_GAME$source")?
+    let made = compile_with([file], quakec.FTEQCC, Extras { optimise, has_lines: true })?
+    let p = progs.Program.from_bytes(made.program)?
+    assert p.add_lines(made.lines ?? [])
+    p
+}
+
+/// The names of the instructions of the function `f`.
+priv fn code_of(statements: str, optimise: u8, target: str = "id") -> str
+    fails { quakec.Diagnostic, Refused, TooBig, progs.Error }
+{
+    let p = at_level("float(float x) call = #1;\nfloat(float a, float b) f = { $statements };", optimise, target)?
+    let .Code(first) = p.functions()[(p.find_function("f") ?? 0).to_u64()].body else { return "" }
+    std.text.join([progs.OPS[s.code.index()].name.clone() for s in p.statements()[first..]], " ")
+}
+
+/// What `main` returns, or why it stops and on which line, at each level from 0 on.
+priv fn at_each_level(source: str, target: str = "id") -> Vec<str>
+    fails { quakec.Diagnostic, Refused, TooBig, progs.Error }
+{
+    let found: Vec<str> = []
+    for optimise in 0u8..4 {
+        let p = at_level(source, optimise, target)?
+        let main = p.find_function("main") ?? 0
+        let vm = qcvm.Vm.new(move p)
+        provide { qcvm.Console.Null } {
+            try {
+                let _ = vm.call(main)?
+                found.push("${vm.globals.float(progs.RETURN)}")
+            } catch {
+                qcvm.Fault { kind, trace } => found.push("${kind.message()} on ${vm.program().line_of(trace[0].statement) ?? 0}")
+            }
+        }
+    }
+    found
+}
+
+test "what's known before the program runs is worked out" {
+    assert code_of("return 2 * 3 + 4 > 9;", 1)? == "RETURN"
+    assert code_of("return '1 2 3' * 2 * '0 0 1';", 0)? == "MUL_VF MUL_V RETURN DONE"
+    assert code_of("if (2 > 3) g = 1; h = 2;", 1)? == "STORE_F DONE"
+}
+
+test "a value goes straight to where it's for" {
+    assert code_of("g = a + b;", 0)? == "ADD_F STORE_F DONE"
+    assert code_of("g = a + b;", 1)? == "ADD_F DONE"
+    assert code_of("local float c; c = a; g = c;", 1)? == "STORE_F DONE"
+    assert code_of("return call(a * 2);", 1)? == "MUL_F CALL1 RETURN"
+}
+
+test "code that nothing reaches, and values that nobody wants, are left out" {
+    assert code_of("return a; g = b;", 1)? == "RETURN"
+    assert code_of("local float c; c = a * b; g = a;", 1)? == "STORE_F DONE"
+    // A call can do anything.
+    assert code_of("local float c; c = call(a);", 1)? == "STORE_F CALL1 DONE"
+}
+
+test "the second side of `&&` is only worked out from the second level on if the first is true" {
+    let source = "if (self.health > a && self.armor > b) g = 1;"
+    assert code_of(source, 1)? == "LOAD_F GT LOAD_F GT AND IFNOT STORE_F DONE"
+    assert code_of(source, 2)? == "LOAD_F GT IFNOT LOAD_F GT IFNOT STORE_F DONE"
+    // A call there is made anyway.
+    assert code_of("if (a > 1 && call(b) > 2) g = 1;", 2)?.contains("GT STORE_F CALL1 IFNOT")
+}
+
+test "a field that nothing has changed is loaded once from the second level on" {
+    let source = "g = self.health * a; h = self.health * b;"
+    assert code_of(source, 1)? == "LOAD_F MUL_F LOAD_F MUL_F DONE"
+    assert code_of(source, 2)? == "LOAD_F MUL_F MUL_F DONE"
+    // A call can change it, and so can a store to the same field of what may be the same entity.
+    assert code_of("g = self.health; call(1); h = self.health;", 2)? == "LOAD_F STORE_F CALL1 LOAD_F DONE"
+    assert code_of("g = self.health; other.health = a; h = self.health;", 2)?
+        == "LOAD_F ADDRESS STOREP_F LOAD_F DONE"
+    assert code_of("g = self.health; other.armor = a; h = self.health;", 2)? == "LOAD_F ADDRESS STOREP_F STORE_F DONE"
+}
+
+test "a loop tests at its end from the third level on" {
+    let source = "while (a < b) a = call(a);"
+    assert code_of(source, 2)? == "LT IFNOT STORE_F CALL1 STORE_F GOTO DONE"
+    assert code_of(source, 3)? == "LT IFNOT STORE_F CALL1 STORE_F LT IF DONE"
+}
+
+test "minus zero is as true as it was" {
+    // id's engine takes it for true where it's all that's asked, and for false where `!` or `&&` is.
+    for condition in ["g", "!g", "!!g", "g && 1", "g || 0", "g != 0", "g == 0", "!(g == 0)", "-g", "g * 1", "g - 0"] {
+        let found = at_each_level("float() main = { g = -1; g = g * 0; if ($condition) return 1; return 2; };")?
+        assert found.all { one => one == found[0] }
+    }
+}
+
+test "what isn't a number is as true as it was" {
+    for condition in ["g", "!g", "g && 1", "g == g", "g != g", "!(g < 1)", "g >= 1", "g || 0", "g & 1"] {
+        for target in ["id", "fte"] {
+            let found = at_each_level(
+                "float() main = { g = 0; g = g / g; if ($condition) return 1; return 2; };", target
+            )?
+            assert found.all { one => one == found[0] }
+        }
+    }
+}
+
+test "a call can change `self`, its fields and any global" {
+    assert at_each_level("""
+        void() change = { self = self.enemy; self.health = 5; g = g + 1; };
+        float() main = {
+            local entity me;
+            self = spawn(); self.enemy = spawn(); self.health = 100; self.enemy.health = 20; g = 1;
+            me = self; h = g + self.health;
+            change();
+            return h * 1000 + me.health + self.health + g;
+        };
+        """)? == ["101107.0", "101107.0", "101107.0", "101107.0"]
+}
+
+/// The words of a function stay as they are until it's called again, and a call within it finds those of the first.
+test "a local that's read before it's set has what it always had" {
+    assert at_each_level("""
+        float(float n) f = {
+            local float kept;
+            g = g * 10 + kept;
+            if (n > 0) { kept = n; f(n - 1); g = g * 10 + kept; }
+            return kept;
+        };
+        float() main = { f(2); f(1); return g; };
+        """)? == ["2112011.0", "2112011.0", "2112011.0", "2112011.0"]
+}
+
+test "what an array or a pointer reaches is where it was" {
+    assert at_each_level("""
+        void(float *to) add = { *to += 2; };
+        float() main = {
+            local float list[3], i, sum;
+            for (i = 0; i < 3; i++) list[i] = i * i;
+            add(&list[1]); add(&sum);
+            for (i = 0; i < 3; i++) sum += list[i];
+            return sum;
+        };
+        """, "fte")? == ["9.0", "9.0", "9.0", "9.0"]
+}
+
+test "a loop that never ends is still one" {
+    for loop_of in ["while (1) ;", "for (;;) g = 1;", "do { } while (1);", "while (1) { if (g) continue; }"] {
+        for found in at_each_level("void() main = { $loop_of };")? {
+            assert found.starts_with("runaway loop")
+        }
+    }
+}
+
+test "a statement has the line that it's from at each level" {
+    let found = at_each_level("""
+        float(float x) half = {
+            local float y;
+            local void() nothing;
+            y = x / 2;
+            if (x > 3 && y > 1)
+                nothing();
+            return y;
+        };
+        float() main = {
+            return half(1) +
+                half(9);
+        };
+        """)?
+    assert found.all { one => one == found[0] } && found[0].ends_with(" on 16")
+}
+
+test "globals and functions that an engine or a map looks up are all there" {
+    let source = "var float setting = 2; float unused; void() info_thing = {}; float() main = { return setting * 3; };"
+    for optimise in 1u8..4 {
+        let p = at_level(source, optimise)?
+        assert ["setting", "unused", "v", "other"].all { name => p.find_global(name) is .Some(_) }
+        assert p.find_function("info_thing") is .Some(_)
+    }
+    // A saved game or a console can have changed it.
+    assert at_level(source, 2)?.statements().any({ s => s.op is .MulF })
+}
+
+test "id's dialect keeps its code at each level" {
+    let source = "float a, b; void() main = { a = 2 * 3; if (a) b = a; else b = 1; };"
+    let file = quakec.parse("test.qc", source)?
+    let plain = compile_with([file.clone()], quakec.QCC, Extras {})?.program
+    assert compile_with([file], quakec.QCC, Extras { optimise: 3 })?.program == plain
+}

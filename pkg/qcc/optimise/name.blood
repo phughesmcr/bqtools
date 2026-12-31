@@ -1,0 +1,124 @@
+/// Gives each value of a function's own words that has nothing to do with the others a place of its own. The compiler
+/// uses the same temporaries for one statement after another, which would keep apart what could go together.
+namespace qcc
+
+/// Names for what the words hold, from when they're set until nobody wants it.
+priv struct Names {
+    /// The word that each name is for.
+    word: Vec<u64>
+    /// Names that have to keep the same distance as their words, as one operand takes both. Each points to another of
+    /// them, and one to itself.
+    parent: Vec<u64>
+}
+
+priv fn Names.add(mut names: Names, word: u64) -> u64 {
+    names.word.push(word)
+    names.parent.push(names.parent.len())
+    names.parent.len() - 1
+}
+
+priv fn Names.root(mut names: Names, name: u64) -> u64 {
+    let at = name
+    while names.parent[at] != at {
+        names.parent[at] = names.parent[names.parent[at]]
+        at = names.parent[at]
+    }
+    at
+}
+
+priv fn Names.tie(mut names: Names, one: u64, other: u64) {
+    let (first, second) = (names.root(one), names.root(other))
+    names.parent[std.num.max(first, second)] = std.num.min(first, second)
+}
+
+/// Where each name's word goes: those that are tied stay as they were to each other.
+priv fn Names.places(mut names: Names) -> (Vec<u64>, u64) {
+    let count = names.word.len()
+    let (first, last) = (Vec.filled(count, std.u64.MAX), Vec.filled(count, 0u64))
+    for name in 0..count {
+        let root = names.root(name)
+        first[root] = std.num.min(first[root], names.word[name])
+        last[root] = std.num.max(last[root], names.word[name])
+    }
+    let start: Vec<u64> = Vec.filled(count, 0)
+    let end: u64 = 0
+    for name in 0..count {
+        if names.parent[name] == name {
+            start[name] = end
+            end += last[name] - first[name] + 1
+        }
+    }
+    (Vec.from_fn(count) { name => { let root = names.root(name); start[root] + names.word[name] - first[root] } }, end)
+}
+
+/// Moves each value to words of its own. What goes from one block to another keeps one place for the whole function.
+fn Body.rename(mut b: Body) {
+    let live = b.liveness()
+    let entry = live.start[b.order[0]].clone()
+    let names = Names { word: Vec.from_fn(b.own) { i => i }, parent: Vec.from_fn(b.own) { i => i } }
+    // Which name each operand has, block by block: that of its first word, for each of three and for the exit.
+    let found: Vec<Vec<[Option<u64>; 3]>> = Vec.filled(b.blocks.len(), [])
+    b.lasting = std.BitSet.new()
+    entry.for_each_set { word => if !b.pinned.contains(OWN + word) { let _ = b.lasting.set(word) } }
+    for i in b.order {
+        let steps = b.blocks[i].steps.view_of()
+        let last: Map<u64, u64> = Map.new()
+        for at in 0..steps.len() {
+            let result = steps[at].result()
+            if !is_own(result.at) { continue }
+            for word in result.at - OWN..result.at - OWN + result.count {
+                if live.end[i].get(word) { last.insert(word, at) }
+            }
+        }
+        let now: Map<u64, u64> = Map.new()
+        for at in 0..steps.len() + 1 {
+            let of_step: [Option<u64>; 3] = [.None; 3]
+            let reads = if at < steps.len() { steps[at].reads() } else {
+                [b.blocks[i].exit.reads(), Words { at: 0, count: 0 }, Words { at: 0, count: 0 }]
+            }
+            for k in 0..3 {
+                if reads[k].count == 0 || !is_own(reads[k].at) { continue }
+                let first = reads[k].at - OWN
+                let name = now.get_cloned(first) ?? first
+                of_step[k] = .Some(name)
+                for word in first + 1..first + reads[k].count {
+                    names.tie(name, now.get_cloned(word) ?? word)
+                }
+            }
+            if at < steps.len() && steps[at].written() is .Some(k) && is_own(steps[at].result().at) {
+                let result = steps[at].result()
+                let first = result.at - OWN
+                let before: Option<u64> = .None
+                for word in first..first + result.count {
+                    let stays = b.lasting.get(word) || last.get_cloned(word) == .Some(at)
+                    let name = if stays { word } else { names.add(word) }
+                    if changes_result(steps[at].code) { names.tie(name, now.get_cloned(word) ?? word) }
+                    now.insert(word, name)
+                    if before is .Some(other) { names.tie(other, name) } else { of_step[k] = .Some(name) }
+                    before = .Some(name)
+                }
+            }
+            found[i].push(of_step)
+        }
+    }
+    let (places, own) = names.places()
+    for i in b.order {
+        for at in 0..b.blocks[i].steps.len() {
+            for k in 0..3 {
+                if found[i][at][k] is .Some(name) {
+                    b.blocks[i].steps[at] = b.blocks[i].steps[at].with(k, OWN + places[name])
+                }
+            }
+        }
+        if found[i][b.blocks[i].steps.len()][0] is .Some(name) {
+            b.blocks[i].exit = b.blocks[i].exit.with(OWN + places[name])
+        }
+    }
+    let pinned: Map<u64, u64> = Map.new()
+    b.pinned.for_each { at, word => if entry.get(at - OWN) { pinned.insert(OWN + places[at - OWN], word) } }
+    b.pinned = pinned
+    let lasting = std.BitSet.new()
+    b.lasting.for_each_set { word => { let _ = lasting.set(places[word]) } }
+    b.lasting = lasting
+    b.own = own
+}

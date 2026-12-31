@@ -28,6 +28,7 @@ What each version brings, for those who use it. The text of a version is also th
 **For those who write QuakeC.**
 
 - `bqcc --engines` and `bqcvm engines progs.dat` say [which engines have all that a mod calls](docs/reference/bqcvm.md#which-engines-have-it): FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools. Each thing that one lacks has a line, with the place in the source. What the mod only calls after `checkextension` or another question to the engine is optional. So Arcane Dimensions lacks nothing in any of them, and has 12 such calls that Ironwail doesn't know. It's read from the engines' code and not tried, and the page says what that leaves open.
+- `bqcc -O1`, `-O2` and `-O3` [make a mod faster](docs/reference/bqcc.md#a-faster-program). They only left out names before. In Copper with every monster awake, the server runs 15% fewer statements with `-O1` and 25% fewer with `-O2`, and the file is 24% smaller than without `-O`, where it was 17%. The mod does the same: we compared every field of every thing in id's 32 levels. The code is less like its source from `-O2` on, and `bqcvm decompile` can't turn all of it back. Without `-O`, programs are the same to the byte as before.
 - `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
 
 ## 0.1.4

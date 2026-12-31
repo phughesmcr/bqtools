@@ -1,0 +1,282 @@
+/// A function's code as blocks, between which the jumps are, and back to a row of statements.
+namespace qcc
+
+/// A function's own words have places from here on while it's made better. What an array or a pointer may reach isn't
+/// among them, and stays where it is among the globals.
+priv const OWN: u64 = 0x1_0000_0000
+
+/// Those that no call finds in use are shared by all functions, and have places from here on until all are done.
+priv const SHARED: u64 = 0x2_0000_0000
+
+priv fn is_own(at: u64) -> bool { at >= OWN }
+
+/// How a block ends.
+@derive(Copy)
+enum Exit {
+    /// With a `RETURN` or a `DONE`.
+    Leave(Instruction)
+    /// On to a block, which came from this line.
+    Go(u64, u32)
+    /// With a test, which goes to the first block if it jumps and otherwise to the second.
+    Test(Instruction, u64, u64)
+}
+
+/// Instructions that run one after another.
+struct Block {
+    steps: Vec<Instruction>
+    exit: Exit
+}
+
+struct Body {
+    blocks: Vec<Block>
+    /// The blocks that can be reached, in the order that they're written in. The function starts with the first.
+    order: Vec<u64>
+    /// How many places its own words have by now, more than they'll take in the end.
+    own: u64
+    /// The words of its parameters, and which of the function's words each is.
+    pinned: Map<u64, u64>
+    /// Those that are read before anything has set them. They're zero, or hold what an earlier call of the same
+    /// function has in them, if that isn't done yet.
+    lasting: std.BitSet = std.BitSet.new()
+}
+
+fn Exit.ways(exit: Exit) -> Vec<u64> {
+    match exit {
+        .Leave(_) => []
+        .Go(to, _) => [to]
+        .Test(_, to, other) => [to, other]
+    }
+}
+
+/// What the exit reads.
+fn Exit.reads(exit: Exit) -> Words {
+    match exit {
+        .Leave(s) | .Test(s, _, _) => s.reads()[0]
+        .Go(_, _) => Words { at: 0, count: 0 }
+    }
+}
+
+/// The same exit, going by what's at `at`.
+fn Exit.with(exit: Exit, at: u64) -> Exit {
+    match exit {
+        .Leave(s) => .Leave(s.with(0, at))
+        .Go(to, line) => .Go(to, line)
+        .Test(s, to, other) => .Test(s.with(0, at), to, other)
+    }
+}
+
+/// The same with other blocks to go to.
+fn Exit.renamed(exit: Exit, name: u64 -> u64) -> Exit {
+    match exit {
+        .Leave(s) => .Leave(s)
+        .Go(to, line) => .Go(name(to), line)
+        .Test(s, to, other) => .Test(s, name(to), name(other))
+    }
+}
+
+/// The jump that's taken when this one isn't.
+priv fn opposite(code: progs.Opcode) -> progs.Opcode {
+    match code {
+        .If => .IfNot
+        .IfNot => .If
+        .IfF => .IfNotF
+        .IfNotF => .IfF
+        .IfS => .IfNotS
+        _ => .IfS
+    }
+}
+
+/// Which statement a jump at `at` goes to. It has 16 bits, and is negative for one back.
+priv fn aim_of(s: Instruction, at: u64) -> Option<u64> {
+    let distance = match progs.OPS[s.code.index()].op {
+        .Goto => s.a
+        .If | .IfNot | .IfF | .IfNotF => s.b
+        _ => return .None
+    }
+    .Some(if distance > MAX_JUMP { at + distance - 0x1_0000 } else { at + distance })
+}
+
+/// Takes a function's statements apart.
+fn Body.new(code: [Instruction], own: u64, parameters: u64) -> Body {
+    let starts: Vec<bool> = Vec.filled(code.len() + 1, false)
+    starts[0] = true
+    for at in 0..code.len() {
+        let aim = aim_of(code[at], at)
+        if aim is .Some(to) { starts[to] = true }
+        if aim is .Some(_) || code[at].code is .Return | .Done { starts[at + 1] = true }
+    }
+    let block_at: Vec<u64> = []
+    let count: u64 = 0
+    for at in 0..code.len() {
+        if starts[at] { count += 1 }
+        block_at.push(count - 1)
+    }
+    let blocks: Vec<Block> = []
+    let steps: Vec<Instruction> = []
+    for at in 0..code.len() {
+        let s = code[at]
+        let exit: Exit = if s.code is .Return | .Done {
+            .Leave(s)
+        } else if aim_of(s, at) is .Some(to) {
+            if s.code == .Goto { .Go(block_at[to], s.line) } else { .Test(s, block_at[to], block_at[at + 1]) }
+        } else {
+            steps.push(s)
+            if !starts[at + 1] { continue }
+            .Go(block_at[at + 1], s.line)
+        }
+        blocks.push(Block { steps: std.mem.take(mut steps), exit })
+    }
+    let pinned: Map<u64, u64> = Map.new()
+    for i in 0..parameters {
+        pinned.insert(OWN + i, i)
+    }
+    Body { order: Vec.from_fn(blocks.len()) { i => i }, blocks, own, pinned }
+}
+
+/// How many ways lead to each block. The first has one more, from the call.
+fn Body.ways_in(b: Body) -> Vec<u64> {
+    let ways: Vec<u64> = Vec.filled(b.blocks.len(), 0)
+    ways[b.order[0]] = 1
+    for i in b.order {
+        for to in b.blocks[i].exit.ways() {
+            ways[to] += 1
+        }
+    }
+    ways
+}
+
+/// Leaves out the blocks that nothing reaches.
+fn Body.drop_unreached(mut b: Body) {
+    let seen = std.BitSet.new()
+    let open: Vec<u64> = [b.order[0]]
+    while open.try_pop() is .Some(i) {
+        if seen.get(i) { continue }
+        let _ = seen.set(i)
+        open.append_move(b.blocks[i].exit.ways())
+    }
+    b.order.retain { i => seen.get(i) }
+}
+
+/// Makes jumps go to where they end up, and puts blocks together that only follow each other. One that's written
+/// somewhere else is moved only if `may_move`.
+fn Body.straighten(mut b: Body, may_move: bool) {
+    for i in b.order {
+        b.blocks[i].exit = match b.blocks[i].exit {
+            .Test(s, to, other) => {
+                let (to, other) = (b.end_of(to, s), b.end_of(other, Instruction { code: opposite(s.code), ..s }))
+                if to == other { .Go(to, s.line) } else { .Test(s, to, other) }
+            }
+            .Go(to, line) => .Go(b.end_of(to, Instruction { code: .Goto }), line)
+            exit => exit
+        }
+    }
+    b.drop_unreached()
+    let ways = b.ways_in()
+    let gone = std.BitSet.new()
+    for k in 0..b.order.len() {
+        let i = b.order[k]
+        if gone.get(i) { continue }
+        let last = k
+        while b.blocks[i].exit is .Go(to, _) {
+            while last + 1 < b.order.len() && gone.get(b.order[last + 1]) { last += 1 }
+            let is_next = last + 1 < b.order.len() && b.order[last + 1] == to
+            if to == i || ways[to] != 1 || !(is_next || may_move) { break }
+            b.blocks[i].exit = b.blocks[to].exit
+            let steps = std.mem.take(mut b.blocks[to].steps)
+            b.blocks[i].steps.append_move(steps)
+            let _ = gone.set(to)
+        }
+    }
+    b.order.retain { i => !gone.get(i) }
+}
+
+/// Where a jump to block `to` ends up, if `jump` is what was taken to get there. Blocks without a step only send it on.
+priv fn Body.end_of(b: Body, to: u64, jump: Instruction) -> u64 {
+    let at = to
+    // A loop with nothing in it never ends.
+    for _ in 0..b.blocks.len() {
+        if !b.blocks[at].steps.is_empty() { break }
+        at = match b.blocks[at].exit {
+            .Go(next, _) => next
+            .Test(s, next, _) if s.a == jump.a && s.code == jump.code => next
+            .Test(s, _, next) if s.a == jump.a && s.code == opposite(jump.code) && jump.code != .Goto => next
+            _ => break
+        }
+    }
+    at
+}
+
+/// Puts blocks after those that go on to them, where that takes a `GOTO` away and adds none.
+fn Body.arrange(mut b: Body) {
+    // Rows of blocks, each of which the next follows without a jump, or may.
+    let rows: Vec<Vec<u64>> = [[]]
+    for k in 0..b.order.len() {
+        rows[rows.len() - 1].push(b.order[k])
+        let next = b.order.get_cloned(k + 1)
+        let falls = match b.blocks[b.order[k]].exit {
+            .Leave(_) => false
+            .Go(to, _) => next == .Some(to)
+            .Test(_, to, other) => next == .Some(to) || next == .Some(other)
+        }
+        if !falls && next is .Some(_) { rows.push([]) }
+    }
+    let row_from: Map<u64, u64> = Map.new()
+    for i in 1..rows.len() {
+        row_from.insert(rows[i][0], i)
+    }
+    let order: Vec<u64> = []
+    let is_placed: Vec<bool> = Vec.filled(rows.len(), false)
+    for first in 0..rows.len() {
+        let row = first
+        while !is_placed[row] {
+            is_placed[row] = true
+            order.append_copy(rows[row])
+            let wanted = match b.blocks[order[order.len() - 1]].exit {
+                .Leave(_) => break
+                .Go(to, _) | .Test(_, _, to) => to
+            }
+            row = row_from.get_cloned(wanted) ?? break
+        }
+    }
+    b.order = order
+}
+
+/// The function's statements, with how far each jump goes.
+fn Body.statements(b: Body) -> Vec<Instruction> {
+    let code: Vec<Instruction> = []
+    let first_of: Vec<u64> = Vec.filled(b.blocks.len(), 0)
+    // The jumps, and the block that each goes to.
+    let jumps: Vec<(u64, u64)> = []
+    for k in 0..b.order.len() {
+        let i = b.order[k]
+        let next = b.order.get_cloned(k + 1)
+        first_of[i] = code.len()
+        code.append_copy(b.blocks[i].steps)
+        let (rest, line) = match b.blocks[i].exit {
+            .Leave(s) => {
+                code.push(s)
+                continue
+            }
+            .Go(to, line) => (to, line)
+            .Test(s, to, other) => {
+                let is_turned = next == .Some(to)
+                jumps.push((code.len(), if is_turned { other } else { to }))
+                code.push(if is_turned { Instruction { code: opposite(s.code), ..s } } else { s })
+                (if is_turned { to } else { other }, s.line)
+            }
+        }
+        if next == .Some(rest) { continue }
+        // To return takes no more than to go to where that's done.
+        if b.blocks[rest].steps.is_empty() && b.blocks[rest].exit is .Leave(s) {
+            code.push(s)
+            continue
+        }
+        jumps.push((code.len(), rest))
+        code.push(Instruction { code: .Goto, line })
+    }
+    for (from, to) in jumps {
+        let distance = ((first_of[to].to_i64() - from.to_i64()) & 0xffff).to_u64()
+        code[from] = code[from].with(if code[from].code == .Goto { 0 } else { 1 }, distance)
+    }
+    code
+}

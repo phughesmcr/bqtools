@@ -17,7 +17,7 @@ Quake's own code, both mission packs, *Capture the Flag*, *Dimension of the Mach
 | `fteqcc -src FOLDER` | `bqcc FOLDER` |
 | `fteqcc -srcfile FILE` | `bqcc FILE` |
 | `-std=qcc` | `--std=qcc` |
-| `-Olo` and other names of optimisations | `-O1`. The program plays the same without it |
+| `-Olo` and other names of optimisations | `-O1` to `-O3`, which [do more](../reference/bqcc.md#a-faster-program) than `fteqcc`'s. The program plays the same without them |
 | `-l`, `-x`, `-p`, `-0` and `-9`, for archives | [bqpack](../reference/bqpack.md#if-you-know-another-tool) |
 
 [All options](../reference/bqcc.md) are on a page of their own.

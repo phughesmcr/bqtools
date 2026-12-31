@@ -1,0 +1,270 @@
+/// Makes short work of values that only go on to the next step: a result goes straight to the variable that it's for,
+/// and a jump goes by the value that `!` or `&&` was about.
+namespace qcc
+
+/// Whether a step can change these words, or if `or_read` look at them, without naming them.
+priv fn Compiler.reaches(c: Compiler, s: Instruction, words: Words, or_read: bool) -> bool {
+    if s.result().count > 0 && s.result().meets(words) || or_read && s.reads().any({ read => read.meets(words) }) {
+        return true
+    }
+    if is_own(words.at) { return false }
+    match effect(s.code) {
+        .Nothing => or_read && takes_place(s.code)
+        .Looks => or_read && !loads_field(s.code)
+        .Stores => c.dialect.target is .Fte
+        .Calls | .Acts => true
+    }
+}
+
+/// Where a temporary is copied to a variable, has what gives it put it there at once.
+fn Compiler.give_directly(mut c: Compiler, mut b: Body) {
+    let live = b.liveness()
+    for i in b.order {
+        let at: u64 = 0
+        while at < b.blocks[i].steps.len() {
+            let s = b.blocks[i].steps[at]
+            if is_store(s.code) && is_own(s.a) && s.a != s.b && !b.is_wanted(live.end[i], s.reads()[0])
+                && c.given_directly(b.blocks[i], at) is .Some(block)
+            {
+                b.blocks[i] = block
+            } else {
+                at += 1
+            }
+        }
+    }
+}
+
+/// The block without the copy at `at`, if that can be left out.
+priv fn Compiler.given_directly(c: Compiler, block: Block, at: u64) -> Option<Block> {
+    let (from, to) = (block.steps[at].reads()[0], block.steps[at].result())
+    let giver = at
+    loop {
+        if giver == 0 { return .None }
+        giver -= 1
+        if block.steps[giver].result().count > 0 && block.steps[giver].result().meets(from) { break }
+        if c.reaches(block.steps[giver], to, true) { return .None }
+    }
+    let gives = block.steps[giver]
+    if gives.result() != from || gives.written() != .Some(2) { return .None }
+    let first = Instruction { c: to.at, ..gives }
+    if !first.is_sound() { return .None }
+    let steps = block.steps.slice(0, giver)
+    steps.push(first)
+    // Whoever takes the temporary has to find the same in the variable.
+    let is_changed = false
+    for k in giver + 1..block.steps.len() {
+        let s = block.steps[k]
+        if k == at { continue }
+        let reads = s.reads()
+        for operand in 0..3 {
+            let read = reads[operand]
+            if read.count == 0 || !read.meets(from) { continue }
+            if is_changed || s.written() == .Some(operand) || read.at < from.at
+                || read.at + read.count > from.at + from.count
+            {
+                return .None
+            }
+            s = s.with(operand, to.at + read.at - from.at)
+        }
+        if !s.is_sound() { return .None }
+        steps.push(s)
+        if s.result().count > 0 && s.result().meets(from) {
+            // That's another value from here on, if it's all of it.
+            if s.result() != from { return .None }
+            steps.append_copy(block.steps.slice(k + 1, block.steps.len()))
+            return .Some(Block { steps, exit: block.exit })
+        }
+        if k > at && c.reaches(s, to, false) { is_changed = true }
+    }
+    let read = block.exit.reads()
+    let exit = block.exit
+    if read.count > 0 && read.meets(from) {
+        if is_changed || read.at < from.at || read.at + read.count > from.at + from.count { return .None }
+        exit = exit.with(to.at + read.at - from.at)
+    }
+    .Some(Block { steps, exit })
+}
+
+/// The step that gives the word at `at` as the block has it before step `end`.
+priv fn Block.giver(block: Block, at: u64, end: u64) -> Option<u64> {
+    for back in 1..end + 1 {
+        if block.steps[end - back].result().has(at) { return .Some(end - back) }
+    }
+    .None
+}
+
+/// Whether what's at `at` stays the same from step `first` on, up to `end`.
+priv fn Compiler.is_same(c: Compiler, block: Block, at: u64, first: u64, end: u64) -> bool {
+    !(block.steps[first..end].any { s => c.reaches(s, Words { at, count: 1 }, false) })
+}
+
+/// Whether the number at `at` is surely not minus zero before step `end`.
+priv fn Compiler.is_plain_at(c: Compiler, block: Block, at: u64, end: u64) -> bool {
+    if c.settled_bits(Words { at, count: 1 }) is .Some(bits) { return bits[0] != MINUS_ZERO }
+    let .Some(giver) = block.giver(at, end) else { return false }
+    is_plain(block.steps[giver].code) && c.is_same(block, at, giver + 1, end)
+}
+
+priv const MINUS_ZERO: u32 = 0x8000_0000
+
+/// How an exit has to go by what a step has worked out.
+@derive(Copy)
+priv enum Truth {
+    /// It's true if this is another number than zero.
+    Number(u64)
+    /// It's true if this has any bit.
+    Bits(u64)
+    NotNumber(u64)
+    NotBits(u64)
+}
+
+/// What the truth of a step's result comes down to, if that's the truth of one of its operands.
+priv fn Compiler.truth_of(c: Compiler, s: Instruction) -> Option<Truth> {
+    // What it's compared with, if that's known.
+    let known: Option<u32> = if c.settled_bits(Words { at: s.b, count: 1 }) is .Some(bits) { .Some(bits[0]) } else {
+        .None
+    }
+    let is_none = known == .Some(0)
+    let is_zero = is_none || known == .Some(MINUS_ZERO)
+    match progs.OPS[s.code.index()].op {
+        .NotF => .Some(.NotNumber(s.a))
+        .NotWord => .Some(.NotBits(s.a))
+        .NeF if is_zero => .Some(.Number(s.a))
+        .EqF if is_zero => .Some(.NotNumber(s.a))
+        .NeWord if is_none => .Some(.Bits(s.a))
+        .EqWord if is_none => .Some(.NotBits(s.a))
+        .And | .Or if s.a == s.b => .Some(.Number(s.a))
+        .Added if s.code is .AndI | .OrI && s.a == s.b => .Some(.Bits(s.a))
+        _ => .None
+    }
+}
+
+/// The jump that's taken if the number at `at` is true, or if it isn't. id's engine has one only for the bits.
+priv fn Compiler.jump_on(c: Compiler, block: Block, at: u64, end: u64, if_true: bool) -> Option<progs.Opcode> {
+    if c.is_plain_at(block, at, end) { return .Some(if if_true { .If } else { .IfNot }) }
+    if c.dialect.target is .Fte { .Some(if if_true { .IfF } else { .IfNotF }) } else { .None }
+}
+
+/// Has the block's jump go by what the value is about that it goes by now.
+fn Compiler.test_directly(c: Compiler, mut block: Block) {
+    let end = block.steps.len()
+    while block.exit is .Test(s, to, other) {
+        let if_true = match s.code {
+            .If | .IfF => true
+            .IfNot | .IfNotF => false
+            _ => return
+        }
+        let .Some(giver) = block.giver(s.a, end) else { return }
+        if !c.is_same(block, s.a, giver + 1, block.steps.len()) { return }
+        let truth = c.truth_of(block.steps[giver]) ?? return
+        let (at, turns, by_bits) = match truth {
+            .Number(at) => (at, false, false)
+            .Bits(at) => (at, false, true)
+            .NotNumber(at) => (at, true, false)
+            .NotBits(at) => (at, true, true)
+        }
+        if !c.is_same(block, at, giver, block.steps.len()) { return }
+        let goes_if = if_true != turns
+        let code: progs.Opcode = if by_bits {
+            if goes_if { .If } else { .IfNot }
+        } else {
+            c.jump_on(block, at, giver, goes_if) ?? return
+        }
+        block.exit = .Test(Instruction { code, a: at, ..s }, to, other)
+        end = giver
+    }
+}
+
+/// Where a block ends with a test of `&&` or `||`, tests one side first, and leaves out what works out the other if
+/// that settles it. Nobody else may want what's left out.
+fn Compiler.skip_sides(c: Compiler, mut b: Body) {
+    let live = b.liveness()
+    let order: Vec<u64> = []
+    for i in b.order {
+        let open: Vec<u64> = [i]
+        while open.try_pop() is .Some(at) {
+            let .Some((first, second)) = c.split(b, b.blocks[at], live.end[at]) else {
+                order.push(at)
+                continue
+            }
+            // What the second half takes from the first is wanted there too.
+            let end = live.end[at].clone()
+            live.end[at].union_with(second.start(end))
+            live.end.push(end)
+            let new = b.blocks.len()
+            b.blocks[at] = Block { exit: first.exit.renamed({ to => if to == HERE { new } else { to } }), ..first }
+            b.blocks.push(second)
+            open.push(new)
+            open.push(at)
+        }
+    }
+    b.order = order
+}
+
+/// Stands for the second half of a block that's split.
+priv const HERE: u64 = 0xffff_ffff
+
+priv fn Compiler.split(c: Compiler, b: Body, block: Block, end: std.BitSet) -> Option<(Block, Block)> {
+    let .Test(s, to, other) = block.exit else { return .None }
+    if block.steps.is_empty() { return .None }
+    let last = block.steps[block.steps.len() - 1]
+    let is_or = match last.code {
+        .And => false
+        .Or => true
+        _ => return .None
+    }
+    if last.c != s.a || last.a == last.b || b.is_wanted(end, last.result()) { return .None }
+    let if_true = s.code is .If | .IfF
+    let (yes, no) = if if_true { (to, other) } else { (other, to) }
+    let count = block.steps.len() - 1
+    for (one, two) in [(last.a, last.b), (last.b, last.a)] {
+        // The steps from here on are only for the other side.
+        let start = count
+        while start > 0 {
+            let step = block.steps[start - 1]
+            let result = step.result()
+            if !(effect(step.code) is .Nothing | .Looks) || result.count == 0 || result.has(one)
+                || b.is_wanted(end, result)
+            {
+                break
+            }
+            start -= 1
+        }
+        if start == count { continue }
+        let (.Some(first), .Some(second)) = (c.jump_on(block, one, start, is_or), c.jump_on(block, two, count, false))
+        else { continue }
+        return .Some((
+            Block {
+                steps: block.steps.slice(0, start),
+                exit: .Test(Instruction { code: first, a: one, line: s.line }, if is_or { yes } else { no }, HERE),
+            },
+            Block {
+                steps: block.steps.slice(start, count),
+                exit: .Test(Instruction { code: second, a: two, line: s.line }, no, yes),
+            }
+        ))
+    }
+    .None
+}
+
+/// The most steps that are copied to save a jump.
+priv const FEW: u64 = 4
+
+/// Copies a few steps to the end of a block that jumps to them, if a test or a return comes next. A loop then tests
+/// whether it goes on where it ends.
+fn Body.copy_short(mut b: Body) {
+    for k in 0..b.order.len() {
+        let i = b.order[k]
+        let .Go(to, _) = b.blocks[i].exit else { continue }
+        let next = b.order.get_cloned(k + 1)
+        if next == .Some(to) || to == i || b.blocks[to].steps.len() > FEW { continue }
+        let is_better = match b.blocks[to].exit {
+            .Leave(_) => true
+            .Test(_, one, other) => next == .Some(one) || next == .Some(other)
+            .Go(_, _) => false
+        }
+        if !is_better { continue }
+        b.blocks[i].steps.append_copy(b.blocks[to].steps.clone())
+        b.blocks[i].exit = b.blocks[to].exit
+    }
+}
