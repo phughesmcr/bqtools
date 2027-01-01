@@ -37,7 +37,7 @@ It doesn't take these:
 - `u8""` and `Q""` strings, `_length`, `<=>`, `[2] = 5` in a list of values, names with letters beyond ASCII, and the types `long`, `short` and `char`. `__int64` is there.
 - The options `-E`, `-K` and `-v`.
 - These flags of `-F`, as the program would be another one: `acc`, `asm`, `assumedouble`, `assumeint`, `attributes`, `auto`, `brokenarray`, `caseinsens`, `char`, `double`, `hashonly`, `ILP32`, `long`, `macroinstrings`, `nullemptystr`, `parms`, `qccx`, `register`, `rootconstructor`, `short`, `ssp`, `using`, `utf8` and `volatile`.
-- Flags that change what `fteqcc` prints, checks or writes beside the program, such as `verbose`, `typeexplicit`, `msvcstyle` and `dumpfields`. On the command line, `bqcc` refuses those too. Leave them out of a script. In a `#pragma flag` they can stay.
+- Flags that change what `fteqcc` prints, checks or writes beside the program, such as `verbose`, `typeexplicit`, `msvcstyle` and `dumpfields`. They do nothing here, and get a warning. So a script's `-Fwasm` can stay.
 
 These it doesn't do:
 

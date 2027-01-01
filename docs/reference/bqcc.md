@@ -142,7 +142,7 @@ These flags change what the code means. `--std=qcc` starts with all of them off:
 
 `#pragma flag enable NAME` and `#pragma flag disable NAME` do the same from that line on.
 
-`fteqcc` has many more flags. `bqcc` takes one that asks for what it does in any case, such as `assumevar`. If one would change nothing, a `#pragma` gets the warning `Q120`, and `-F` is refused. One that asks for what `bqcc` lacks, such as `assumeint`, is always refused.
+`fteqcc` has many more flags. `bqcc` takes one that asks for what it does in any case, such as `assumevar`. If one changes nothing, as `wasm` does, it gets the warning `Q120`. One that asks for what `bqcc` lacks, such as `assumeint`, is always refused.
 
 ## Warnings
 
@@ -152,7 +152,7 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 |---|---|---|
 | `Q100` | on | What a `#warning` says |
 | `Q101`, `Q105` | on | A call with too many arguments, or too few. Most of these are errors |
-| `Q120` | on | An unknown `#pragma`, one that can't be read, or what only does something in `fteqcc`, such as `forcecrc` |
+| `Q120` | on | An unknown `#pragma`, one that can't be read, or what only does something in `fteqcc`, such as `forcecrc` or `-F wasm` |
 | `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine |
 | `Q203` | on | A `return;` without a value in a function that returns something |
 | `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
