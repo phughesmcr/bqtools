@@ -20,6 +20,11 @@ priv struct StandIn {
     /// Whether it gives files in chunks, and those that go out in packets of their own.
     extensions: Extensions = Extensions {}
     loose: Vec<Vec<u8>> = []
+    /// What's in sight now, if it says so as `protocol.Deltas`, and the last packet with that.
+    sight: Option<Vec<protocol.Seen>> = .None
+    told: Option<(u32, Vec<protocol.Seen>)> = .None
+    /// How many of those packets had to begin from nothing.
+    afresh: u64 = 0
 }
 
 fn StandIn.new() -> StandIn { StandIn { channel: Channel.new(0, .Server { port: 77 }), file: some_file(3000) } }
@@ -40,6 +45,10 @@ priv fn StandIn.receive(mut s: StandIn, packet: [u8]) -> Vec<u8> {
             s.channel = Channel.new(0, .Server { port })
             s.ports.push(port)
             s.extensions = extensions
+            // Our own servers leave FTEQW's second set out when they read this.
+            if s.sight is .Some(_) && std.text.from_utf8_lossy(packet).contains("\n843404358 72\n") {
+                s.extensions = s.extensions.with_extras(protocol.WANTED_EXTRAS) ?? extensions
+            }
             return outside("j")
         }
         let answer = outside("c-1234\0")
@@ -50,8 +59,10 @@ priv fn StandIn.receive(mut s: StandIn, packet: [u8]) -> Vec<u8> {
         return answer
     }
     let requests = if s.channel.receive(0, packet) is .Some(arrival) { requests_in(arrival, s.extensions) } else { [] }
+    let since: Option<u8> = .None
     for request in move requests {
         match move request {
+            .Since { packet: last } => since = .Some(last)
             .Command { text } => s.obey(std.text.from_utf8_lossy(text))
             .Moves(moves) => s.steps.push(moves.steps[2])
             .ClientEvent(event) => s.events.push(event)
@@ -59,7 +70,21 @@ priv fn StandIn.receive(mut s: StandIn, packet: [u8]) -> Vec<u8> {
             _ => {}
         }
     }
-    s.channel.next_packet([])
+    let loose = s.next_deltas(since)
+    s.channel.next_packet(loose)
+}
+
+/// Says what has changed in sight if the player has the packet before, and everything if not.
+priv fn StandIn.next_deltas(mut s: StandIn, since: Option<u8>) -> Vec<u8> {
+    let .Some(sight) = s.sight.clone() else { return [] }
+    if !(s.commands.contains("begin 5") && s.extensions.extras().has_deltas()) { return [] }
+    let before: Option<Vec<protocol.Seen>> = .None
+    if s.told is .Some(told) && since == .Some((told.0 & 0xff).to_u8()) {
+        before = .Some(told.1.clone())
+    } else { s.afresh += 1 }
+    let number = s.channel.next_number()
+    s.told = .Some((number, sight.clone()))
+    s.extensions.deltas(number.to_f32(), before, sight) ?? []
 }
 
 priv fn requests_in(arrival: Arrival, extensions: Extensions) -> Vec<Request> {
@@ -172,7 +197,7 @@ test "a player gets into the game and gets a file, whatever gets lost on the way
 }
 
 test "a server that can gives a file in chunks" (seed: u64, mut random: std.Tape) {
-    let (g, s, now) = (some_player(), StandIn { extensions: WANTED, file: some_file(50_000), ..StandIn.new() }, 0u64)
+    let (g, s, now) = (some_player(), StandIn { extensions: SERVED, file: some_file(50_000), ..StandIn.new() }, 0u64)
     let lost = random.pick(4)
     let news = play(mut g, mut s, mut now, 0, mut random)
     assert g.fetch("maps/e1m1.bsp")
@@ -182,6 +207,31 @@ test "a server that can gives a file in chunks" (seed: u64, mut random: std.Tape
     }
     assert news[news.len() - 1] == .File { path: "maps/e1m1.bsp", bytes: .Some(s.file.clone()) }
     assert g.fetched() is .None
+}
+
+test "a server that says what changes hears what arrived" (seed: u64, mut random: std.Tape) {
+    let (g, now, lost) = (some_player(), 0u64, random.pick(4))
+    let s = StandIn { extensions: WANTED, sight: .Some([]), ..StandIn.new() }
+    let seen = 0u64
+    for _ in 0..4 {
+        s.sight = .Some(protocol.any_sight(mut random, WANTED.extras()))
+        for news in play(mut g, mut s, mut now, lost, mut random) {
+            let .Packet { received, .. } = news else { continue }
+            // Each of them counts, as the server never builds on what got lost.
+            if (received.messages.any { message => message is .Common(.Time(_)) }) {
+                assert received.sight is .Some(_)
+                seen += 1
+            }
+        }
+    }
+    assert seen > 100 && s.afresh < seen
+    assert if lost == 0 { s.afresh == 1 } else { s.afresh > 1 }
+    // The last second had nothing new, so what came last is what's there.
+    let .Some(there) = s.sight.clone() else { fail std.NotFound {} }
+    assert g.listener.last_whole() is .Some(_)
+    let news = play(mut g, mut s, mut now, 0, mut random)
+    let .Some(.Packet { received, .. }) = news.get_cloned(news.len() - 1) else { fail std.NotFound {} }
+    assert received.sight == .Some([one.clone() for one in there if one.entity > 32])
 }
 
 /// A player in the game, and the server.
@@ -219,12 +269,12 @@ test "a player's new colour goes to the server, and one without a value too" {
 }
 
 test "whoever watches says where to be once, as fine as the server reads it" {
-    for (extensions, wanted) in [(WANTED, vec.vec3(1.1, -5000.0, 0.3)), (Extensions {}, vec.vec3(1.125, 1.0, 0.25))] {
+    for (extensions, wanted) in [(SERVED, vec.vec3(1.1, -5000.0, 0.3)), (Extensions {}, vec.vec3(1.125, 1.0, 0.25))] {
         let (g, s, now) = (some_player(), StandIn { extensions, ..StandIn.new() }, 0u64)
         let random = std.tape.fresh(1)
         let _ = play(mut g, mut s, mut now, 0, mut random)
         assert s.places.is_empty()
-        g.go_to(if extensions == WANTED { wanted } else { vec.vec3(1.1, 1.0, 0.3) })
+        g.go_to(if extensions == SERVED { wanted } else { vec.vec3(1.1, 1.0, 0.3) })
         let _ = play(mut g, mut s, mut now, 0, mut random)
         assert s.places == [wanted]
     }

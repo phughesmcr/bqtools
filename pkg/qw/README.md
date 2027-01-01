@@ -56,7 +56,7 @@ It hides nothing: anyone between a player and the server can read and change eve
 
 A server tells the number of a name with `LateEffect`. `Effect` and `Trail` then say where one shows. These are FTEQW's messages, which it only sends to those who take [programs for players](#programs-for-players). This package only passes on the names: what they look like is in files on the player's machine.
 
-FTEQW says which things leave an effect as part of its other way to send what's in sight, which [isn't here](#differences). So our programs have a message of their own for that.
+FTEQW says which things leave an effect as part of its other way to send what's in sight, which our servers [don't have](#differences). So our programs have a message of their own for that.
 
 ## What it was tried with
 
@@ -82,7 +82,7 @@ These are from QuakeWorld and FTEQW:
 - **Files come in chunks, with up to 256 under way**, as from FTEQW and mvdsv. QuakeWorld gives one piece for each round trip. At 50 ms, a level of 1.3 MB from FTEQW's server takes 3 seconds and not 97.
 - **A download doesn't hold up the next level.** QuakeWorld waits until the old level's file is there.
 - **`skins` starts the game only once the level is loaded.** A server that says it earlier could put a player into a level that they don't see yet.
-- **It asks for few additions.** `WANTED` has the ones for more models, sounds and things, places as floats, things of any size, files in chunks, [programs for players](#programs-for-players), and Hexen II with `has_hexen`. It doesn't ask for FTEQW's [other way to say what's in sight](../protocol/README.md), but reads it in recordings: a `Listener` makes `Player`s and things of it, as of QuakeWorld's own messages. Voices and tints are dropped.
+- **It asks for few additions.** `WANTED` has the ones for more models, sounds and things, places as floats, things of any size, files in chunks, FTEQW's [other way to say what's in sight](../protocol/README.md), [programs for players](#programs-for-players), and Hexen II with `has_hexen`. `SERVED` is what our own servers have of these, which is all but that other way. Voices and tints are dropped.
 - **A sound that a game names late can be heard, but a model stays unseen.** FTEQW shows both.
 - **What a thing says about itself needs its length with it.** FTEQW's servers leave that out unless `sv_csqcdebug` is 1, and don't say which it is. So a game's program and a player's here can't talk on them.
 - **Nothing is sent to a server but moves and commands.** QuakeWorld could also upload a picture of the player's screen.
