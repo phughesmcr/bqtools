@@ -17,6 +17,7 @@ Not released yet.
 - **Recordings from FTEQW.** `playdemo` plays those with its replacement deltas, which it uses by default. Until now they didn't open. We tried it with a whole game that its server recorded, and with what its players recorded in QuakeWorld's protocol.
 - **Less to send on FTEQW's servers.** In QuakeWorld's protocol, bqtools asks them for replacement deltas too: only what has changed comes, also for players. In a game for two, that was 2.4 KB a second instead of 4.3. Our own servers go on as before.
 - **Large levels draw faster without a graphics card.** In a level of 290,000 triangles, the views that take longest are done in 15% less time. What's too small to cover the middle of a pixel now costs next to nothing.
+- **Other levels draw faster too, most of all with smooth textures.** How much it is depends on the processor. On one core at 1280 by 720, the start of `e1m1` takes 23% less time than before on a Ryzen 9900X, and 10% less on an M4 Pro. With the smooth textures of `gl_texturemode ll` it's 40% and 28%.
 - **From one game's level to another's.** A mod for QuakeWorld ran into an error in every frame after a level of Half-Life or Quake II, and in such a level its player got stuck. Hexen II had Quake's top speed if the game began on one. Each program now gets the rules and the settings that are its own, also with live code.
 
 **For those who make things.**
