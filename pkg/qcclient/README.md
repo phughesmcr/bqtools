@@ -59,7 +59,8 @@ These are from FTEQW, where Ironwail isn't named.
 What programs may do:
 
 - **A program that fails is off until the next level**, and the game goes on with its own view. FTEQW ends the game.
-- **Escape always opens the menu**, so no program can keep a player in. FTEQW asks the program first.
+- **Escape held for a second opens our menu**, so no program can keep a player in. Otherwise `CSQC_InputEvent` decides each time, as in FTEQW: the menu opens unless it returns true.
+- **A program from a server has no say in Escape.** It opens the menu there at once.
 - **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu.
 - **A menu only draws while it's open**, and its `m_drawloading` isn't called.
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.

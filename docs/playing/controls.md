@@ -25,7 +25,7 @@ What the keys and the mouse do, and what the menu has. [Gamepads](gamepads.md) h
 | Pause | Hold the game |
 | `?` | List the keys |
 | `` ` `` or Shift and Escape | Open [the console](../reference/console.md) |
-| Escape | Open the menu |
+| Escape | Open the menu. A game with a program of its own can use the key for something else, and then [it takes a second](#the-menu) |
 | `Q` | Quit, after a question |
 | Alt and Enter | Fill the screen, or go back to the window |
 
@@ -60,5 +60,7 @@ The arrows, Enter and Escape work in it, and so do the mouse and a gamepad. Left
 - On the page of keys, Enter waits for a new key, and Backspace takes all keys from a line. A line has three at most.
 
 A mod can bring a menu of its own, in a `menu.dat`. Escape opens that one first, and Escape there leads back to the game. `menu_main` in the console opens ours, and `forceqmenu 1` in the config always does.
+
+A game can also have a menu in its program for the player's side, `csprogs.dat`, and keep Escape for that. Hold Escape for a second there to open ours, or the menu button of a gamepad. That works whatever the program does. A program from a server can't keep the key.
 
 Without a level, the game's own recordings play behind the menu. `cl_startdemos 0` turns them off.
