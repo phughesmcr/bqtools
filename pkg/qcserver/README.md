@@ -59,6 +59,8 @@ A program for QuakeWorld, which has a checksum of its own, gets the rules of id'
 
 A program with a checksum that nobody knows has Quake's rules. If its `bprint` begins with 1, 2 or 3 and a text follows, that's how much it matters.
 
+Where such a difference is a value, [quirks.blood](quirks.blood) has it, and finds all of them from the program.
+
 We ran id's 32 single-player levels on id's own server and on this one, with the same random numbers. After each of 400 frames we compared every field of every entity, bit for bit:
 
 | | Exact | Within a hair | Different |
