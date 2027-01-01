@@ -128,6 +128,7 @@ There's no C of our own. The packages for devices and graphics cards call the sy
 | | |
 |---|---|
 | [hop](../../examples/hop/README.md) | A small mod with all the parts of a large one, step by step |
+| [bar](../../examples/bar/README.md) | A status line in a `csprogs.dat`, step by step |
 | [hello](../../examples/hello/README.md) | The smallest program, in QuakeC and in Blood |
 | [lamps](../../examples/lamps/README.md) | A light switch, translated there and back |
 | [tour](../../examples/tour/README.md) | The parts of Blood that run on Quake's virtual machine |

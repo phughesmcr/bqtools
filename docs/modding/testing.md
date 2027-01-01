@@ -58,6 +58,8 @@ bqagent: test.txt:3: wanted "Wave cleared" to be said within 7200 ticks, but the
 
 The same script gives the same game every time, on Linux and on a Mac. [All of the script for horde](../reference/bqagent.md#scripts) is in the reference. It runs in [our own workflow](../../.github/actions/try-on-linux/action.yml) after each push, and needs no files of Quake's, as [the level](../../examples/horde/arena.map) is ours too.
 
+`expect drawn TEXT` checks what the mod's `csprogs.dat` draws, as in [a status line of your own](first-csprogs.md#6-test-it).
+
 `bqserver play` has no checks. In turn it prints all that the program does, byte for byte, and can go through several levels with times in seconds.
 
 ## Play a level by a script

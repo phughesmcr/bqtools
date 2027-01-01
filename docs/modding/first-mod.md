@@ -85,5 +85,6 @@ Id's code is under the GPL, so players have a right to your mod's QuakeC too: pu
 
 - [Change the code while the game runs](live.md#the-code), and [an explosion while you play](effects.md).
 - [Make your first level](../mapping/first-level.md) has more about maps, [Brushes](../mapping/brushes.md) what a texture and a class do to a brush, and [Lamps](../mapping/lamps.md) what a lamp can do.
+- [Draw a status line of your own](first-csprogs.md) has the code for what's on the player's screen.
 - [A mod in Blood](in-blood.md) has its code in Blood instead of QuakeC.
 - [Test a mod without a screen](testing.md) plays its levels by a script, and [GitHub can do that](testing-on-github.md) each time you push. This mod's script is [hop.txt](../../examples/hop/hop.txt).
