@@ -1,0 +1,249 @@
+/// Plays on Windows, with WASAPI, which every Windows has. It turns the rate into that of the speakers, and mixes the
+/// program with others. Like ALSA, it has a ring of its own, and plays silence when that runs dry.
+///
+/// It stays with the speakers it began with, so this looks now and then whether the player chose others.
+///
+/// An object of COM is a table of addresses, and a method is a place in it. Calling one needs `std.Unsafe`, as in
+/// `alsa.blood`, and so the functions that `Wasapi` names are such that C could call them as well.
+namespace speaker
+
+/// The speakers at work: the box of their `WasapiState`, as others can take their place.
+@derive(Copy)
+struct WasapiDevice { priv state: u64 }
+
+/// Everything that's open, as addresses of COM's objects. 0 is none.
+@derive(Copy) @repr(C)
+struct WasapiState {
+    /// Keeps COM at work for the program, on whichever thread.
+    priv usage: u64 = 0
+    /// It knows which speakers there are.
+    priv speakers: u64 = 0
+    /// The name that Windows has for those that play, in memory that it lent.
+    priv name: u64 = 0
+    priv client: u64 = 0
+    priv ring: u64 = 0
+    /// When to look for others.
+    priv next: u64 = 0
+}
+
+@target(os: "windows")
+pub extern service Wasapi {
+    priv fn open(mut to: WasapiState) -> bool = "bq_speaker_wasapi_open"
+    priv fn close(mut state: WasapiState) = "bq_speaker_wasapi_close"
+    priv fn waiting(mut state: WasapiState) -> u32 = "bq_speaker_wasapi_waiting"
+    priv fn add(mut state: WasapiState, samples: [f32]) -> u32 = "bq_speaker_wasapi_add"
+}
+
+fn WasapiDevice.open() -> Option<WasapiDevice> needs { Wasapi } {
+    let state = WasapiState {}
+    if !(std.os.target() is .Windows) || !Wasapi.open(mut state) { return .None }
+    .Some(WasapiDevice { state: std.hot.box_new<WasapiState>(move state) })
+}
+
+fn WasapiDevice.close(d: WasapiDevice) needs { Wasapi } {
+    let state = std.hot.box_into_inner<WasapiState>(d.state)
+    if std.os.target() is .Windows { Wasapi.close(mut state) }
+}
+
+fn WasapiDevice.waiting(d: WasapiDevice) -> u32 needs { Wasapi } {
+    if !(std.os.target() is .Windows) { return 0 }
+    std.hot.with_box_mut<WasapiState, u32>(d.state) { mut s => Wasapi.waiting(mut s) }
+}
+
+fn WasapiDevice.add(d: WasapiDevice, samples: [f32]) -> u32 needs { Wasapi } {
+    if !(std.os.target() is .Windows) { return 0 }
+    std.hot.with_box_mut<WasapiState, u32>(d.state) { mut s => Wasapi.add(mut s, samples) }
+}
+
+/// How long until the next look at which speakers the player wants, in nanoseconds.
+priv const PAUSE: u64 = 1_000_000_000
+
+/// The name of a class or an interface.
+@derive(Copy) @repr(C)
+priv struct Guid {
+    a: u32
+    b: u16
+    c: u16
+    d: [u8; 8]
+}
+
+/// `MMDeviceEnumerator` and `IMMDeviceEnumerator`
+priv const SPEAKERS: Guid = Guid {
+    a: 0xBCDE0395, b: 0xE52F, c: 0x467C, d: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E]
+}
+priv const AS_SPEAKERS: Guid = Guid {
+    a: 0xA95664D2, b: 0x9614, c: 0x4F35, d: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6]
+}
+
+/// `IAudioClient` and `IAudioRenderClient`
+priv const AS_CLIENT: Guid = Guid {
+    a: 0x1CB9AD4C, b: 0xDBFA, c: 0x4C32, d: [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2]
+}
+priv const AS_RING: Guid = Guid {
+    a: 0xF294ACFC, b: 0x3146, c: 0x4483, d: [0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2]
+}
+
+/// `CLSCTX_ALL`
+priv const ANYWHERE: u32 = 23
+
+/// `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` and `AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`: Windows turns our frames into
+/// those of the speakers.
+priv const CONVERTS_WELL: u32 = 0x8800_0000
+
+/// `WAVEFORMATEX`
+@derive(Copy) @repr(C)
+priv struct WaveFormat {
+    kind: u16 = 3 // `WAVE_FORMAT_IEEE_FLOAT`
+    channels: u16 = 2
+    rate: u32 = RATE
+    bytes_per_second: u32 = 384000 // Eight times the rate.
+    bytes_per_frame: u16 = 8
+    bits: u16 = 32
+    extra: u16 = 0
+}
+
+/// Where the methods are that this calls, in the tables of their objects.
+priv const RELEASE: u64 = 2
+priv const DEFAULT_SPEAKERS: u64 = 4 // `IMMDeviceEnumerator::GetDefaultAudioEndpoint`
+priv const ACTIVATE: u64 = 3 // `IMMDevice`
+priv const NAME: u64 = 5 // `IMMDevice::GetId`
+priv const INITIALIZE: u64 = 3 // `IAudioClient`, and so are those that follow
+priv const WAITING: u64 = 6 // `GetCurrentPadding`
+priv const START: u64 = 10
+priv const STOP: u64 = 11
+priv const SERVICE: u64 = 14
+priv const BORROW: u64 = 3 // `IAudioRenderClient::GetBuffer`
+priv const GIVE_BACK: u64 = 4 // `IAudioRenderClient::ReleaseBuffer`
+
+/// `at` says where a method lies. Each gets its object first.
+@target(os: "windows")
+priv extern service Com {
+    fn begin(mut usage: u64) -> i32 = "CoIncrementMTAUsage"
+    fn end(usage: u64) -> i32 = "CoDecrementMTAUsage"
+    fn create(class: Guid, outer: u64, where_it_runs: u32, interface: Guid, mut to: u64) -> i32 = "CoCreateInstance"
+    fn free(memory: u64) = "CoTaskMemFree"
+    fn compare(a: u64, b: u64) -> i32 = "wcscmp"
+    @indirect fn call(at: u64, object: u64) -> i32
+    @indirect fn default_speakers(at: u64, object: u64, direction: i32, role: i32, mut to: u64) -> i32
+    @indirect fn activate(at: u64, object: u64, interface: Guid, where_it_runs: u32, how: u64, mut to: u64) -> i32
+    @indirect fn initialize(
+        at: u64, object: u64, is_exclusive: i32, flags: u32, room: i64, period: i64, format: WaveFormat, session: u64
+    ) -> i32
+    @indirect fn service(at: u64, object: u64, interface: Guid, mut to: u64) -> i32
+    @indirect fn address(at: u64, object: u64, mut to: u64) -> i32
+    @indirect fn number(at: u64, object: u64, mut to: u32) -> i32
+    @indirect fn borrow(at: u64, object: u64, frames: u32, mut to: u64) -> i32
+    @indirect fn give_back(at: u64, object: u64, frames: u32, flags: u32) -> i32
+}
+
+/// Where a method of an object lies.
+priv fn method(object: u64, number: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(std.ffi.Ptr.from_raw<u64>(object).read()).read_at(number)
+}
+
+priv fn let_go(mut object: u64) needs { Com, std.Unsafe } {
+    if object != 0 { let _ = Com.call(method(object, RELEASE), object) }
+    object = 0
+}
+
+@target(os: "windows")
+@c_fn("bq_speaker_wasapi_open")
+priv fn wasapi_open(mut to: WasapiState) -> bool {
+    provide { std.Unsafe, Com } {
+        try {
+            ask(Com.begin(mut to.usage))?
+            ask(Com.create(SPEAKERS, 0, ANYWHERE, AS_SPEAKERS, mut to.speakers))?
+            to.change_over()
+            if to.client == 0 { fail Refused {} }
+            true
+        } catch {
+            Refused {} => {
+                to.end()
+                false
+            }
+        }
+    }
+}
+
+@target(os: "windows")
+@c_fn("bq_speaker_wasapi_close")
+priv fn wasapi_close(mut s: WasapiState) { provide { std.Unsafe, Com } { s.end() } }
+
+priv fn WasapiState.end(mut s: WasapiState) needs { Com, std.Unsafe } {
+    s.stop()
+    let_go(mut s.speakers)
+    if s.usage != 0 { let _ = Com.end(s.usage) }
+    s = WasapiState {}
+}
+
+priv fn WasapiState.stop(mut s: WasapiState) needs { Com, std.Unsafe } {
+    if s.client != 0 { let _ = Com.call(method(s.client, STOP), s.client) }
+    let_go(mut s.ring)
+    let_go(mut s.client)
+    Com.free(s.name)
+    s.name = 0
+}
+
+/// Goes on with the speakers that the player wants now, if they're others.
+priv fn WasapiState.change_over(mut s: WasapiState) needs { Com, std.Unsafe } {
+    s.next = std.perf.now_ns() + PAUSE
+    try {
+        let (wanted, name) = (0u64, 0u64)
+        ask(Com.default_speakers(method(s.speakers, DEFAULT_SPEAKERS), s.speakers, 0, 0, mut wanted))?
+        defer let_go(mut wanted)
+        ask(Com.address(method(wanted, NAME), wanted, mut name))?
+        if s.client != 0 && Com.compare(name, s.name) == 0 {
+            Com.free(name)
+            return
+        }
+        s.stop()
+        s.name = name
+        s.start(wanted)?
+    } catch { Refused {} => s.stop() }
+}
+
+priv fn WasapiState.start(mut s: WasapiState, speakers: u64) needs { Com, std.Unsafe } fails { Refused } {
+    ask(Com.activate(method(speakers, ACTIVATE), speakers, AS_CLIENT, ANYWHERE, 0, mut s.client))?
+    // It wants the time in units of 100 nanoseconds.
+    let room = (ROOM.to_i64() * 10_000_000 + RATE.to_i64() - 1) / RATE.to_i64()
+    ask(Com.initialize(method(s.client, INITIALIZE), s.client, 0, CONVERTS_WELL, room, 0, WaveFormat {}, 0))?
+    ask(Com.service(method(s.client, SERVICE), s.client, AS_RING, mut s.ring))?
+    ask(Com.call(method(s.client, START), s.client))?
+}
+
+/// Without any speakers, everything seems to wait, so that nobody makes sound for them.
+@target(os: "windows")
+@c_fn("bq_speaker_wasapi_waiting")
+priv fn wasapi_waiting(mut s: WasapiState) -> u32 {
+    provide { std.Unsafe, Com } {
+        if std.perf.now_ns() >= s.next { s.change_over() }
+        s.count()
+    }
+}
+
+/// How many frames wait. An error says that the speakers are gone, or that the player gave them another rate.
+priv fn WasapiState.count(mut s: WasapiState) -> u32 needs { Com, std.Unsafe } {
+    let waiting = 0u32
+    if s.client != 0 && Com.number(method(s.client, WAITING), s.client, mut waiting) >= 0 { return waiting }
+    if s.client != 0 {
+        s.stop()
+        s.next = 0
+    }
+    ROOM
+}
+
+@target(os: "windows")
+@c_fn("bq_speaker_wasapi_add")
+priv fn wasapi_add(mut s: WasapiState, samples: [f32]) -> u32 {
+    provide { std.Unsafe, Com } {
+        let room = std.u32.saturating_sub(ROOM, s.count())
+        let frames = std.num.min(samples.len() / 2, room.to_u64()).to_u32()
+        if frames == 0 { return 0 }
+        let to = 0u64
+        if Com.borrow(method(s.ring, BORROW), s.ring, frames, mut to) < 0 { return 0 }
+        let ring = std.ffi.MutPtr.from_raw<f32>(to)
+        for i in 0..frames.to_u64() * 2 { ring.write_at(i, samples[i]) }
+        let _ = Com.give_back(method(s.ring, GIVE_BACK), s.ring, frames, 0)
+        frames
+    }
+}
