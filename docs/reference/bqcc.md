@@ -60,7 +60,7 @@ With `--json`, each mistake and warning is a line on standard output:
 {"severity":"error","file":"src/ai.qc","line":4,"column":8,"message":"`=` doesn't take `float` and `string`"}
 ```
 
-`file` is the path from the current folder. Lines and columns start from 1, and columns count bytes. A warning also has its `code`. A mistake that's in no file has only `severity` and `message`. The exit code is the same as without `--json`.
+`file` is the path from the current folder. Lines and columns start from 1, and columns count bytes. A warning also has its `code`. What a `#message` says has the severity `note`. A mistake that's in no file has only `severity` and `message`. The exit code is the same as without `--json`.
 
 With `--engines` too, there's also a line for each engine, which has `engine` and no `severity`:
 

@@ -33,7 +33,7 @@ It doesn't take these:
 - Blood and QuakeC in one program.
 - Whole numbers done by calls such as `AddInt`, for engines that have none. Use `-T fte`.
 - `asm { … }`, `alloca` and `entnum`, and `randomv` in a program for `id`.
-- `#message`, `#datafile`, `#merge`, `#package`, `#pragma defaultstatic`, `[[attributes]]`, `(*f)(x)`, and directives in what a macro stands for.
+- `#datafile`, `#merge`, `#package`, `#pragma defaultstatic`, `[[attributes]]`, `(*f)(x)`, and directives in what a macro stands for.
 - `u8""` and `Q""` strings, `_length`, `<=>`, `[2] = 5` in a list of values, names with letters beyond ASCII, and the types `long`, `short` and `char`. `__int64` is there.
 - The options `-E`, `-K` and `-v`.
 - These flags of `-F`, as the program would be another one: `acc`, `asm`, `assumedouble`, `assumeint`, `attributes`, `auto`, `brokenarray`, `caseinsens`, `char`, `double`, `hashonly`, `ILP32`, `long`, `macroinstrings`, `nullemptystr`, `parms`, `qccx`, `register`, `rootconstructor`, `short`, `ssp`, `using`, `utf8` and `volatile`.
