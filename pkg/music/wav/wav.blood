@@ -1,0 +1,99 @@
+/// Opens a WAV file. Its sound is there as plain numbers, so a block is as many of them as are good to take at once.
+namespace music
+
+priv const WAV_BLOCK: u64 = 1024
+
+/// What a file calls the two kinds of numbers that play. The third has the kind further back, which files with many
+/// channels or many bits have.
+priv const WHOLE: u16 = 1
+priv const FRACTION: u16 = 3
+priv const EXTENDED: u16 = 0xFFFE
+
+/// Whether it starts as a WAV file does. Other files start with the first name too.
+fn is_wav(file: [u8]) -> bool { file.len() >= 12 && file.starts_with("RIFF") && file[8..].starts_with("WAVE") }
+
+priv fn from_wav(move file: Vec<u8>) -> Track fails { Error } {
+    let .Some(about) = find_part(file, "fmt ") else { fail no_start() }
+    let (kind, channels, rate, bits) = read_format(file[about.start..about.end]) ?? fail no_start()
+    if channels == 0 || rate == 0 { fail .BadStart { reason: "no sound is as it says" } }
+    if channels > 8 { fail .BadStart { reason: "it has more than 8 channels" } }
+    let decoder: WavDecoder = match (kind, bits) {
+        (WHOLE, 8) => .Bytes
+        (WHOLE, 16 | 24 | 32) => .Wholes(bits / 8)
+        (FRACTION, 32) => .Fractions
+        _ => fail .BadStart { reason: "its samples aren't plain numbers" }
+    }
+    let .Some(sound) = find_part(file, "data") else { fail .Silent }
+    let size = channels * bits / 8
+    let frames = (sound.end - sound.start) / size
+    if frames == 0 { fail .Silent }
+    let ends = [std.num.min((i + 1) * WAV_BLOCK, frames) for i in 0..(frames + WAV_BLOCK - 1) / WAV_BLOCK]
+    Track {
+        rate, channels, frames
+        blocks: [
+            Span { start: sound.start + i * WAV_BLOCK * size, end: sound.start + ends[i] * size } for i in 0..ends.len()
+        ]
+        ends, bytes: file
+        decoder: .Wav(decoder)
+        repeats: long_enough(0, frames)
+    }
+}
+
+priv fn no_start() -> Error { .BadStart { reason: "it doesn't say what its sound is like" } }
+
+/// What the sound is like: the kind of its numbers, the channels, how many frames a second, and how many bits a number
+/// has.
+priv fn read_format(about: [u8]) -> Option<(u16, u64, u64, u64)> {
+    let r = std.bytes.Reader.new(about)
+    let kind = r.u16_le()?
+    let channels = r.u16_le()?.to_u64()
+    let rate = r.u32_le()?.to_u64()
+    // How many bytes a second has, and how many a frame, which follows from the rest.
+    r.skip(6)?
+    let bits = r.u16_le()?.to_u64()
+    if kind == EXTENDED {
+        r.skip(8)?
+        kind = r.u16_le()?
+    }
+    .Some((kind, channels, rate, bits))
+}
+
+/// The first part of a file with this name. A part can say that it's longer than the file. What the whole says of its
+/// length doesn't count.
+priv fn find_part(file: [u8], name: str) -> Option<Span> {
+    let r = std.bytes.Reader.new(file)
+    // The names of the formats.
+    r.skip(12)?
+    loop {
+        let is_it = r.take(4)?.starts_with(name)
+        let size = r.u32_le()?.to_u64()
+        let start = r.pos()
+        if is_it { return .Some(Span { start, end: std.num.min(start + size, file.len()) }) }
+        // The next one starts at an even place.
+        r.skip(size + size % 2)?
+    }
+}
+
+/// The numbers of a file, by what each of them takes.
+@derive(Copy)
+enum WavDecoder {
+    /// From 0 to 255, with silence in the middle.
+    Bytes
+    /// So many bytes, with silence at 0.
+    Wholes(u64)
+    /// From -1 to 1.
+    Fractions
+}
+
+/// Puts the sound of a block into `sound`.
+fn WavDecoder.decode(d: WavDecoder, block: [u8], mut sound: Vec<f32>) {
+    sound.clear()
+    match d {
+        .Bytes => for x in block { sound.push((x.to_f32() - 128.0) / 128.0) }
+        .Wholes(size) => append_wholes(block, size, 1.0 / (1u64 << (size * 8 - 1)).to_f32(), mut sound)
+        .Fractions => {
+            for i in 0..block.len() / 4 { sound.push(std.f32.from_bits(std.bytes.load_u32_le(block, i * 4))) }
+            limit(mut sound)
+        }
+    }
+}
