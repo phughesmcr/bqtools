@@ -1,0 +1,155 @@
+/// The blocks of a FLAC file. FLAC calls them frames. Here a frame is a number for each channel, as in the other
+/// packages for sound.
+namespace music
+
+/// Decodes blocks, each by itself.
+struct FlacDecoder {
+    priv inner: flac.Decoder
+    /// What the sound is like, which has to be the same in every block.
+    format: flac.Format
+    /// How many frames are in each block of a file where they're all as long. There a block only says its number.
+    priv size: u64
+    priv bytes: Vec<u8> = []
+}
+
+/// For blocks with the sound that the start of a file tells `about`.
+fn FlacDecoder.for_sound(about: [u8]) -> FlacDecoder fails { Error } {
+    // A file can be wrong about how long its blocks are, and it or all its sound. The decoder would refuse those, so it
+    // hears that blocks have from 16 to 65,535 frames, and nothing of the rest.
+    let bytes: Vec<u8> = [0, 16, 255, 255, 0, 0, 0, 0, 0, 0]
+    bytes.push_bytes(about[10..13])
+    bytes.push(about[13] & 0xF0)
+    bytes.push_bytes([0; 20])
+    let inner = flac.Decoder.from_streaminfo(bytes) catch {
+        _ => fail .BadStart { reason: "no sound is as it says" }
+    }
+    FlacDecoder { format: inner.info().format, inner, size: std.bytes.load_u16_be(about, 2).to_u64() }
+}
+
+/// Puts the sound of a block into `sound`, or nothing if it's damaged.
+fn FlacDecoder.decode(mut d: FlacDecoder, block: [u8], mut sound: Vec<f32>) {
+    sound.clear()
+    if !d.is_whole(block) { return }
+    let bits = d.format.bits_per_sample.to_u64()
+    let scale = 1.0 / (1u64 << (bits - 1)).to_f32()
+    sound.reserve(d.bytes.len() / ((bits + 7) / 8))
+    match (bits + 7) / 8 {
+        1 => for x in d.bytes { sound.push(x.to_i8().to_f32() * scale) }
+        2 => for i in 0..d.bytes.len() / 2 { sound.push(std.bytes.load_i16_le(d.bytes, i * 2).to_f32() * scale) }
+        3 => for i in 0..d.bytes.len() / 3 { sound.push(std.bytes.load_i24_le(d.bytes, i * 3).to_f32() * scale) }
+        _ => for i in 0..d.bytes.len() / 4 { sound.push(std.bytes.load_i32_le(d.bytes, i * 4).to_f32() * scale) }
+    }
+}
+
+/// How many places to try where a block could end.
+priv const MAX_ENDS: u64 = 4
+
+/// Whether these bytes start with a block that has no damage. Its sound is then in `bytes`.
+fn FlacDecoder.is_whole(mut d: FlacDecoder, block: [u8]) -> bool {
+    if d.takes(block) { return true }
+    // The decoder wants nothing behind a block, but there can be a tag, or what's left of the next one. A block ends
+    // with its checksum, and the sum over both is 0.
+    let (sum, ends): (u16, u64) = (0, 0)
+    for i in 0..std.num.min(block.len(), d.inner.max_frame_bytes()) {
+        sum ^= block[i].to_u16() << 8
+        for _ in 0..8 { sum = (sum & 0x7FFF) << 1 ^ if sum >> 15 == 1 { 0x8005 } else { 0 } }
+        if sum != 0 { continue }
+        if d.takes(block[..i + 1]) { return true }
+        ends += 1
+        if ends == MAX_ENDS { break }
+    }
+    false
+}
+
+priv fn FlacDecoder.takes(mut d: FlacDecoder, block: [u8]) -> bool {
+    (try d.inner.decode_frame_into(block, mut d.bytes)).is_ok()
+}
+
+/// What a block says of itself before its sound.
+@derive(Copy, Eq, Show)
+struct FlacHead {
+    /// Where it is in the file, and how many frames of the track come before it.
+    at: u64
+    place: u64
+    /// How many frames it has.
+    count: u64
+}
+
+/// Everything from `start` on that looks like the start of a block.
+fn FlacDecoder.heads(d: FlacDecoder, file: [u8], start: u64) -> Vec<FlacHead> {
+    let heads: Vec<FlacHead> = []
+    let at = std.bytes.find_byte(file, start, file.len(), 0xFF)
+    while at < file.len() {
+        if d.head(file, at) is .Some(head) { heads.push(head) }
+        at = std.bytes.find_byte(file, at + 1, file.len(), 0xFF)
+    }
+    heads
+}
+
+/// What a block can say of its sound in four bits or three: how many frames a second, and how many bits a number has.
+priv const RATES: [u32; 12] =
+    [0, 88_200, 176_400, 192_000, 8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000]
+priv const DEPTHS: [u8; 8] = [0, 8, 12, 0, 16, 20, 24, 32]
+
+/// What stands at `at`, if that's the start of a block with the sound of this file.
+priv fn FlacDecoder.head(d: FlacDecoder, file: [u8], at: u64) -> Option<FlacHead> {
+    let r = std.bytes.Reader.new(file[at..])
+    let mark = r.u16_be()?
+    let sizes = r.u8()?
+    let shape = r.u8()?
+    if mark & 0xFFFE != 0xFFF8 || shape & 1 != 0 { return .None }
+    let number = coded_number(mut r)?
+    let count = match sizes >> 4 {
+        0 => return .None
+        1 => 192
+        6 => r.u8()?.to_u64() + 1
+        7 => r.u16_be()?.to_u64() + 1
+        n if n < 6 => 144u64 << n
+        n => 1u64 << n
+    }
+    let sample_rate = match sizes & 15 {
+        0 => d.format.sample_rate
+        12 => r.u8()?.to_u32() * 1000
+        13 => r.u16_be()?.to_u32()
+        14 => r.u16_be()?.to_u32() * 10
+        15 => return .None
+        n => RATES[n]
+    }
+    let channels = match shape >> 4 {
+        n if n < 8 => n + 1
+        // Two that are close to each other, and only the difference is there for one.
+        8 | 9 | 10 => 2
+        _ => return .None
+    }
+    let depth = shape >> 1 & 7
+    let bits_per_sample = if depth == 0 { d.format.bits_per_sample } else { DEPTHS[depth] }
+    let sum = crc8(file[at..at + r.pos()])
+    let format = flac.Format { sample_rate, channels, bits_per_sample }
+    if r.u8()? != sum || format != d.format { return .None }
+    .Some(FlacHead { at, place: if mark & 1 == 0 { number * d.size } else { number }, count })
+}
+
+/// A number of up to 36 bits, coded as UTF-8 codes letters.
+priv fn coded_number(mut r: std.bytes.Reader) -> Option<u64> {
+    let first = r.u8()?
+    let ones = (~first).leading_zeros()
+    if ones == 0 { return .Some(first.to_u64()) }
+    if ones == 1 || ones == 8 { return .None }
+    let number = (first & 0x7F >> ones).to_u64()
+    for _ in 1..ones {
+        let next = r.u8()?
+        if next & 0xC0 != 0x80 { return .None }
+        number = number << 6 | (next & 0x3F).to_u64()
+    }
+    .Some(number)
+}
+
+/// The checksum of a block's start.
+priv fn crc8(bytes: [u8]) -> u8 {
+    let sum: u8 = 0
+    for byte in bytes {
+        sum ^= byte
+        for _ in 0..8 { sum = (sum & 127) << 1 ^ if sum >> 7 == 1 { 7 } else { 0 } }
+    }
+    sum
+}

@@ -15,9 +15,9 @@ It has `caps: []`, so it can't open a file or reach a speaker. It finds out by i
 - **The length is exact**, without the silence that an encoder adds at both ends, so a track that repeats has no gap. For an MP3, encoders such as LAME write into the file how much that is. Without such a note, the silence stays.
 - **A track can repeat from its middle.** The comments `LOOPSTART` and `LOOPLENGTH` or `LOOPEND` say where, counted in frames, and so do `LOOP_START`, `LOOP_LENGTH` and `LOOP_END`, as in DarkPlaces. A part of less than 4096 frames doesn't count. An MP3 has no such comments.
 
-The decoders are copies of [korotkoff](../../vendor/korotkoff/NOTICE.md)'s. This package has the rest: where the sound is in a file, how long it is, and what repeats.
+Blood's own `flac` decodes FLAC. The other decoders are copies of [korotkoff](../../vendor/korotkoff/NOTICE.md)'s. This package has the rest: where the sound is in a file, how long it is, and what repeats.
 
-Only a block is decoded at a time. On a Ryzen 9 9900X, opening a track of two and a half minutes takes at most 7 ms, and a 60th of a second 9 µs from an MP3, 13 µs from Vorbis, 17 µs from FLAC and 38 µs from Opus. A track takes as much memory as its file, and a little more.
+Only a block is decoded at a time. On a Ryzen 9 9900X, opening a track of two and a half minutes takes at most 7 ms, and a 60th of a second 7 µs from FLAC, 9 µs from an MP3, 13 µs from Vorbis and 38 µs from Opus. A track takes as much memory as its file, and a little more.
 
 ## Damaged files
 
@@ -28,6 +28,8 @@ A file that can't play gives an `Error` with the reason. A damaged one plays as 
 - In an MP3, what isn't a block of sound is left out, such as the tags with the title. After it, two blocks have to follow each other before the sound goes on. The first block has to be among the first 64 KB after the tag, and all others need the same rate and as many channels.
 - In a FLAC file, a damaged block whose start is damaged too is left out, as nobody knows how long it was. The one after it has to be whole.
 
+Six files that `ffmpeg` made, with 16, 24 and 32 bits and up to six channels, come out as it decodes them, to the last bit.
+
 ## Differences
 
 FTEQW and Ironwail decode Vorbis with `libvorbis`, and Opus with `libopus` if they were built with it. For MP3s, FTEQW has Windows or a plugin with `ffmpeg`, and Ironwail `libmad` or `mpg123`. FLAC takes that plugin in FTEQW, and `libFLAC` in Ironwail, which not every build of it has. Here:
@@ -37,7 +39,7 @@ FTEQW and Ironwail decode Vorbis with `libvorbis`, and Opus with `libopus` if th
 - **Only the first Vorbis or Opus stream in a file plays.**
 - **It takes up to 8 channels.** FTEQW takes no more than two.
 - **An MP3 in the free format**, whose blocks don't say how long they are, doesn't play.
-- **FLAC with 32 bits a sample**, and FLAC inside an Ogg file, don't play.
+- **FLAC inside an Ogg file** doesn't play.
 - **A part of an Opus file that repeats** isn't the same to the last bit each time, as all that came before has a little to do with how it sounds. To come near, half a second is decoded before the place that it goes back to.
 - **Opus always has 48,000 frames a second**, whatever the recording had. Its comments count in those frames.
 - **It can't start in the middle.** No game asks for that.
