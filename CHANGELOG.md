@@ -4,51 +4,70 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.5
 
-**For players and mods.**
+Quake moves as it does on id's own server, all of Hexen II is there to play, and `bqcc` says which engines your mod runs on. The game also comes for Windows, as an experiment.
 
-- Things move as in Quake. We ran id's 32 levels on id's own server and on ours, and compared [every field of every thing](pkg/qcserver/README.md#held-against-ids-own-server). Monsters turn and step as they do there, items have the same boxes, walls slow you down by as much, and lifts, nails and corpses do the same. Where Quake, Ironwail and Quakespasm-Spiked agreed, ours had followed FTEQW.
+- **Quake moves like Quake.** We ran id's 32 levels on id's own server and on ours, and compared [every field of every thing](pkg/qcserver/README.md#held-against-ids-own-server) in 400 frames of each. We mended what was wrong here, and say what's still different and why.
+- **All of Hexen II**, and its mission pack, Portal of Praevus. We tried every level with each class, all weapons and artifacts, and every way out. Before, that was only the demo. Nobody has played either through yet, so please tell us what goes wrong.
+- **More mods run.** A made-up player walked every level of 16 games and mods and of Brutalist Jam 3 for a minute, and all of them ran. Mods for QuakeWorld, such as FortressOne, play by QuakeWorld's rules.
+- **It's quicker.** The busiest level of Brutalist Jam 3 that we measured takes a quarter of the time. At 144 pictures a second, a key moves you after 4 ms on average, and not after 11.
+- **See where your mod runs.** `bqcc --engines` names [what FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools lack](docs/reference/bqcvm.md#which-engines-have-it) of what it calls, with the place in the source. And `bqcc -O2` makes a mod faster: Copper runs 25% fewer statements.
+- **On Windows** there's [the game](docs/install.md#on-windows) now, in `bqtools-game-0.1.5-windows-x86_64.zip`.
+
+**How things move.** Most of this is for programs of version 6, as Quake's own are. Those of version 7 keep [FTEQW's way](pkg/qcserver/README.md#held-against-ids-own-server) in seven things.
+
+- Monsters turn and step as in Quake, items have the same boxes, walls slow you down by as much, and lifts, nails and corpses do the same. Where Quake, Ironwail and Quakespasm-Spiked agreed, ours had followed FTEQW.
 - What a door or a train is made of no longer turns for a mod that doesn't ask for it with `DP_SV_ROTATINGBMODEL`. In Quake only the picture turns, and levels can have something turned that would then be in the way. Programs of version 7 and Hexen II's still have it.
+- `sv_maxvelocity` is 2000 by default, and was 10000. It also holds for a speed that a mod has just set.
+- Something thinks once in a frame at most. In programs of version 7 and in QuakeWorld's it can think several times.
+- `vectoangles` gives whole degrees, and `team` begins at 1.
 - What you do counts before a mod's `StartFrame`, and not after it.
-- `vectoangles` gives whole degrees, as in Quake, and `team` begins at 1. Programs of version 7 keep the fractions, as in FTEQW.
-- Something thinks once in a frame at most, as in Quake. In programs of version 7 and in QuakeWorld's it can think several times.
-- `sv_maxvelocity` is 2000 by default, and was 10000. It still is for programs of version 7.
-- For a frame, a player who steps up something still counts as standing on the floor below, as in Quake. In programs of version 7 it's the step at once.
-- A made-up player walked every level of 16 games and mods and of Brutalist Jam 3 for a minute. All of them run, and [what mods still ask for](pkg/qcserver/README.md#what-mods-still-ask-for) is a short list.
-- Mods for QuakeWorld play by [QuakeWorld's rules](pkg/qcserver/README.md#held-against-ids-own-server): you jump and climb ashore, weapons kick, chat makes its sound, and a level ends where the mod says. The game also finds a mod's code in `qwprogs.dat`. We tried FortressOne with all nine classes, its own menu and its own screen, and with six players on a server.
-- The whole of Hexen II and its mission pack, Portal of Praevus, has been tried: every level with each class, all weapons and artifacts, every way out, and saving and loading. Before, that was only the demo. The mission pack also runs with the program of the unofficial patch 1.15, whose format we didn't read. Nobody has played either through yet.
-- Hexen II's golems hit you. They ask the engine what stops their step, and we named the floor behind you, so nearly every blow of theirs came to nothing. Eidolon had the same.
-- We then went through what else Hexen II's monsters and weapons ask the engine, with the source of [Hammer of Thyrion](https://github.com/sezero/uhexen2) beside ours. Hydras follow you along the surface of the water, where they got stuck. The mission pack's pentacles crawl, where they flew. Wind doesn't throw monsters into the air, and fish don't drop out of the water. A grenade thrown with your back to a wall waits for its time. Doors that turn push you out of the way before they crush you.
-- Then we ran its 57 levels on Hammer of Thyrion's server beside ours, with a player who makes the same moves, and compared [every field of every thing](pkg/qcserver/README.md#hexen-ii). Doors that turn and hit somebody now go back as they do there, and what a monster, a spell or a fall does plays out the same.
-- The sky makes things splash, as in Quake, and what starts inside a wall knows that it does. `sv_maxvelocity` also holds for a speed that a mod has just set. The world has no size of its own, as a mod may look at the middle of it. Programs of version 7 still find the sky dry and the world as big as the level, as in FTEQW.
+- For a frame, a player who steps up something still counts as standing on the floor below.
 - When two things are in the same place, the one that Quake would pick is hit or touched first. Monsters that stand as far from you along one axis as along the other turn as in Quake, and `sv_aim 0.93` aims as high as it does there.
-- Hexen II plays the tracks of its CD if you have them, and no longer its MIDI music. On a Mac with both, **Options**, **Sound**, **Music from** chooses, or `bgmtype`.
-- Music in FLAC files can have 32 bits a sample. Blood's own decoder reads them now, in less than half the time for the usual ones.
-- Where a level has its light only in the extra lump `RGBLIGHTING`, a mod that asks how bright a place is gets that. It got full brightness.
-- A server can give you short commands of its own, and open pages of a mod's menu. It still can't touch your keys, settings or files.
-- The names that a mod's menu gives its pages work from the start, and a mod's screen is laid out for your window from the first picture.
-- Busy levels run faster. A door, lift or train asks who is near and no longer goes through everything in the level, so the busiest one of Brutalist Jam 3 that we measured takes a quarter of the time. Big fights in Arcane Dimensions take about half, as it's quicker to say which wall is nearest. All else stays the same: we compared every field of every thing in 472 levels.
-- A key moves you in the [next picture](docs/playing/picture.md#how-you-move), also when you play alone or host a game. At 144 pictures a second that took 11 ms on average, and takes 4. When a picture takes long to draw, you still go on evenly. The game itself plays out the same. **Walk at once** in the menu turns it off, also on servers, and so does `cl_nopred 1`.
-- `cl_movespeedkey` says how many times as fast it is to run.
+- The sky makes things splash, and what starts inside a wall knows that it does. The world has no size of its own, as a mod may look at the middle of it.
+
+**Hexen II.**
+
+- Golems hit you. They ask the engine what stops their step, and we named the floor behind you, so nearly every blow of theirs came to nothing. Eidolon had the same.
+- Hydras follow you along the surface of the water, where they got stuck. The mission pack's pentacles crawl, where they flew. Wind doesn't throw monsters into the air, and fish don't drop out of the water. A grenade thrown with your back to a wall waits for its time.
+- Doors that turn push you out of the way before they crush you, and go back when they hit somebody.
+- We ran its 57 levels on the server of [Hammer of Thyrion](https://github.com/sezero/uhexen2) beside ours, with a player who makes the same moves, and compared [every field of every thing](pkg/qcserver/README.md#hexen-ii). What a monster, a spell or a fall does plays out the same.
+- It plays the tracks of its CD if you have them, and no longer its MIDI music. On a Mac with both, **Options**, **Sound**, **Music from** chooses, or `bgmtype`.
+- The mission pack also runs with the program of the unofficial patch 1.15, whose format we didn't read.
+
+**Mods and levels.**
+
+- In a mod for QuakeWorld you jump and climb ashore as there, weapons kick, chat makes its sound, and a level ends where the mod says. The game also finds a mod's code in `qwprogs.dat`. We tried FortressOne with all nine classes, its own menu and its own screen, and with six players on a server.
+- [What mods still ask for](pkg/qcserver/README.md#what-mods-still-ask-for) is a short list.
+- A door, lift or train asks who is near and no longer goes through everything in the level. Big fights in Arcane Dimensions take about half the time, as it's quicker to say which wall is nearest. All else stays the same: we compared every field of every thing in 472 levels.
 - A mod for Quake can have levels in Half-Life's format, and they run the mod's code. Before, you could only look around in them. Levels whose clip nodes are shared load too, as newer compilers for Half-Life write them.
 - You can look around in every level of Half-Life, Team Fortress Classic and Deathmatch Classic. Four of the 135 were refused as damaged, as nothing collides with their pools of water.
 - A mod can have crosshairs of its own: `crosshair` with a number less than 0 is a letter of the game's font, as in Ironwail. Brutalist Jam 3 has one for each weapon.
+- The names that a mod's menu gives its pages work from the start, and a mod's screen is laid out for your window from the first picture.
+- If you turn the tints down with `gl_cshiftpercent`, Copper and the mods made from it draw their own again. They look for `gl_farclip`, which wasn't there.
+- Where a level has its light only in the extra lump `RGBLIGHTING`, a mod that asks how bright a place is gets that. It got full brightness.
+- A server can give you short commands of its own, and open pages of a mod's menu. It still can't touch your keys, settings or files.
+
+**Picture, sound and keys.**
+
+- A key moves you in the [next picture](docs/playing/picture.md#how-you-move), also when you play alone or host a game. When a picture takes long to draw, you still go on evenly. The game itself plays out the same. **Walk at once** in the menu turns it off, also on servers, and so does `cl_nopred 1`.
 - [`classic 1`](docs/playing/like-quake.md) now also looks like Quake's own renderer. We ran that beside ours in the same places and demos. Explosions and shots give white light, also on walls that turn away from them, flames keep their colours, lamps jump, monsters have the light under them, and clouds and waves move as they did. To have only a part of that, there are `r_light_quake` and `r_flow_quake`. Without `classic`, all looks as before.
 - Plain dots are squares, as in Quake: with `classic 1`, and with `r_particles 2`. They were round. The sparks of an explosion fall as slowly as there.
-- If you turn the tints down with `gl_cshiftpercent`, Copper and the mods made from it draw their own again. They look for `gl_farclip`, which wasn't there.
 - Only the left button of the mouse fires. In bqplay the right and the middle one fired too, besides what they're bound to.
+- `cl_movespeedkey` says how many times as fast it is to run.
+- Music in FLAC files can have 32 bits a sample. Blood's own decoder reads them now, in less than half the time for the usual ones.
 
 **For those who write QuakeC.**
 
-- `bqcc --engines` and `bqcvm engines progs.dat` say [which engines have all that a mod calls](docs/reference/bqcvm.md#which-engines-have-it): FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools. Each thing that one lacks has a line, with the place in the source. What the mod only calls after `checkextension` or another question to the engine is optional. So Arcane Dimensions lacks nothing in any of them, and has 12 such calls that Ironwail doesn't know. It's read from the engines' code and not tried, and the page says what that leaves open.
-- `bqcc -O1`, `-O2` and `-O3` [make a mod faster](docs/reference/bqcc.md#a-faster-program). They only left out names before. In Copper with every monster awake, the server runs 15% fewer statements with `-O1` and 25% fewer with `-O2`, and the file is 24% smaller than without `-O`, where it was 17%. The mod does the same: we compared every field of every thing in id's 32 levels. The code is less like its source from `-O2` on, and so is what `bqcvm decompile` makes of it. That does the same: all 7,407 functions of Copper, id's QuakeWorld and FTEQW's `csqctest` and `basemod` [come back](pkg/decompiler/README.md#how-well-it-works), at each level. Without `-O`, programs are the same to the byte as before.
+- `bqcvm engines progs.dat` says the same as `bqcc --engines`, without the source. What a mod only calls after `checkextension` or another question to the engine is optional. So Arcane Dimensions lacks nothing in any of the five engines, and has 12 such calls that Ironwail doesn't know. It's read from the engines' code and not tried, and the page says what that leaves open.
+- `bqcc -O1`, `-O2` and `-O3` [make a mod faster](docs/reference/bqcc.md#a-faster-program). They only left out names before. In Copper with every monster awake, the server runs 15% fewer statements with `-O1` and 25% fewer with `-O2`, and the file is 24% smaller than without `-O`, where it was 17%. The mod does the same: we compared every field of every thing in id's 32 levels. Without `-O`, programs are the same to the byte as before.
+- Whole numbers in programs of version 7 are as fast as floats: a loop of them takes a fifth of the time that it did or less, and one with pointers less than half. Programs of version 6 run as fast as before or a little faster.
 - A program can have as many globals as there's memory for, and those in FTEQW's 32-bit format run. 65,536 were the most. `bqcc` doesn't write that format yet.
-- Whole numbers in programs of version 7 are as fast as floats: a loop of them takes a fifth of the time that it did or less, and one with pointers less than half. Programs of version 6 run as fast as before or a little faster. All else stays the same: we compared every field of every thing in 472 levels, and in 58 with FortressOne and Nazi Zombies: Portable.
-- `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
-- `bqcvm decompile` turns programs of version 7 back. Of FortressOne's three programs and Nazi Zombies: Portable, 1,259 of 4,540 functions stayed empty, and `bqcc` took none of the four sources. Now 80 are empty, `bqcc` takes all four, and [4,431 functions do the same](pkg/decompiler/README.md#how-well-it-works). The engine's functions that have no name in a program get their usual one only where that's sure: menus have numbers of their own, and so have the engines that some mods bring.
+- `bqcvm decompile` turns programs of version 7 back. Of FortressOne's three programs and Nazi Zombies: Portable, 1,259 of 4,540 functions stayed empty, and `bqcc` took none of the four sources. Now 80 are empty, `bqcc` takes all four, and [4,431 functions do the same](pkg/decompiler/README.md#how-well-it-works). The source is there at once. The check after that can take half a minute or more for programs so big.
+- It also turns back what `bqcc -O` made, which is less like its source from `-O2` on, and a `struct` that was copied three words at a time. The source of Brutalist Jam 3 didn't compile for that.
 
 **On Windows.**
 
-- [The game](docs/install.md#on-windows) is in a download of its own, as an experiment: `bqtools-game-0.1.5-windows-x86_64.zip`. It has mouse look, sound and gamepads, and draws with the processor. We tried it on one PC with Windows 11, with a PlayStation 5 controller by cable and by Bluetooth. Those of Xbox and PlayStation 4 should work too, but nobody has tried them.
+- The game has mouse look, sound and gamepads, and draws with the processor. We tried it on one PC with Windows 11, with a PlayStation 5 controller by cable and by Bluetooth. Those of Xbox and PlayStation 4 should work too, but nobody has tried them. It isn't signed, so Windows may warn you.
 
 **For those who build it.**
 
