@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 220 |
+| Settings here | 1375 | 301 | 293 | 1426 | 221 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -2593,7 +2593,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `sv_worldnamenoextension` | - | - | - | "" | - | name of current worldmodel without extension |
 | `sv_writelevel` | `35` | - | - | - | - | Specifies the required trust level at which user accounts may write to the user-specific subdir of /uploads/USERNAME/\* |
 | `sv_writepicture_quality` | - | - | - | `10` | - | WritePicture quality offset (higher means better quality, but slower) |
-| `sys_ticrate` | - | `0.05` | `0.05` | `0.01388889` | - | Seconds of a dedicated server's frame |
+| `sys_ticrate` | - | `0.05` | `0.05` | `0.01388889` | `0.01388889` | Seconds of a dedicated server's frame |
 | `team` | "" | - | - | `none` | - | QW team (4 character limit, example |
 | `teamcolor` | - | - | - | - | `off` | Force the colours of your team |
 | `teamplay` | "" | `0` | `0` | `0` | `0` | Rules for teams, as the mod reads them |

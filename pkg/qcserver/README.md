@@ -47,7 +47,7 @@ Mods of version 6 are made for Quake's oddities or work around them, so those st
 | The sky | Splashes, like a liquid | Is air |
 | The box of the world itself | 0 | That of the level |
 
-`vectoyaw` gives whole degrees in all of these engines, and so it does here. A frame of the game lasts a 72nd of a second however many pictures the screen shows, and a `think` hears the very time that it asked for. So in version 6 only what's due more than 72 times a second comes late.
+`vectoyaw` gives whole degrees in all of these engines, and so it does here. A frame of the game lasts a 72nd of a second however many pictures the screen shows, or what [`sys_ticrate`](../../docs/reference/bqserver.md#how-long-a-frame-lasts) says on a server. A `think` hears the very time that it asked for. So in version 6 only what's due more often than there are frames comes late.
 
 A program for QuakeWorld, which has a checksum of its own, gets the rules of id's QuakeWorld server, whatever its version:
 

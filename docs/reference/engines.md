@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 220 |
+| Settings | 1375 | 301 | 293 | 1426 | 221 |
 | Commands | 580 | 176 | 170 | 274 | 193 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -405,7 +405,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Server tick control | Yes | Yes | Yes | Yes | No | FTEQW `sv_mintic`/`sv_maxtic`; QSS `sys_ticrate 0.05`; bqserver fixed 72 frames/s. `sys_ticrate`: Ironwail 0.05, DarkPlaces about 0.0139 |
+| Server tick control | Yes | Yes | Yes | Yes | Yes | FTEQW `sv_mintic`/`sv_maxtic`. The others have `sys_ticrate`: 0.05 in QSS and Ironwail, about 0.0139 in DarkPlaces and bqserver |
 | Pause | Yes | Yes | Yes | Yes | Yes | `pausable` |
 | PVS culling | Yes | Yes | Yes | Yes | Yes |  |
 | Trace-based anti-wallhack | Off | No | No | Off | No | `sv_cullplayers_trace`, `sv_cullentities_trace`. DarkPlaces `sv_cullentities_trace` 0 |
