@@ -25,7 +25,7 @@ These work with `--std=qcc` too:
 | `enum Sound : string { HIT = "hit.wav" }` | Strings, or vectors with `: vector`. Each needs its value |
 | `enumflags { A, B, C };` | Constants of a bit each: 1, 2 and 4 |
 | `enum class Shape { ROUND };` | The same, but the name is `Shape::ROUND` |
-| `vector v = {1, 2, 3};` | A list of what its parts start with |
+| `vector v = {1, 2, 3};` | A list of what its parts start with. `{0}` is all of them |
 | `+=`, `-=`, `*=`, `/=`, `&=`, `\|=`, `^=`, `&~=` | `f().x += 1` calls `f` once. `(+)` is another way to write `\|=`, and `(-)` to write `&~=` |
 | `++` and `--`, on either side | |
 | `%`, `^`, `~`, `-x`, `v / 2` | `~` reaches as far as `!` does: `~a & b` is `~(a & b)` |
@@ -47,7 +47,7 @@ These work with `--std=qcc` too:
 | `void(vector v, optional float size) f` | `f(v)` passes one argument, and an engine can tell. What a function with a body finds in one that was left out is anything |
 | `f(self,, 2)` | The second argument is its default |
 | `void(vector, float size) f = #321;` | A parameter needs no name, unless the function has a body |
-| `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. The third is 0 if it's left out. `'320 24'` works too |
+| `[x, y, z]`, `[x, y]` | A vector, whose parts can be worked out. What's left out is 0, and `[x]` gets a warning. `'320 24'` works too |
 | `0xFF`, `'A'`, `'\n'` | Numbers. One that starts with 0, such as `010`, is ten, where `fteqcc` takes it for eight. `bqcc` [warns](bqcc.md#warnings) about it |
 | `int` | [A whole number](#whole-numbers) that comes from the engine |
 | `(entity)0`, `(float)x` | A zero can be made anything. Otherwise a cast only goes between types that could be assigned to each other |
@@ -73,9 +73,12 @@ These work with `--std=qcc` too:
 | `float A = 1;`, twice | The second one changes nothing, if the value is the same. An array can be there twice too |
 | `nosave` | Saved games leave it out |
 | `.float t_length = length;` | Another name for the field `length`, which a level can use as well. It has to come before anything that uses it |
+| `..float which;` | A field that holds a field: `self.(self.which)` |
+| `health == armor_type` | Whether two fields are the same one, as in `if (field == health)`. If their types differ, there's a warning |
 | `.__variant field` | A parameter that takes any field, and `__variant x` one that takes any value but a `struct`. A function can only pass it on. One that returns a `__variant` gives whatever is wanted where it's called |
 | `void(__inout float a, __out float b) f` | `f(x, y)` changes `x` and `y`, which can be anything that's assigned to. `b` starts as 0, where `fteqcc` has what was there before |
-| More than 8 parameters | For the program's own functions, up to 64, but not with `--std=qcc` |
+| More than 8 parameters | For the program's own functions, up to 64, but not with `--std=qcc`. One of the engine's can have them too if nothing uses it |
+| `float;`, `void();` | Nothing |
 | `0` | None, for a string, an entity, a field or a function |
 | `"one" "two"` | One string. So is `R"(C:\new)"`, whose `\` are as they are |
 | `"\bGold\b key"` | `\b` or `\s` starts bronze letters, and ends them. A string can also have [these characters](#characters-in-a-string) |
