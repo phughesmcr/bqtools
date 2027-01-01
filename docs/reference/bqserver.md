@@ -36,6 +36,22 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 
 While it runs, [it reads more commands](../playing/server.md#while-it-runs).
 
+## How long a frame lasts
+
+`sys_ticrate` says how many seconds go by from one frame of the game to the next, as in Quake. It starts at a 72nd of a second, `0.01388889`. QuakeSpasm's and Ironwail's servers start at `0.05`, which is 20 frames a second. Anything from `0.004` to `0.1` counts, and what's less or more is taken for the nearest of these. It can change while a game goes on, by a command, a config or the game's program.
+
+```text
+bqserver serve id1/pak0.pak:maps/e1m1.bsp --command 'sys_ticrate 0.05'
+```
+
+Longer frames need less of the computer and of the players' lines, and answer later. Some mods count on one length. This is what changes for them:
+
+- **`StartFrame`, `PlayerPreThink` and `PlayerPostThink`** run once in each frame. What counts frames there, and not `time` or `frametime`, goes faster or slower.
+- **A `think` comes once in each frame at most**, unless the program is [for version 7 or QuakeWorld](../../pkg/qcserver/README.md#held-against-ids-own-server). With `sys_ticrate 0.05`, one that asks for each hundredth of a second runs 20 times a second.
+- **Jumps aren't as high with longer frames**, as in Quake: 44 units with 72 frames a second, 39 with 20 and 33 with 10. That holds for whatever leaps or is thrown, and for players of Quake's own protocol. Our own players and FTEQW's take [steps of their own](../../pkg/netserver/README.md#without-lag), so it changes nothing for them.
+
+It only counts for `serve`. `check` and `play` always have 20 frames a second. A program that reads `sys_ticrate` in bqplay gets a 72nd of a second, which is right there too.
+
 ## Options of `play` and `compare`
 
 | Option | |
