@@ -154,6 +154,7 @@ These are from Quake, where no other engine is named.
 - **Everyone hears of a new `fraglimit`** and the other rules within a second. In Quake only some settings do that.
 - **Joining players wait until the last level is out of the way.** QuakeSpasm forgets it a frame after `reconnect`, and with it what came too early.
 - **A tap on a key counts, even if it was shorter than a frame.** In Quake only the last packet before a frame counts.
+- **What gets lost in a row is guessed.** When 3 to 19 packets in QuakeWorld's protocol don't come, the last step stands for each, as in QuakeWorld's servers. The buttons stay down, as in FTEQW, where mvdsv lets go of them. The guesses only get the time that the steps which came leave over.
 - **A player who falls silent for half a second stands still.** In Quake they run on until the connection is given up, off a ledge if there's one.
 - **A turned head stays turned** after a teleporter. Quake takes the old angles that are still on the way, so the view flickers. If the packet with the turn gets lost, a later one says it again.
 - **Sounds and sparks go only to those who could notice them.** Quake tells everyone of all of them. QuakeWorld goes by which rooms hear each other, and not by how far a sound carries.
@@ -164,4 +165,4 @@ These are from Quake, where no other engine is named.
 - **Those who watch don't run any of the game's program.** QuakeWorld has `SpectatorConnect` and its like for that.
 - **What's said to one player alone stays with that player**, also if somebody watches through their eyes.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
-- **One address takes half the places at most**, and at least 2, unless it's of the local network or `maxclientsperip` says otherwise.
+- **One address takes half the places at most**, with a /64 of IPv6 as one, and at least 2, unless it's of the local network or `maxclientsperip` says otherwise.

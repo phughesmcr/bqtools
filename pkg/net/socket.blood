@@ -1,4 +1,4 @@
-/// What packets go through: UDP, version 4 of the internet protocol. All the rest of this package but
+/// What packets go through: UDP, over either version of the internet protocol. All the rest of this package but
 /// `look_up` works without.
 namespace net
 
@@ -6,18 +6,59 @@ namespace net
 priv const MAX_PACKET: u64 = 0xffff
 
 /// A door to the network. `close` closes it.
-pub linear struct Socket { priv fd: std.os.Fd }
+pub linear struct Socket {
+    priv fd: std.os.Fd
+    /// Whether IPv4 comes through a door of version 6. The system writes those addresses in that version's way, and
+    /// nobody else has to know.
+    priv is_for_both: bool
+}
 
-/// Opens a door at `address`. With port 0, the system picks one that's free.
+/// What the system says if another program has the port.
+pub const TAKEN: std.sys.IoKind = .Other { code: std.os.EADDRINUSE }
+
+/// Opens a door at `address`. With port 0, the system picks one that's free. At `[::]`, it's open to both versions of
+/// IP, or to version 4 alone on a system that can't do that. At any other address, it's only for that one's version.
 pub fn Socket.open(address: std.sys.SocketAddr) -> Socket needs { std.sys.Net } fails { std.sys.IoError } {
+    if address != std.sys.SocketAddr.unspecified_v6(address.port()) { return bound(address)? }
+    bound_to_both(address.port()) catch {
+        e => {
+            // Another program has this port, and half of the players would end up there.
+            if e.kind == TAKEN && address.port() != 0 { fail e }
+            bound(std.sys.SocketAddr.unspecified(address.port()))?
+        }
+    }
+}
+
+/// A door for the version that the address is of.
+priv fn bound(address: std.sys.SocketAddr) -> Socket needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.bind_udp(address)?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
-    Socket { fd: move fd }
+    Socket { fd: move fd, is_for_both: false }
+}
+
+/// A door of version 6 that version 4 comes through too.
+priv fn bound_to_both(port: u16) -> Socket needs { std.sys.Net } fails { std.sys.IoError } {
+    // If another program has the port for version 4 alone, a Mac opens this door all the same, and no packet of that
+    // version ever comes through. So it's opened for that one first.
+    let free = free_port(port)?
+    let fd = std.sys.Net.socket(.V6, .Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_v6_only(fd, false)?
+    std.sys.Net.bind(fd, std.sys.SocketAddr.unspecified_v6(free))?
+    std.sys.Net.set_nonblocking(fd, true)?
+    Socket { fd: move fd, is_for_both: true }
+}
+
+/// This port, or any if it's 0, as soon as it's sure that nobody has it for version 4.
+priv fn free_port(port: u16) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.bind_udp(std.sys.SocketAddr.unspecified(port))?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.local_port(fd)?
 }
 
 pub fn Socket.close(move s: Socket) needs { std.sys.Net } {
-    let Socket { fd } = move s
+    let Socket { fd, .. } = move s
     std.sys.Net.close_quiet(move fd)
 }
 
@@ -35,10 +76,20 @@ pub fn Socket.watch(s: Socket, mut poller: std.sys.Poller, token: std.sys.Token)
 pub fn Socket.receive(s: Socket, mut packet: std.bytes.Bytes) -> Option<std.sys.SocketAddr> needs { std.sys.Net } {
     packet.clear()
     let came = std.sys.Net.recv_from(s.fd, mut packet, MAX_PACKET) catch { std.sys.IoError { .. } => return .None }
-    .Some(came.addr)
+    .Some(if s.is_for_both { protocol.plain_address(came.addr) } else { came.addr })
 }
 
 /// Sends a packet. One that the system has no room for is lost, like those that the network loses.
 pub fn Socket.send(s: Socket, to: std.sys.SocketAddr, packet: [u8]) needs { std.sys.Net } {
-    let _ = std.sys.Net.send_to(s.fd, to, packet) catch { std.sys.IoError { .. } => 0 }
+    let there = if s.is_for_both { mapped(to) } else { to }
+    let _ = std.sys.Net.send_to(s.fd, there, packet) catch { std.sys.IoError { .. } => 0 }
+}
+
+/// An address as a door for both versions takes it.
+priv fn mapped(address: std.sys.SocketAddr) -> std.sys.SocketAddr {
+    match address {
+        .V4 { ip, port } =>
+            std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0, lo: 0xffff << 32 | ip.bits().to_u64() }, port)
+        .V6 => address
+    }
 }

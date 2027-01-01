@@ -12,7 +12,7 @@ How to open a game that you play in too, and how up to four play in one window. 
 maxplayers 4; coop 1; map start
 ```
 
-The console then says what the others have to type, such as `connect 192.168.1.5`. They can use bqtools, QuakeSpasm or FTEQW. If they aren't on your network at home, your router has to pass on UDP port 26000.
+The console then says what the others have to type, such as `connect 192.168.1.5`. They can use bqtools, QuakeSpasm or FTEQW. If they aren't on your network at home, your router has to pass on UDP port 26000. They can come by IPv6 too, but the console only names addresses of IPv4.
 
 | Command | |
 |---|---|
@@ -25,7 +25,7 @@ The console then says what the others have to type, such as `connect 192.168.1.5
 | `hostname "Ann's arena"` | What your game is called in the lists of others, from the next one on. By default it has your name |
 | `status`, `kick NAME` | Say who is here, and show somebody out |
 | `listen 0` | Let nobody else in. Guests who are here stay |
-| `port 26005` | Where others join, from the next game on. With `port 127.0.0.1` only programs on this computer can, and `port 127.0.0.1:26005` takes another port than usual |
+| `port 26005` | Where others join, from the next game on. With `port 127.0.0.1` only programs on this computer can, and `port 127.0.0.1:26005` or `port [::1]:26005` takes another port than usual |
 | `sv_cheats 1` | Let everyone use `god`, `give` and the like |
 | `sv_downloads 1` | Give guests the levels, models and skins that they lack. The files of the games that people buy [stay with you](../../pkg/engine/README.md#what-a-guest-may-have) |
 

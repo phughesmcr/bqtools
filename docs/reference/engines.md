@@ -296,7 +296,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | UDP (IPv4) | Yes | Yes | Yes | Yes | Yes |  |
-| IPv6 | Yes | Yes | No | Yes | No | DarkPlaces `net_address_ipv6` |
+| IPv6 | Yes | Yes | No | Yes | Yes | DarkPlaces `net_address_ipv6`. bqtools: to join and to host. Its search at home and its masters know IPv4 alone |
 | IPX | Partial | Partial | Partial | No | No | Windows builds only. Ironwail Windows builds only |
 | TCP game connections | Yes | Partial | No | No | No | QSS has the code, for its broker |
 | WebSocket | Yes | Partial | No | No | No | FTEQW `net_enable_websockets` default depends on build. QSS: broker and `ws://` connect |

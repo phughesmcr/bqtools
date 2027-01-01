@@ -32,7 +32,7 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 | `--program FILE` | The game's program, if it isn't the one beside the level |
 | `--live FILE` | [Compile the game's code](../modding/live.md#on-a-server), or make the level of a `.map`, and go on with it after each change |
 | `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
-| `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
+| `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` or `[::1]:26000` for this machine alone. By default that's every address, and with `0.0.0.0:26000` those of IPv4 alone |
 
 While it runs, [it reads more commands](../playing/server.md#while-it-runs).
 
@@ -51,4 +51,4 @@ $ bqserver find 127.0.0.1:26000 127.0.0.1:27500
 127.0.0.1:27500        2 ms    3/16    QuakeWorld  dm4         Arena
 ```
 
-Each line has the address, how long the answer took, how many play, what the server speaks, its level and its name. Without an address, it asks everybody on your network at home. `--master SERVER` asks a master of QuakeWorld, and then each server that it knows.
+Each line has the address, how long the answer took, how many play, what the server speaks, its level and its name. Without an address, it asks everybody on your network at home who has IPv4. `--master SERVER` asks a master of QuakeWorld, and then each server that it knows.

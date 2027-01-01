@@ -24,7 +24,7 @@ for datagram in l.take_datagrams() { network.send(datagram) }
 ## Differences
 
 - A game with room for more than one opens by itself. `listen 0` keeps others out.
-- `port ADDRESS:NUMBER` opens it at one address of the machine only, such as 127.0.0.1.
+- `port ADDRESS:NUMBER` opens it at one address of the machine only, such as 127.0.0.1. Otherwise it's open to IPv4 and IPv6, but the console names only addresses of IPv4, as Blood's library lists no others.
 - If the port is taken, the game takes one of the next nine. Id's Quake ends with an error.
 - `rcon` only sends a sum over the password. `password` is for the next server alone. In FTEQW it's a setting that goes to every server.
 - Guests have the protocol RMQ, as QuakeSpasm's and FTEQW's servers can speak it.

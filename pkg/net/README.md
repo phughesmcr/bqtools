@@ -23,6 +23,7 @@ loop {
 
 - **`Host` has all the players of a server.** Packets go in and come out as bytes, and the time is a number that you pass in, so a test can lose, repeat and forge packets.
 - **Only `Socket` and `look_up` reach the network**, which `caps: [.Net]` is for. `look_up` finds the address of a server with a name.
+- **One `Socket` at `[::]` is open to IPv4 and IPv6.** Whoever comes in by IPv4 has an address of IPv4 here. `Origin` is what a ban and a limit go by: an address of IPv4, or a whole /64 of IPv6, as a provider gives each house one.
 - **There are two ways to send.** What goes through `send` arrives, once and in order. What goes through `send_loose` can get lost, and is right for what the next frame says again anyway.
 - **It speaks as Quake does.** QuakeSpasm and FTEQW have joined.
 - **`Host.settings` is what you choose for a server**: the places, the passwords, who is banned. The other fields say how the game goes, so keep them up to date.
@@ -76,6 +77,7 @@ while !search.is_done() {
 - **QuakeWorld's `status` gets no answer**, as a stranger could have the long list of players sent to a third person. Lists of servers can ask Quake's way.
 - **FTEQW gets QuakeWorld's protocol at once.** It asks both ways, and the server only answers that one.
 - **A password counts on the server's own machine too.** FTEQW lets everybody there in without it.
-- **There's no IPv6.**
+- **The search finds IPv4 only**, at home and through masters, as those list nothing else. `ask` works with both. A name that has both kinds of address is asked at the one of IPv4, since most servers only listen there.
+- **On the local network, each address of IPv6 counts by itself.** Otherwise a ban would be for everybody there.
 - **It asks each neighbour at home by itself.** Quake sends one packet to everybody on the network, but Wi-Fi often loses those. So it asks the 254 addresses that differ in the last number only, in some four seconds. On a larger network, name the server. A machine that is on the internet with no router in between asks nobody.
 - **Masters are QuakeWorld's.** Those of Quake, which DarkPlaces and FTEQW ask, speak another language.
