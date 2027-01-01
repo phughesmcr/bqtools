@@ -8,19 +8,36 @@ priv const TURN: f64 = 0.1
 pub const ROOM: u64 = 4
 
 /// Watches what the last of `requests` says, or `first` until one comes, and sends all that comes of it to `builds`,
-/// until nobody can ask any more. A request for nothing lets it rest. This is for a task of its own.
+/// until nobody can ask any more. A program and a level can be live at once, and neither waits for the other. A request
+/// for nothing lets both rest. This is for a task of its own.
 pub fn work(
     first: Option<Watch>, requests: std.sync.Channel<Option<engine.BuildRequest>>,
     builds: std.sync.Channel<engine.Build>
+) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let levels: std.sync.Channel<Option<engine.BuildRequest>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move levels)
+    scope {
+        let building = fork { work_on_levels(levels, builds) }
+        defer std.tasks.Task.join_ok(move building)
+        defer levels.close()
+        work_on_programs(first, requests, levels, builds)
+    }
+}
+
+/// Does that for programs, and passes on what's for `levels`.
+priv fn work_on_programs(
+    first: Option<Watch>, requests: std.sync.Channel<Option<engine.BuildRequest>>
+    levels: std.sync.Channel<Option<engine.BuildRequest>>, builds: std.sync.Channel<engine.Build>
 ) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     let watch = first.clone()
     loop {
         // With nothing to watch there's nothing to do but wait.
         if watch is .None {
-            watch = follow(requests.recv() catch { std.sync.ChannelClosed {} => return }, builds)
+            let request = requests.recv() catch { std.sync.ChannelClosed {} => return }
+            if !pass_on(request, levels) { watch = follow(move request, builds) }
         } else {
             match requests.try_recv() {
-                .Ok(request) => watch = follow(request, builds)
+                .Ok(request) => if !pass_on(request, levels) { watch = follow(request, builds) }
                 .Err(why) => if why is .Closed { return }
             }
         }
@@ -28,6 +45,35 @@ pub fn work(
         let Report { watch: next, build: build } = one.look(TURN)
         watch = .Some(move next)
         if build is .Some(build) { send(builds, move build) }
+    }
+}
+
+/// Sends a request on if it's about levels, and returns whether it's about nothing else.
+priv fn pass_on(
+    request: Option<engine.BuildRequest>, levels: std.sync.Channel<Option<engine.BuildRequest>>
+) -> bool {
+    let is_for_level = request is .Some(wanted) && wanted.is_for_level()
+    // There's always room.
+    if is_for_level || request is .None { let _ = levels.try_send(request.clone()) }
+    is_for_level
+}
+
+/// Makes the level of the last of `requests` each time that somebody saves its map.
+priv fn work_on_levels(
+    requests: std.sync.Channel<Option<engine.BuildRequest>>, builds: std.sync.Channel<engine.Build>
+) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let watch: Option<LevelWatch> = .None
+    loop {
+        if watch is .None || requests.len() > 0 {
+            let request = requests.recv() catch { std.sync.ChannelClosed {} => return }
+            watch = (move request).map { move wanted => LevelWatch.new(wanted) }
+        }
+        if requests.is_closed() { return }
+        slot.change(mut watch) { mut one =>
+            one.look(TURN, { => requests.len() == 0 && !requests.is_closed() }) { move build =>
+                send(builds, move build)
+            }
+        }
     }
 }
 

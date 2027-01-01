@@ -1,0 +1,151 @@
+/// Live levels: the game goes on in the level that somebody saves while it runs.
+///
+/// Each change comes twice. The first version has direct light, and is in the game at once. The finished one follows,
+/// and only that goes to guests, who have to load it.
+namespace play
+
+/// The level that the player is making.
+priv struct LevelWork {
+    /// What the player calls it, if there's one.
+    name: Option<str> = .None
+    /// The newest version, while there's no game here that could go on in it.
+    waiting: Option<engine.Build> = .None
+    /// What's wrong with the newest map, for as long as it is.
+    mistakes: Vec<engine.Message> = []
+    /// Whether the player goes there as soon as there's something to see, as there was no level yet.
+    goes_there: bool = false
+}
+
+/// Whether a build of this name is the level that the player is making.
+fn Round.makes_level(r: Round, name: str) -> bool {
+    r.workshop is .Some(workshop) && workshop.level.name is .Some(own) && own == name
+}
+
+/// Goes on in the newest version, if there's one, or in the one that had to wait until now. Returns whether there's
+/// anything new to see.
+fn Session.renew_level(mut s: Session, move build: Option<engine.Build>, now: f64) -> bool
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
+    let is_new = false
+    if move build is .Some(newest) {
+        is_new = s.tell_level_mistakes(newest, now)
+        // The last good version is still better than the one in the game.
+        if newest.level is .Some(_) {
+            slot.change(mut s.round.workshop) { mut workshop => workshop.level.waiting = .Some(newest.clone()) }
+        }
+    }
+    if s.round.is_away() || s.round.abroad.game is .Some(_) { return is_new }
+    let next: Option<engine.Build> = .None
+    slot.change(mut s.round.workshop) { mut workshop => next = workshop.level.waiting.take() }
+    let .Some(newest) = move next else { return is_new }
+    s.adopt_level(newest, now)
+    true
+}
+
+/// Tells the player what's wrong with the map, and shows the way out through a hole. Returns whether there's anything
+/// new to see.
+priv fn Session.tell_level_mistakes(mut s: Session, build: engine.Build, now: f64) -> bool {
+    for warning in build.warnings { s.round.note_code(warning.shown) }
+    let is_new = !build.mistakes.is_empty()
+    let tells_code = s.round.app.tells_code
+    slot.change(mut s.round.workshop) { mut workshop =>
+        is_new = is_new || !workshop.level.mistakes.is_empty()
+        workshop.level.mistakes = []
+        // Otherwise nobody takes it.
+        if !tells_code { workshop.renewal = Renewal {} }
+        workshop.renewal.warnings.append_cloned(build.warnings)
+    }
+    if is_new {
+        let dots = dots_along(build.way)
+        s.in_turn { mut one => one.camera.senses.inside.leak = .Some(dots.clone()) }
+    }
+    s.round.add_level_mistakes(build.mistakes, now)
+    is_new
+}
+
+/// Shows what keeps the game from going on in the new version.
+priv fn Round.add_level_mistakes(mut r: Round, mistakes: Vec<engine.Message>, now: f64) {
+    if mistakes.is_empty() { return }
+    slot.change(mut r.workshop) { mut workshop =>
+        workshop.level.mistakes = mistakes.clone()
+        workshop.renewal.mistakes.append_cloned(mistakes)
+    }
+    for mistake in mistakes { r.note_code(mistake.shown) }
+    if !r.app.tells_code { r.say("${several(mistakes.len(), "mistake")} in the map$AS_IT_WAS", now) }
+}
+
+/// Goes on in the level of a build, and tells the player if the game can't.
+priv fn Session.adopt_level(mut s: Session, build: engine.Build, now: f64)
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
+    let .Some(level) = build.level else { return }
+    let began = std.perf.now_ns()
+    let sounds = ambient_sounds(s.round.game.server)
+    let changes = s.round.game.adopt_level(level.clone()) catch {
+        error => return s.round.add_level_mistakes([engine.Message.said("${build.name}: ${error.message()}")], now)
+    }
+    let .Some(changes) = changes else { return s.wait_for_visit(level, now) }
+    s.round.tell_changes(changes, now)
+    s.look_around(now)
+    s.in_turn { mut one =>
+        one.round.seat.client.has_lost_view = false
+        one.camera.senses.inside.renew_level()
+        one.camera.show_program_the_level(mut one.round, now)
+    }
+    let sounds_now = ambient_sounds(s.round.game.server)
+    if sounds.any({ sound => !sounds_now.contains(sound) }) {
+        let player = s.round.seat.client.player
+        slot.change(mut s.camera.ears) { mut ears => ears.adopt_level(sounds_now, player) }
+    }
+    s.round.tell_level(build, level.is_finished, seconds_since(began))
+    if level.is_finished { s.lead_guests_on(now) }
+}
+
+/// Has the guests load what the player has just saved.
+fn Session.lead_guests_on(mut s: Session, now: f64) {
+    if s.round.has_guests && !netserver.gives_files(s.round.game.server) { s.round.add_note(netserver.GIVES_NOTHING) }
+    s.lead_guests(now)
+}
+
+/// The sounds of the level that go on and on.
+priv fn ambient_sounds(server: qcserver.Server) -> Vec<qcserver.Event> {
+    [event.clone() for event in server.lasting_events() if event is .Ambient]
+}
+
+/// The game is on another level, or on none. It gets the new version once the player goes there.
+priv fn Session.wait_for_visit(mut s: Session, level: engine.LiveLevel, now: f64)
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
+    let (is_first, goes_there) = (false, false)
+    slot.change(mut s.round.workshop) { mut workshop =>
+        goes_there = std.mem.take(mut workshop.level.goes_there)
+        workshop.renewal.files.push("${level.map}.map")
+    }
+    if goes_there && !s.round.has_level() { return s.set_off(.Level(level.map.clone()), now) }
+    if level.is_finished { s.round.add_note("map ${level.map} goes to the level that you're making") }
+}
+
+/// Tells the player what has become of things and players, apart from what the map itself says.
+priv fn Round.tell_changes(mut r: Round, changes: qcserver.Changes, now: f64) {
+    r.report(changes.loaded.failures, now)
+    let unknown: std.BTreeSet<str> = std.BTreeSet.new()
+    for class in changes.loaded.unknown { unknown.insert(class.clone()) }
+    for class in unknown.to_vec_cloned() { r.add_note(lettering.readable("This game has no $class")) }
+    let player = r.seat.client.player
+    if changes.moved.contains(player) { r.say("You'd be in a wall, so you're beside it now", now) }
+    if changes.stuck.contains(player) { r.say("You're in a wall, and noclip gets you out", now) }
+}
+
+/// Says how long it took. The finished light is only worth a line in the console.
+priv fn Round.tell_level(mut r: Round, build: engine.Build, is_finished: bool, moved: f64) {
+    let took = thousandths(build.took)
+    if is_finished { r.note_code("${build.name}: all of its light in $took ms") }
+    slot.change(mut r.workshop) { mut workshop =>
+        workshop.level.goes_there = false
+        workshop.renewal.files.push(build.name.clone())
+        if !is_finished {
+            let text = "${build.name}: made in $took ms, moved in ${thousandths(moved)}"
+            workshop.news = [News { text, saved: build.saved }]
+        }
+    }
+}

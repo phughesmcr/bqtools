@@ -51,7 +51,7 @@ Your saved games, recordings, screenshots and settings go to `~/.local/share/bqt
 ./bqplay -basedir lite
 ```
 
-A level and code of your own [need no game at all](../modding/live.md#try-it).
+A level and code of your own [need no game at all](../modding/live.md#the-code).
 
 ## Mods and mission packs
 

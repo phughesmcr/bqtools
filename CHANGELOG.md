@@ -14,6 +14,9 @@ Not released yet.
 
 **For those who make things.**
 
+- **Live levels.** Save a map in TrenchBroom, and the running game [goes on in the new level](docs/modding/live.md#a-level), with you at the same spot and the same monsters and doors around you. Start it with `bqplay --live mymap.map`. A map with a hole or a mistake changes nothing, and the game shows what's wrong. Others who play with you can get the new level from you.
+- **Live code goes further.** What a [spawn function sets](docs/modding/live.md#with-your-own-mod) counts at once, so an ogre that's there gets the health that you've just given it. Others who allow it get your new `csprogs.dat`.
+- **Only the host changes a game.** `live` tells so to whoever has joined, and a server refuses it over `rcon`.
 - [Test a mod on GitHub](docs/modding/testing-on-github.md): each time you push, GitHub compiles your mod, builds its level and plays a script in it. It needs no files of Quake's.
 - The game's download has `horde.wad`, the textures of Horde, for levels of your own. With it, [the first level](docs/mapping/first-level.md) needs only the downloads.
 - A game in Blood can have functions on its own enums: `b2qc` makes `gun.name()` a plain `gun_name(gun)` in QuakeC. [Horde](examples/horde/weapons.blood) has its weapons, ammunition and machines that way now.

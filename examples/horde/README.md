@@ -28,7 +28,7 @@ It works on any level. Those made for deathmatch, `dm1` to `dm6`, are the best, 
 
 A machine that can't find anybody for a while comes in again somewhere closer, so there's no hunting for the last one.
 
-With [our own engine](../../docs/README.md#playing), that's `./bqplay -game horde +map e1m1`, and with `--live examples/horde` it takes the code from here. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#try-it), that takes no files of Quake's.
+With [our own engine](../../docs/README.md#playing), that's `./bqplay -game horde +map e1m1`, and with `--live examples/horde` it takes the code from here. Change one of these files while you play, and the game [goes on with it](../../docs/modding/live.md). [On a level of ours](../../docs/modding/live.md#the-code), that takes no files of Quake's.
 
 ## Read it
 

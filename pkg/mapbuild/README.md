@@ -1,0 +1,22 @@
+# mapbuild
+
+Finds the WADs, pictures and other maps that go into a level, and takes it from its map to one with light in one go. [bqbsp and bqlight](../../docs/mapping/first-level.md#2-the-three-tools) use the first half, and [live levels](../../docs/modding/live.md#a-level) all of it.
+
+```text
+let material = mapbuild.Material { places: mapbuild.Places { map: path, folders: [id1] } }
+let numbers = mapbuild.Numbers.new()
+let build = material.build(mut numbers)?        // or `Unplayable`: the mistakes with their lines, and the way out of a hole
+let first = build.sketch()?                     // a `bsp.Level` with direct light, soon
+let finished = build.finish() { is_wanted() }?  // the same with all of its light, or nothing if nobody wants it any more
+material.level_file(first)?                     // the file, in a larger format if the game's own has no room
+material.warnings                               // such as a texture that's in no WAD
+material.inputs.have_changed()                  // whether the map or something that it needs was saved since
+```
+
+[mapc](../mapc/README.md), [vis](../vis/README.md) and [light](../light/README.md) do the work, and none of them touches a file. This package reads the files, and writes none.
+
+- **`build` is strict.** bqbsp makes the best of a map with a hole or with a brush that makes no sense. For a game that goes on, the last level is better than that one.
+- **The sketch leaves out what takes long:** the light that walls throw back, the darkness in corners, and the exact answer to what can be seen from where. The rough answer hides nothing that should show.
+- **`Numbers` keeps who is `*1`, `*2` and so on** from one version to the next. A compiler counts them, so one more door at the start of a map would give all others another number, and a game that goes on knows its doors by those.
+- **`finish` looks between the steps of `vis`** whether anybody still wants it, and once more before the light. The light itself can't be given up.
+- **A level with more than 10,000 openings keeps the rough answer**, as the exact one can take minutes on every core, and the game needs those too. Quake's own levels have some 3,000. Such a level takes longer to draw, and [bqvis](../../docs/mapping/first-level.md#2-the-three-tools) gives the file the exact one when it's done.

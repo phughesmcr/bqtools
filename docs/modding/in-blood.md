@@ -17,7 +17,7 @@ From the root of [the repository](../building.md):
 blood run hello.main                        # the same game, with no VM
 ```
 
-[horde](../../examples/horde/README.md) is a complete mod in Blood, and [plays without any game files](live.md#try-it).
+[horde](../../examples/horde/README.md) is a complete mod in Blood, and [plays without any game files](live.md#the-code).
 
 ## A game
 

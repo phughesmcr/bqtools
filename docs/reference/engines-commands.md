@@ -795,7 +795,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 193. A
 | `invdrop` | Drop the chosen artifact, in Hexen II |
 | `invoff` | Put the artifacts away, in Hexen II |
 | `leave` | Give up a place at this screen |
-| `live` | Run changed QuakeC in the game under way |
+| `live` | Go on with changed QuakeC or a changed map in the game under way |
 | `menu_back` | Go back in the menu |
 | `menu_host` | Open that page of the menu |
 | `menu_host_levels` | Open that page of the menu |

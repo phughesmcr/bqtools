@@ -16,6 +16,14 @@ To play from the editor, choose Launch in the menu Run, add the path of [`bqplay
 -basedir "${GAME_DIR_PATH}" -game ${MODS[-1]} +map ${MAP_BASE_NAME}
 ```
 
+## See each save in the game
+
+With `--live` and the map, the game makes the level by itself each time you save, and [goes on in it](../modding/live.md#a-level) where you stand. It needs none of the three tools. Give `bqplay` these parameters in TrenchBroom, or type them:
+
+```text
+-basedir "${GAME_DIR_PATH}" --live "${MAP_DIR_PATH}/${MAP_BASE_NAME}.map"
+```
+
 ## Another game
 
 For another game make a profile whose working directory is `${MAP_DIR_PATH}`, with these tasks:

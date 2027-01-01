@@ -157,4 +157,4 @@ Then change `horde/effectinfo.txt`, the copy in the folder of the game. Its smok
 
 - [Effect files](../reference/effect-files.md) has every word.
 - [Our own look for Quake](../../pkg/look/quake.blood) is such a file too. Copy from it what you like.
-- [Change the code while the game runs](live.md) does the same for QuakeC and Blood.
+- [Change a game while it runs](live.md) does the same for levels, QuakeC and Blood.

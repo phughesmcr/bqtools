@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 | [Play](#play) | The game in a window or a web page |
 | [Let an agent play](#let-an-agent-play) | The game in lines of text, for agents, scripts and tests |
 | [Make a mod](#make-a-mod) | A QuakeC compiler, a debugger and live coding |
-| [Make a level](#make-a-level) | The tools that turn an editor's map into a finished, lit level |
+| [Make a level](#make-a-level) | The tools that turn an editor's map into a finished, lit level, and a game that changes as you save |
 | [Read the code](#read-the-code) | A compiler, a virtual machine, a renderer and a game server in Blood |
 | [Know how far it is](#how-far-it-is) | What you can rely on, and what's an experiment |
 
@@ -112,6 +112,8 @@ Then ask it to play. With `--with-others` it can join a game that you host in bq
 ```
 
 The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) has those too. **bqlevel** looks for mistakes in a finished level, `bqvis check` for [places that it hides by mistake](docs/reference/bqvis.md#check-a-level), and **bqpack** makes WADs from pictures.
+
+To see each change as you save it, start the game with the map: `./bqplay -basedir ~/quake --live mymap.map`. The level [changes around you](docs/modding/live.md#a-level), and the monsters and doors stay as they are.
 
 They're quick: on an M4 Pro, 55 maps of LibreQuake take `bqbsp` 4.4 seconds and ericw's `qbsp` 64. [The times of all three](docs/mapping/from-ericw-tools.md) are beside those of ericw-tools.
 

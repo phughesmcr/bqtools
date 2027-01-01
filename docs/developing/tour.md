@@ -100,7 +100,7 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 - **Looking changes nothing.** `Server.view` borrows the server and returns a value. Ask twice and you get the same, which makes it easy to test.
 - **Try it on a copy.** `Game.enter` starts a level in a clone of the server. If anything fails, the old one was never touched.
 
-[qcvm/state/adopt.blood](../../pkg/qcvm/state/adopt.blood), then [qcserver/game/adopt.blood](../../pkg/qcserver/game/adopt.blood), change a game's program [while it runs](../modding/live.md#try-it)
+[qcvm/state/adopt.blood](../../pkg/qcvm/state/adopt.blood), then [qcserver/game/adopt.blood](../../pkg/qcserver/game/adopt.blood), change a game's program [while it runs](../modding/live.md#the-code)
 
 - **Two programs, one memory.** Each program has its own numbers for its variables, functions and texts, but both have the names. So the memory stays, and `Vm.adopt` gives each number in it the new program's meaning.
 - **What can't go along has a type.** A monster may be about to run a function that is gone. `Vm.adopt` returns that as a `Stray`. It knows nothing of monsters, so the server decides what this one does instead.

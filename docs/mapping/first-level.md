@@ -69,7 +69,15 @@ Undo the change, and save again.
 
 ## 5. Change something
 
-A lamp's `light` is how bright it is, and `_color` its colour. [The other keys](lamps.md) make a spotlight of it, or have it flicker. Run the tools again after a change, and type `restart` in the console: that loads the new level.
+A lamp's `light` is how bright it is, and `_color` its colour. [The other keys](lamps.md) make a spotlight of it, or have it flicker.
+
+You can watch that in the game. Start it with the code of horde and with the map itself, not the level:
+
+```bash
+./bqplay arena.bsp --live examples/horde +live arena.map
+```
+
+Move a lamp or a wall in TrenchBroom and save: the game goes on in the new level, where you stand. [Change a game while it runs](../modding/live.md#a-level) says what happens to the monsters, and what to do about a mistake. Nothing is written, so run the three tools again when you're done.
 
 TrenchBroom can [run the tools and start the game](trenchbroom.md) by itself.
 

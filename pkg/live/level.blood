@@ -1,0 +1,159 @@
+/// Waits until somebody saves the map of a level, and makes the level then.
+///
+/// It comes in two steps. The first has direct light, and no more than a rough answer to what can be seen from where,
+/// so that it's in the game at once. The finished one follows, unless somebody has saved the map again by then.
+namespace live
+
+/// A level that somebody is making, and how its files were when it was made. A task can take it along, and gives it
+/// back.
+pub struct LevelWatch {
+    priv name: str
+    /// What the game calls it.
+    priv map: str
+    priv places: mapbuild.Places
+    /// The things of the level keep theirs from one version to the next.
+    priv numbers: mapbuild.Numbers = mapbuild.Numbers.new()
+    priv inputs: mapbuild.Inputs = mapbuild.Inputs.new()
+    priv is_new: bool = true
+    /// What still lacks all of its light.
+    priv unfinished: Option<Sketch> = .None
+    /// The warnings that the author has heard already.
+    priv told: Vec<str> = []
+}
+
+/// A level without all of its light, and when its map was saved.
+priv struct Sketch { build: mapbuild.Build, saved: Option<u64> }
+
+/// The watch, and what it has made, if anything.
+pub struct LevelReport {
+    pub watch: LevelWatch
+    pub build: Option<engine.Build> = .None
+}
+
+/// Watches the level that somebody has asked for.
+pub fn LevelWatch.new(request: engine.BuildRequest) -> LevelWatch {
+    let path = request.words[0].clone()
+    let watch = LevelWatch {
+        name: request.name.clone()
+        map: engine.level_name(std.path.OsPath.from_str(path[..path.len() - MAP.len()]))
+        places: mapbuild.Places { map: std.path.OsPath.from_str(path), folders: request.folders.clone() }
+    }
+    if request.level is .Some(file) && (try bsp.Level.from_bytes(file)) is .Ok(level) {
+        watch.numbers = mapbuild.Numbers.from_level(level)
+    }
+    watch
+}
+
+priv const MAP: str = ".map"
+
+/// Makes the level if a file isn't as it was, with all of its light, and otherwise returns at once. So whoever has
+/// saved the map and calls this gets what comes of it.
+pub fn LevelWatch.refresh(move w: LevelWatch) -> LevelReport needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    if !w.is_new && !w.inputs.have_changed() { return LevelReport { watch: move w } }
+    let first = w.sketch()
+    let build = w.finish() { true } ?? first
+    build.warnings = first.warnings
+    if build.level is .Some(level) && level.is_finished { build.took += first.took }
+    LevelReport { watch: move w, build: .Some(move build) }
+}
+
+/// Waits for a change for so many seconds at most. If there was one, it makes the level, and has `send` take it in two
+/// steps. The first time it does so at once. Once it isn't `is_wanted` any more, there's no second step.
+fn LevelWatch.look(mut w: LevelWatch, most: f64, is_wanted: () -> bool, send: (move engine.Build) -> ())
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
+{
+    if !w.is_new && !w.waits_for_change(most) { return }
+    send(w.sketch())
+    let inputs = w.inputs.clone()
+    let checked_at: u64 = 0
+    let goes_on = true
+    let finished = w.finish() {
+        // To look at the files takes longer than a step.
+        if goes_on && std.perf.now_ns() - checked_at > CHECKS_EVERY {
+            goes_on = is_wanted() && !inputs.have_changed()
+            checked_at = std.perf.now_ns()
+        }
+        goes_on
+    }
+    if finished is .Some(build) { send(move build) }
+}
+
+/// How often to look whether somebody has saved the map again, in nanoseconds.
+priv const CHECKS_EVERY: u64 = 20_000_000
+
+/// Returns whether there was a change before so many seconds were over.
+priv fn LevelWatch.waits_for_change(w: LevelWatch, most: f64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    let end = std.perf.now_ns() + (most * 1_000_000_000.0).to_u64()
+    w.inputs.wait_for_change() {
+        std.tasks.sleep(std.time.millis(PAUSE)) catch { std.tasks.Cancelled { .. } => return false }
+        std.perf.now_ns() < end
+    }
+}
+
+/// Makes the level of the map as it is now, as soon as one can play it.
+priv fn LevelWatch.sketch(mut w: LevelWatch) -> engine.Build
+    needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
+{
+    let began = std.perf.now_ns()
+    let material = mapbuild.Material { places: w.places.clone() }
+    let made = try material.build(mut w.numbers)
+    let build = engine.Build { name: w.name.clone() }
+    if !w.is_new { build.saved = moment_of(material.inputs.newest()) }
+    w.is_new = false
+    w.unfinished = .None
+    w.inputs = material.inputs.clone()
+    match move made {
+        .Ok(made) => match try made.sketch() {
+            .Ok(level) => {
+                build.level = w.live_level(level, false, mut build.mistakes)
+                w.unfinished = .Some(Sketch { build: move made, saved: build.saved })
+            }
+            .Err(error) => build.mistakes.push(w.has_no_room(error.what.clone()))
+        }
+        .Err(mapbuild.Unplayable { mistakes, way }) => {
+            build.mistakes = [engine.Message.said(words.printable(mistake)) for mistake in mistakes]
+            build.way = [vec.vec3(at.x.to_f32(), at.y.to_f32(), at.z.to_f32()) for at in way]
+        }
+    }
+    let warnings = [words.printable(warning) for warning in material.warnings]
+    let known = [mistake.text.clone() for mistake in build.mistakes]
+    build.warnings = [
+        engine.Message.said(warning)
+        for warning in warnings if !w.told.contains(warning) && !known.contains(warning)
+    ]
+    w.told = warnings
+    build.took = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+    build
+}
+
+/// The level as a file, or nothing and one more mistake if it's too large for any.
+priv fn LevelWatch.live_level(
+    w: LevelWatch, level: bsp.Level, is_finished: bool, mut mistakes: Vec<engine.Message>
+) -> Option<engine.LiveLevel> {
+    let writer = mapbuild.Material { places: w.places.clone() }
+    let file = writer.level_file(level) catch {
+        mapbuild.NoRoom { what } => {
+            mistakes.push(w.has_no_room(move what))
+            return .None
+        }
+    }
+    .Some(engine.LiveLevel { map: w.map.clone(), file, is_finished })
+}
+
+priv fn LevelWatch.has_no_room(w: LevelWatch, move what: bsp.Oversized) -> engine.Message {
+    engine.Message.said("${w.name}: ${mapbuild.NoRoom { what }.message()}")
+}
+
+/// The same level with all of its light, if it still lacks some and nobody has turned away from it.
+priv fn LevelWatch.finish(mut w: LevelWatch, is_wanted: () -> bool) -> Option<engine.Build>
+    needs { std.tasks.Tasks }
+{
+    let began = std.perf.now_ns()
+    let Sketch { build: made, saved } = move w.unfinished.take()?
+    // What had room without all of its light has room with it.
+    let level = made.finish(is_wanted) catch { bsp.TooBig { .. } => .None }
+    let build = engine.Build { name: w.name.clone(), saved }
+    build.level = w.live_level(level?, true, mut build.mistakes)
+    build.took = (std.perf.now_ns() - began).to_f64() / 1_000_000_000.0
+    .Some(move build)
+}

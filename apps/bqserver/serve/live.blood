@@ -1,51 +1,101 @@
-/// Live QuakeC on a server: the game goes on with the code that somebody saves while others play.
+/// Live QuakeC and live levels on a server: the game goes on with what somebody saves while others play.
 namespace bqserver
 
 /// How long to wait at most while nobody plays, as nothing else tells when a program is compiled.
 priv const LIVE_WAIT: u64 = 50 * protocol.MILLISECOND
 
-/// What whoever runs the server is writing.
+/// What whoever runs the server is making.
 struct Workshop {
-    /// What they call it, if there's anything.
+    /// What they call the program, if there's any.
     name: Option<str> = .None
-    request: engine.Pending = .Idle
+    /// The same for the level.
+    level: Option<str> = .None
+    request: engine.Pending = engine.Pending.new()
+}
+
+/// What they call all of it.
+priv fn Workshop.names(w: Workshop) -> Vec<str> {
+    [name.clone() for made in [w.name.clone(), w.level.clone()] if made is .Some(name)]
 }
 
 /// How long to wait for a packet while nobody plays.
-fn Workshop.patience(w: Workshop) -> u64 { if w.name is .None { protocol.SECOND } else { LIVE_WAIT } }
+fn Workshop.patience(w: Workshop) -> u64 { if w.names().is_empty() { protocol.SECOND } else { LIVE_WAIT } }
 
 /// Does what `live`, `live FILE` and `live off` say, and returns the answer.
 fn Hosting.choose_live(mut h: Hosting, line: console.Line) -> str needs { std.sys.Fs } {
-    let name = h.workshop.name.clone()
+    let names = h.workshop.names()
     let words = [line.word(i) for i in 1..=line.arg_count()]
     if words == ["off"] {
-        h.workshop = Workshop { request: .Stop }
-        return if name is .None { "Nothing was live.\n" } else { "The game stays as it is now.\n" }
+        h.workshop = Workshop {}
+        h.workshop.request.add(.None)
+        h.game.end_live_level()
+        return if names.is_empty() { "Nothing was live.\n" } else { "The game stays as it is now.\n" }
     }
-    if words.is_empty() && name is .Some(name) { return "$name is live.\n" }
+    if words.is_empty() && !names.is_empty() {
+        return "${std.text.join(names, " and ")} ${if names.len() == 1 { "is" } else { "are" }} live.\n"
+    }
     let .Some(request) = h.game.request(words, std.path.OsPath.from_str(".")) else {
         return "There's no ${engine.SOURCES} here or in the game's folder, so say live FILE.\n"
     }
-    h.workshop = Workshop { name: .Some(request.name.clone()), request: .Start(request.clone()) }
+    let name: Option<str> = .Some(request.name.clone())
+    if request.is_for_level() { h.workshop.level = name } else { h.workshop.name = name }
+    h.workshop.request.add(.Some(request.clone()))
     "${request.name} is live from now on.\n"
 }
 
-/// Tells the task what to watch, and goes on with what it has compiled. Returns what whoever writes the program should
-/// know.
+/// Tells the task what to watch, and goes on with what it has made. Returns what whoever makes it should know.
 fn Hosting.update_live_code(
     mut h: Hosting, requests: std.sync.Channel<Option<engine.BuildRequest>>, builds: std.sync.Channel<engine.Build>
-) -> Vec<str> needs { std.sys.Fs } {
+    now: u64
+) -> Vec<str> needs { std.sys.Fs, qcvm.Console } {
     h.workshop.request.send(requests)
     let .Ok(build) = builds.try_recv() else { return [] }
+    if h.workshop.level == .Some(build.name.clone()) { return h.take_level(build, now) }
     // One of those that aren't wanted any more can still come in.
     if h.workshop.name != .Some(build.name.clone()) { return [] }
     let began = std.perf.now_ns()
+    let for_players = h.game.read_program_for_guests(qw.PROGRAM)
     let (files, news) = take_build(mut h.game, build)
     if files.is_empty() { return news }
+    // The program of a player may not understand the new game, and a machine only looks for another with a level.
+    if h.game.read_program_for_guests(qw.PROGRAM) != for_players { h.lead_everyone_on(now, [], mut news) }
     let text = "${std.text.join(files, ", ")}: compiled in ${thousandths(build.took)} ms, moved in ${since(began)}"
     if build.saved is .Some(saved) { text.push(", in the game ${since(saved)} after the save") }
     news.push(move text)
     news
+}
+
+/// Goes on in the level of a build, and returns what's worth a word to its author. Everyone has to load it, so only the
+/// one with all of its light counts.
+priv fn Hosting.take_level(mut h: Hosting, build: engine.Build, now: u64) -> Vec<str>
+    needs { std.sys.Fs, qcvm.Console }
+{
+    let news = engine.shown(build.warnings)
+    news.append_move(engine.shown(build.mistakes))
+    if !build.mistakes.is_empty() { news.push("${build.name} has mistakes, so the level stays as it is") }
+    let .Some(level) = build.level else { return news }
+    if !level.is_finished { return news }
+    let changes = h.game.adopt_level(level.clone()) catch {
+        error => {
+            news.push("${build.name}: ${error.message()}")
+            return news
+        }
+    }
+    let .Some(changes) = changes else {
+        news.push("${build.name}: made in ${thousandths(build.took)} ms, and map ${level.map} goes there")
+        return news
+    }
+    news.push("${build.name}: made in ${thousandths(build.took)} ms, and everyone loads it")
+    h.lead_everyone_on(now, changes.loaded.failures.clone(), mut news)
+    news
+}
+
+/// Has everyone load what somebody has just saved.
+priv fn Hosting.lead_everyone_on(
+    mut h: Hosting, now: u64, move failures: Vec<qcserver.Failure>, mut news: Vec<str>
+) {
+    if !h.service.is_empty() && !netserver.gives_files(h.game.server) { news.push(netserver.GIVES_NOTHING.clone()) }
+    h.lead_everyone(now, move failures, mut news)
 }
 
 /// Has a game go on with the programs of a build. Returns the files that these are for, and what's worth a word to
@@ -55,8 +105,14 @@ priv fn take_build(mut game: engine.Game, build: engine.Build) -> (Vec<str>, Vec
     let news = engine.shown(build.warnings)
     news.append_move(engine.shown(build.mistakes))
     for made in build.programs {
-        if std.text.ascii_lower_str(made.file) is "csprogs.dat" | "menu.dat" {
+        let name = std.text.ascii_lower_str(made.file)
+        if name == "menu.dat" {
             news.push("${made.file} is for the players' own machines, so nothing changes here")
+            continue
+        }
+        if name == qw.PROGRAM {
+            game.keep_built_program(made)
+            files.push(made.file.clone())
             continue
         }
         if build.is_for_another_engine(made.file) {

@@ -30,7 +30,7 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 | `--command COMMAND` | One more of these, such as `'skill 2'`. It can be repeated |
 | `--bans FILE` | Where to keep banned addresses, so that they stay out the next time too |
 | `--program FILE` | The game's program, if it isn't the one beside the level |
-| `--live FILE` | [Compile the game's code](../modding/live.md#on-a-server), and go on with it after each change |
+| `--live FILE` | [Compile the game's code](../modding/live.md#on-a-server), or make the level of a `.map`, and go on with it after each change |
 | `--protocol NUMBER` | 999 by default, 666 for other engines, or 15 for id's own Quake |
 | `--address IP:PORT` | Where to listen, such as `127.0.0.1:26000` for this machine alone |
 

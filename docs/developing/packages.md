@@ -24,6 +24,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 |---|---|
 | [mapfile](../../pkg/mapfile/README.md) | Reads and writes the `.map` files of editors |
 | [mapc](../../pkg/mapc/README.md) | Turns a map into a level |
+| [mapbuild](../../pkg/mapbuild/README.md) | Finds what goes into a level, and takes it from its map to one with light in one go |
 | [vis](../../pkg/vis/README.md) | Works out what can be seen from where |
 | [light](../../pkg/light/README.md) | Works out the light |
 | [bsp](../../pkg/bsp/README.md) | Reads and writes levels |
@@ -42,7 +43,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [menu](../../pkg/menu/README.md) | Has the pages of the menu, and what a key does on each |
 | [agent](../../pkg/agent/README.md) | Plays a game by lines of text, for an agent, a script or a test |
 | [qcclient](../../pkg/qcclient/README.md) | Runs a mod's own status bar, view and menu |
-| [live](../../pkg/live/README.md) | Compiles a game's code after each change, for a game that goes on with it, and watches the files of its effects |
+| [live](../../pkg/live/README.md) | Compiles a game's code or makes its level after each change, for a game that goes on with it, and watches the files of its effects |
 | [console](../../pkg/console/README.md) | Commands, settings and key bindings |
 
 ## Picture

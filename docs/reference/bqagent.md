@@ -291,7 +291,7 @@ On stdin a check that fails ends nothing, but the exit status at the end is 4.
 
 ## With code that changes
 
-`--live` [compiles a mod's code](../modding/live.md), in QuakeC or in Blood, and plays on with it after each change. This is horde, in a folder `horde` of its own:
+`--live` [compiles a mod's code](../modding/live.md), in QuakeC or in Blood, or makes a level from its map, and plays on with it after each change. This is horde, in a folder `horde` of its own:
 
 ```bash
 ./bqagent arena.bsp --live horde
@@ -304,7 +304,7 @@ Somebody wants the shotgun to fire rockets, and changes a line of `weapons.blood
 tick 72, arena: health 100, armour 0, Shotgun 49, at 672 -320 24, facing 180
 > step 36 +attack
 tick 108, arena: health 100, armour 0, Shotgun 48, at 672 -320 24, facing 180
-code: 1 mistake, so the game goes on with the old code
+code: 1 mistake, so the game goes on as it was
   horde/weapons.blood:238:21: error: unknown name `RocketLauncher`
 > step 30 +attack
 tick 138, arena: health 100, armour 0, Shotgun 47, at 672 -320 24, facing 180
@@ -321,7 +321,8 @@ in sight
 - **The files are looked at before each command.** So once a file is saved, the next command goes by it, and there's no need to wait. If no file has changed, no time is lost.
 - **A mistake is told once**, with file, line and column. The command is done all the same, with the old code. An answer has at most ten mistakes and ten warnings, and says how many more there are.
 - **A fault is told where it happens**, such as `865: fault: runaway loop, in begin_wave (game.qc:4521)`, and the game goes on. New code starts without one.
-- **What a spawn function sets** counts from the next level on, or after `do restart`.
+- **What a spawn function sets** counts at once for [what the level has placed](../modding/live.md#with-your-own-mod).
+- **A `.map` works too.** `--live arena.map` makes the level, finished, whenever the map has changed, and the next command is done in it. The answer says so after `code:`.
 - **A script needs code that compiles.** With a mistake, at the start or at a later line, it ends with exit status 5. On stdin that's the exit status if the code still has a mistake at the end.
 - `do live FILE` starts this in the middle of a game, and `do live off` ends it. It reads any file that bqagent may read, and a mistake in it can show a word of it.
 

@@ -1,5 +1,5 @@
 /// Live QuakeC, and live effects: the game goes on with the code that somebody saves while it runs, and so does the
-/// view with a mod's effects.
+/// view with a mod's effects. `live_level.blood` has the same for levels.
 ///
 /// An app has a task run `live.work`, and calls `Session.update_live_code` before each frame. That tells the task what to
 /// watch, and takes what it has compiled. `Round.note_shown` after a picture says how long all of it took. An app that
@@ -8,15 +8,16 @@
 /// For the effects, another task runs `live.watch_files`, and the app calls `Session.update_live_effects`.
 namespace play
 
-/// The programs of the game that the player is writing.
+/// What of the game the player is making.
 priv struct Workshop {
-    /// What the player calls them, if there are any.
+    /// What the player calls the programs, if there are any.
     name: Option<str> = .None
-    request: engine.Pending = .Idle
+    request: engine.Pending = engine.Pending.new()
     /// The newest programs, while there's no game here that could go on with them.
     waiting: Option<engine.Build> = .None
     /// What's wrong with the newest, for as long as it is.
     mistakes: Vec<engine.Message> = []
+    level: LevelWork = LevelWork {}
     renewal: Renewal = Renewal {}
     effects: Watching = .Nothing
     /// The last save of a file of theirs that no view has looked at.
@@ -32,10 +33,10 @@ priv enum Watching { Nothing, Effects, Start, Stop }
 /// What an app watches of them, once something is live.
 fn App.effects_to_watch(a: App) -> Watching { if a.watches_effects { .Start } else { .Nothing } }
 
-/// What has come of the newest programs, for an app that `tells_code`.
+/// What has come of the newest programs and levels, for an app that `tells_code`.
 @derive(std.Default)
 pub struct Renewal {
-    /// The files of those that the game goes on with.
+    /// The files of those that the game goes on with, or the map of a level.
     pub files: Vec<str> = []
     /// What's wrong with the others.
     pub mistakes: Vec<engine.Message> = []
@@ -53,32 +54,61 @@ priv const CORNER: u64 = 72
 
 /// Does what `live FILE` says, which can have the options of `bqcc` too, or `live off`.
 pub fn Round.choose_live(mut r: Round, line: console.Line, now: f64) needs { std.sys.Fs } {
-    let .Some(workshop) = r.workshop else { return r.say("There's no compiler in this app", now) }
+    if r.workshop is .None { return r.say("There's no compiler in this app", now) }
     let (is_on, effects) = (r.is_live(), r.app.effects_to_watch())
     let words = [line.word(i) for i in 1..=line.arg_count()]
     if words == ["off"] {
-        r.workshop = .Some(Workshop { request: .Stop, effects: .Stop })
+        r.end_live()
         return r.say(if is_on { "The game stays as it is now" } else { "Nothing was live" }, now)
     }
-    if words.is_empty() && workshop.name is .Some(name) {
-        return r.say(lettering.readable("$name is live"), now)
+    let names = r.live_names()
+    if words.is_empty() && !names.is_empty() {
+        let are = if names.len() == 1 { "is" } else { "are" }
+        return r.say(lettering.readable("${std.text.join(names, " and ")} $are live"), now)
     }
     let .Some(request) = r.game.request(words, r.library.here) else {
         if effects == .Start {
-            r.workshop = .Some(Workshop { effects })
+            slot.change(mut r.workshop) { mut workshop => workshop.effects = effects }
             return r.say("The effects are live from now on, and for code say live <file>", now)
         }
         return r.say(
             "There's no ${engine.SOURCES} here or in the game's folder, so say live <file>", now
         )
     }
+    if r.is_connected() { return r.say("Only the host can change this game's code and its levels", now) }
     r.say(lettering.readable("${request.name} is live from now on"), now)
-    r.workshop = .Some(Workshop { name: .Some(request.name.clone()), request: .Start(move request), effects })
+    let goes_there = !r.has_level()
+    slot.change(mut r.workshop) { mut workshop =>
+        if request.is_for_level() {
+            workshop.level = LevelWork { name: .Some(request.name.clone()), goes_there }
+        } else {
+            workshop.name = .Some(request.name.clone())
+            workshop.waiting = .None
+            workshop.mistakes = []
+        }
+        workshop.effects = effects
+        workshop.request.add(.Some(request.clone()))
+    }
 }
 
-/// Tells the app's task what to watch, and goes on with what it has compiled. Returns whether there's anything new to
-/// see.
-pub fn Session.update_live_code(mut s: Session, helpers: Helpers, now: f64) -> bool needs { std.sys.Fs, qcvm.Console } {
+/// Lets go of all that's live. The game stays as it is.
+fn Round.end_live(mut r: Round) {
+    let request = engine.Pending.new()
+    request.add(.None)
+    r.workshop = .Some(Workshop { request, effects: .Stop })
+    r.game.end_live_level()
+}
+
+/// What the player is making, in their own words.
+fn Round.live_names(r: Round) -> Vec<str> {
+    let .Some(workshop) = r.workshop else { return [] }
+    [name.clone() for made in [workshop.name.clone(), workshop.level.name.clone()] if made is .Some(name)]
+}
+
+/// Tells the app's task what to watch, and goes on with what it has made. Returns whether there's anything new to see.
+pub fn Session.update_live_code(mut s: Session, helpers: Helpers, now: f64) -> bool
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
     slot.change(mut s.round.workshop) { mut workshop => workshop.request.send(helpers.requests) }
     s.renew(helpers.builds.try_recv().ok(), now)
 }
@@ -140,16 +170,27 @@ priv fn Session.renew_effects(mut s: Session, save: engine.Save, now: f64) -> bo
     true
 }
 
-/// What the player has asked to have compiled since the last call.
-pub fn Round.take_request(mut r: Round) -> engine.Pending {
-    let request = engine.Pending.Idle
-    slot.change(mut r.workshop) { mut workshop => request = std.mem.replace(mut workshop.request, .Idle) }
-    request
+/// What the player has asked for since the last call, in this order. `None` is that nothing is live any more.
+pub fn Round.take_requests(mut r: Round) -> Vec<Option<engine.BuildRequest>> {
+    let requests: Vec<Option<engine.BuildRequest>> = []
+    slot.change(mut r.workshop) { mut workshop => requests = workshop.request.take() }
+    requests
 }
 
-/// Goes on with the newest programs, if there are any, or with those that had to wait until now. Returns whether
-/// there's anything new to see.
+/// Goes on with the newest programs or the newest level, if there are any, or with those that had to wait until now.
+/// Returns whether there's anything new to see.
 pub fn Session.renew(mut s: Session, move build: Option<engine.Build>, now: f64) -> bool
+    needs { std.sys.Fs, qcvm.Console, Printed }
+{
+    let (program, level): (Option<engine.Build>, Option<engine.Build>) = (.None, .None)
+    if move build is .Some(newest) {
+        if s.round.makes_level(newest.name) { level = .Some(move newest) } else { program = .Some(move newest) }
+    }
+    let has_new_program = s.renew_programs(move program, now)
+    s.renew_level(move level, now) || has_new_program
+}
+
+priv fn Session.renew_programs(mut s: Session, move build: Option<engine.Build>, now: f64) -> bool
     needs { std.sys.Fs, qcvm.Console }
 {
     let .Some(workshop) = s.round.workshop.take() else { return false }
@@ -205,12 +246,13 @@ priv fn Round.add_mistakes(mut r: Round, mistakes: Vec<engine.Message>, is_as_it
     }
     for mistake in mistakes { r.note_code(mistake.shown) }
     if r.app.tells_code { return }
-    let end = if is_as_it_was { ", so the game goes on as it was" } else { "" }
-    r.say("${several(mistakes.len(), "mistake")} in the code$end", now)
+    r.say("${several(mistakes.len(), "mistake")} in the code${if is_as_it_was { AS_IT_WAS } else { "" }}", now)
 }
 
+priv const AS_IT_WAS: str = ", so the game goes on as it was"
+
 /// Puts something about the code into the console, unless the app tells it.
-priv fn Round.note_code(mut r: Round, text: str) {
+fn Round.note_code(mut r: Round, text: str) {
     if !r.app.tells_code { r.note(lettering.readable(text)) }
 }
 
@@ -226,6 +268,7 @@ priv fn Session.adopt_build(mut s: Session, build: engine.Build, now: f64) needs
     let began = std.perf.now_ns()
     let files: Vec<str> = []
     let mistakes: Vec<engine.Message> = []
+    let for_guests = s.round.game.read_program_for_guests(PLAYERS_PROGRAM)
     // What went wrong in the old code says nothing of the new, which can go wrong as soon as it's in.
     let old = s.round.fault.take()
     s.in_turn { mut one => one.round.seat.client.faults.clear() }
@@ -245,6 +288,10 @@ priv fn Session.adopt_build(mut s: Session, build: engine.Build, now: f64) needs
     // Only once all of them are in, so that none runs beside an old one that the author has changed with it.
     if s.round.has_level() && files.any({ file => std.text.ascii_lower_str(file) != MENUS_PROGRAM }) {
         s.in_turn { mut one => one.camera.renew_program(mut one.round, now) }
+    }
+    // The program of a guest may not understand the new game, and a machine only looks for another as it loads a level.
+    if s.round.has_guests && s.round.game.read_program_for_guests(PLAYERS_PROGRAM) != for_guests {
+        s.lead_guests_on(now)
     }
     s.round.add_mistakes(mistakes, files.is_empty(), now)
     if files.is_empty() {
@@ -274,11 +321,11 @@ priv fn Session.go_on_with(mut s: Session, made: engine.Made, now: f64)
 {
     let file = std.text.ascii_lower_str(made.file)
     if file == MENUS_PROGRAM {
-        s.round.game.keep_built_program(file, made.program.clone())
+        s.round.game.keep_built_program(made)
         return s.covers.renew_game_menu(mut s.camera, mut s.round, made.program, now)
     }
     if file == PLAYERS_PROGRAM {
-        s.round.game.keep_built_program(file, made.program.clone())
+        s.round.game.keep_built_program(made)
     } else {
         for note in s.round.game.adopt(made.program.clone())? { s.round.add_note(note) }
     }
@@ -287,7 +334,7 @@ priv fn Session.go_on_with(mut s: Session, made: engine.Made, now: f64)
 /// Whether the player is writing programs of this game or changing its effects, so that an app looks for them also
 /// while the game waits.
 pub fn Round.is_live(r: Round) -> bool {
-    r.workshop is .Some(workshop) && workshop.name is .Some(_) || r.has_live_effects()
+    !r.live_names().is_empty() || r.has_live_effects()
 }
 
 priv fn Round.has_live_effects(r: Round) -> bool {
@@ -304,12 +351,15 @@ pub fn Round.note_shown(mut r: Round, now: f64) {
     }
 }
 
-/// What's wrong with the newest programs, for as long as it is.
+/// What's wrong with the newest programs and with the newest level, for as long as it is.
 pub fn Round.mistakes(r: Round) -> Vec<engine.Message> {
-    if r.workshop is .Some(workshop) { workshop.mistakes.clone() } else { [] }
+    let .Some(workshop) = r.workshop else { return [] }
+    let all = workshop.mistakes.clone()
+    all.append_cloned(workshop.level.mistakes)
+    all
 }
 
-/// What's wrong with the newest programs and effects, in two lines at most, for a corner of the screen.
+/// What's wrong with the newest programs, level and effects, in two lines at most, for a corner of the screen.
 fn Camera.live_mistakes(c: Camera, r: Round) -> Vec<str> {
     let all = [mistake.shown.clone() for mistake in r.mistakes()]
     if r.has_live_effects() && c.senses.inside.stage is .Some(stage) { all.append_move(stage.effect_mistakes()) }

@@ -8,16 +8,9 @@ It aims to be compatible with the 2021 re-release of Quake. Every game in that c
 
 Nothing here has a date.
 
-## Live QuakeC
-
-A game that's running [goes on with the code that you save](modding/live.md). Two things are still missing:
-
-- Players on other machines should get a new `csprogs.dat` too.
-- A monster that's there already could take what its spawn function now sets, such as its health.
-
 ## An editor in the game
 
-You should be able to change a level while you stand in it: move a lamp and see its shadows follow, or pull a wall back and play on, with the same monsters and doors. It will read and write the `.map` files that TrenchBroom does. Trials of the hardest parts worked, but there's nothing to use yet. It comes first for Quake and on a Mac.
+A game that's running [goes on in the level that you save](modding/live.md#a-level) in TrenchBroom, with the same monsters and doors. You should be able to change it from the inside too: move a lamp and see its shadows follow, or pull a wall back and play on. It will read and write the `.map` files that TrenchBroom does. Trials of the hardest parts worked, but there's nothing to use yet. It comes first for Quake and on a Mac.
 
 ## Games in Blood
 
