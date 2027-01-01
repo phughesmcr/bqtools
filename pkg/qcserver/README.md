@@ -157,10 +157,23 @@ The version of 24 December 2026 has left FTEQW for an engine of its own. Its pro
 - **A global that the game never changed takes the new first value**, so a number that you change in the source counts at once. If the game has written just the old first value there, nobody can tell, and it takes the new one too.
 - **A monster whose next function is gone** goes on with its `th_run` if it has an enemy, with its `th_walk` if it's on its way somewhere, and otherwise with its `th_stand`. Whatever else waits for such a function stops. `adopt` returns a line about each, such as `monster_ogre: ogre_walk3 is gone, so it goes on with ogre_stand1`.
 - **A program that lacks what every level needs is refused**, and the game stays as it was.
-- **What a spawn function has set stays**, as it doesn't run again. A monster has its new health from the next level on.
+- **What a spawn function sets to something else now counts for what's there.** Its old version and its new one run in copies of the server that are thrown away, so nobody hears a sound or counts a monster twice. A thing takes what differs between the two. What the game itself has changed since stays, but for the health of whoever is alive. Things that the level doesn't list, such as a grenade, have no spawn function to ask.
 - **Blocks of `memalloc` keep their bytes.** Nobody knows which of them are functions or texts, so those can be wrong afterwards.
 
 FTEQW's `applycompile` writes the game out as text and reads it back, and a monster whose function is gone does nothing any more.
+
+## Another version of the level
+
+`server.adopt_level(level)` goes on in a level that was changed, between two frames. It returns what has started, how many things have gone, and who was in a wall.
+
+- **A thing is the same if all its keys are**, and for a door, its shape too. It stays as it is, wherever it has gone to. So do the players.
+- **What's new or has changed starts** as at the beginning of a level. Whoever knew the old one, by a field or a global, knows the new one if it has the same class and `targetname`.
+- **What's gone** counts no more in `total_monsters` and `total_secrets`. What belonged to it goes too, such as the field in front of a door.
+- **What has been removed while playing** doesn't come back.
+- **Whoever would be in a wall** is moved to the nearest place that could be reached before, and that has room.
+- **The world's spawn function doesn't run again**, as it would set up the whole game. Only the world's keys are new.
+
+[mapbuild](../mapbuild/README.md) makes such a level in memory, and keeps the numbers of its doors and lifts.
 
 ## Monsters that know the way
 

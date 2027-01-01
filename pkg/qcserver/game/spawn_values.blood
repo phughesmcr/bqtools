@@ -1,0 +1,163 @@
+/// What spawn functions set, for a program that changes while the game runs.
+///
+/// Whoever gives the ogre more health wants to see that on the ogre that's there. Running its spawn function again
+/// would make sounds, count another monster and bring things along. So the old and the new one run in copies of the
+/// server that nobody ever sees, and a thing takes what differs between the two.
+namespace qcserver
+
+/// A copy of the server in which everything that the level lists has started once more, beside itself.
+struct Rehearsal {
+    priv server: Server
+    /// Who plays the part of each thing.
+    priv doubles: Map<qcvm.Entity, qcvm.Entity> = Map.new()
+}
+
+/// What a word of a field means, whichever version of the program has it.
+@derive(Eq)
+priv enum Value {
+    Number(u32)
+    Text(Vec<u8>)
+    Function(str)
+}
+
+/// A field of the new program, and the one of that name in the old, if it has the same type.
+priv struct SpawnField { name: str, def: progs.Def, old: Option<progs.Def> }
+
+/// Fields that the engine works out from others. Their numbers in a copy mean nothing in the game.
+priv const WORKED_OUT: [str; 3] = ["modelindex", "absmin", "absmax"]
+
+/// Runs the spawn functions of all that the level lists and that's still there. Each gets the same random numbers in
+/// any version of the program.
+fn Server.rehearse(sv: Server) -> Rehearsal fails { qcvm.Fault.Kind } {
+    let r = Rehearsal { server: sv.clone() }
+    r.server.vm.rest(std.u64.MAX)
+    r.server.vm.is_loading = true
+    let (how, random) = (r.server.spawning(), r.server.vm.random)
+    let listed = bsp.read_entities(sv.terrain.origins.text).list
+    let loaded = Loaded { unknown: [], failures: [] }
+    provide { qcvm.Console.Null } {
+        for (e, i) in sv.terrain.origins.numbers.entries() {
+            if sv.vm.entities.is_reserved(e) || i >= listed.len() { continue }
+            r.server.vm.random = random
+            let double = r.server.vm.spawn()?
+            let failures = loaded.failures.len()
+            r.server.spawn_listed(double, i, listed[i], how, mut loaded)?
+            if loaded.failures.len() == failures { r.doubles.insert(e, double) }
+        }
+    }
+    r
+}
+
+/// Gives each thing what its spawn function sets now and didn't set before. What the game itself has changed since
+/// stays, but for the health of whoever is alive. Returns how many things have something new.
+fn Server.take_spawn_values(mut sv: Server, before: Rehearsal, now: Rehearsal) -> u64 fails { qcvm.Fault.Kind } {
+    let fields = spawn_fields(before.server.vm.program(), now.server.vm.program())
+    let count: u64 = 0
+    for (e, double) in now.doubles.entries() {
+        let .Some(old) = before.doubles.get_cloned(e) else { continue }
+        // Some functions leave nothing, and a body doesn't get up again.
+        let are_there = before.server.vm.entities.is_in_use(old) && now.server.vm.entities.is_in_use(double)
+        if !are_there || before.server.has_life(old)? && !sv.has_life(e)? { continue }
+        let has_news = false
+        for field in fields {
+            for i in 0..field.def.kind.width() {
+                if field.old is .Some(def) {
+                    let word = before.server.vm.word_at(old, def.at + i)?
+                    let next = now.server.vm.word_at(double, field.def.at + i)?
+                    if means_same(def.kind, before.server.vm, word, now.server.vm, next) { continue }
+                }
+                let was = if field.old is .Some(def) {
+                    before.server.value(old, def, i)?
+                } else {
+                    nothing(field.def.kind)
+                }
+                let is_now = now.server.value(double, field.def, i)?
+                if was == is_now || !sv.still_has(e, field, i, was)? { continue }
+                sv.take_value(e, field, i, is_now)?
+                has_news = true
+            }
+        }
+        if has_news {
+            sv.link(e)?
+            count += 1
+        }
+    }
+    count
+}
+
+/// The fields that mean something outside of the copy. Another thing in there is nobody here.
+priv fn spawn_fields(before: progs.Program, now: progs.Program) -> Vec<SpawnField> {
+    let fields: Vec<SpawnField> = []
+    for def in now.field_defs() {
+        if !(def.kind is .Text | .Float | .Vector | .Function | .Int | .Unsigned) { continue }
+        let name = now.name(def.name)
+        if WORKED_OUT.any({ other => other == name }) { continue }
+        let old = before.find_field(name)
+        if old is .Some(other) && other.kind != def.kind { continue }
+        fields.push(SpawnField { name, def, old })
+    }
+    fields
+}
+
+priv fn nothing(kind: progs.ValueKind) -> Value {
+    match kind {
+        .Text => .Text([])
+        .Function => .Function("")
+        _ => .Number(0)
+    }
+}
+
+/// Whether a word of one server means what another word means in another server. Big levels have millions of them, and
+/// nearly all do, so this copies no text.
+priv fn means_same(kind: progs.ValueKind, a: qcvm.Vm, word: u32, b: qcvm.Vm, other: u32) -> bool {
+    if word == 0 && other == 0 { return true }
+    match kind {
+        .Text => std.bytes.eq(a.text(word), b.text(other))
+        // The same function can have another number in another version.
+        .Function => a.program().function_name(word) == b.program().function_name(other)
+        _ => word == other
+    }
+}
+
+/// Word `i` of a field.
+priv fn Server.value(sv: Server, e: qcvm.Entity, def: progs.Def, i: u64) -> Value fails { qcvm.Fault.Kind } {
+    let word = sv.vm.word_at(e, def.at + i)?
+    match def.kind {
+        .Text => .Text(sv.vm.text(word).to_vec())
+        .Function if word != 0 => .Function(sv.vm.program().function_name(word) ?? "")
+        .Function => .Function("")
+        _ => .Number(word)
+    }
+}
+
+/// Whether a thing has what its spawn function gave it, so that the next value is for it too.
+priv fn Server.still_has(sv: Server, e: qcvm.Entity, field: SpawnField, i: u64, was: Value) -> bool
+    fails { qcvm.Fault.Kind }
+{
+    if field.name == qcvm.Field.Health.name() { return true }
+    let own = sv.value(e, field.def, i)?
+    // A function that's gone has left nothing behind.
+    let is_gone = own == .Function("") && was is .Function(name) && sv.vm.program().find_function(name) is .None
+    own == was || is_gone
+}
+
+priv fn Server.take_value(mut sv: Server, e: qcvm.Entity, field: SpawnField, i: u64, value: Value)
+    fails { qcvm.Fault.Kind }
+{
+    let word = match value {
+        .Number(word) => word
+        .Function(name) => sv.vm.program().find_function(name) ?? 0
+        .Text(text) if field.name == qcvm.Field.Model.name() => {
+            // The size is a value of its own.
+            let size = sv.vm.bounds(e)?
+            sv.give_model(e, std.text.from_utf8_lossy(text))?
+            return sv.set_size(e, size)?
+        }
+        .Text(text) => sv.vm.strings.keep(text.clone())
+    }
+    sv.vm.entities.set_word(sv.vm.entities.place(e, field.def.at + i, 1)?, word)
+}
+
+priv fn Server.has_life(sv: Server, e: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
+    sv.vm.has_field(.Health) && sv.vm.float(e, .Health)? > 0.0
+}
