@@ -1,0 +1,258 @@
+/// Holds the pointer on Windows. Raw Input tells how far the mouse itself moves, before the system makes fast motions
+/// longer. It tells that to a window, and as `ui` keeps its own to itself, this is one that nobody sees. `ui` takes the
+/// messages for every window of the program, so the system calls `see_raw` in the middle of its work.
+namespace input
+
+@derive(Copy, Eq) @repr(transparent)
+priv struct Window { priv handle: u64 }
+
+@derive(Copy, Eq) @repr(C)
+priv struct Spot {
+    x: i32 = 0
+    y: i32 = 0
+}
+
+/// `RECT`: the right and the lower edge aren't in it.
+@derive(Copy, Eq) @repr(C)
+struct Bounds {
+    left: i32 = 0
+    top: i32 = 0
+    right: i32 = 0
+    bottom: i32 = 0
+}
+
+/// `WNDCLASSEXA`
+@repr(C)
+priv struct WindowClass {
+    bytes: u32
+    style: u32 = 0
+    see: std.ffi.CFn<fn(Window, u32, u64, u64) -> i64>
+    extra: [i32; 2] = [0; 2]
+    program: u64 = 0
+    icon: u64 = 0
+    cursor: u64 = 0
+    background: u64 = 0
+    menu: u64 = 0
+    name: u64
+    small_icon: u64 = 0
+}
+
+/// `RAWINPUTDEVICE`
+@derive(Copy) @repr(C)
+priv struct Wanted {
+    page: u16
+    usage: u16
+    flags: u32
+    /// The one that gets them, or 0.
+    window: u64
+}
+
+/// `RAWINPUT`, as it is for a mouse.
+@derive(Copy) @repr(C)
+priv struct MouseInput {
+    kind: u32 = 0
+    bytes: u32 = 0
+    device: u64 = 0
+    origin: u64 = 0
+    flags: u16 = 0
+    /// Two bits for each button, from the left one on: it went down, and it went up.
+    buttons: u32 = 0
+    raw_buttons: u32 = 0
+    x: i32 = 0
+    y: i32 = 0
+    extra: u32 = 0
+}
+
+@target(os: "windows")
+pub extern service RawInput {
+    priv fn register_class(class: WindowClass) -> u16 = "RegisterClassExA"
+    priv fn create(
+        style: u32, class: std.ffi.CStr, title: Option<std.ffi.CStr>, look: u32, x: i32, y: i32, width: i32,
+        height: i32, parent: i64, menu: u64, program: u64, data: u64
+    ) -> Option<Window> = "CreateWindowExA"
+    priv fn destroy(window: Window) -> i32 = "DestroyWindow"
+    priv fn set_data(window: Window, which: i32, data: u64) -> u64 = "SetWindowLongPtrA"
+    priv fn data(window: Window, which: i32) -> u64 = "GetWindowLongPtrA"
+    priv fn pass_on(window: Window, message: u32, w: u64, l: u64) -> i64 = "DefWindowProcA"
+    @c_symbol("bq_input_see_raw") priv fn see() -> std.ffi.CFn<fn(Window, u32, u64, u64) -> i64>
+
+    priv fn want(what: Wanted, count: u32, bytes: u32) -> i32 = "RegisterRawInputDevices"
+    priv fn read(input: u64, what: u32, mut to: MouseInput, mut bytes: u32, header: u32) -> u32 = "GetRawInputData"
+    priv fn metric(which: i32) -> i32 = "GetSystemMetrics"
+
+    priv fn foreground() -> Option<Window> = "GetForegroundWindow"
+    /// The window in front among those of this thread.
+    priv fn active() -> Option<Window> = "GetActiveWindow"
+    priv fn contents(window: Window, mut to: Bounds) -> i32 = "GetClientRect"
+    priv fn to_screen(window: Window, mut spot: Spot) -> i32 = "ClientToScreen"
+    priv fn pointer(mut to: Spot) -> i32 = "GetCursorPos"
+    priv fn window_at(move spot: Spot) -> Option<Window> = "WindowFromPoint"
+    priv fn key(number: i32) -> i16 = "GetAsyncKeyState"
+
+    /// Hides the pointer as often as it's asked to, until it was asked to show it as often.
+    priv fn show(is_shown: i32) -> i32 = "ShowCursor"
+    priv fn confine(@ptr to: Option<[Bounds]>) -> i32 = "ClipCursor"
+    priv fn confined(mut to: Bounds) -> i32 = "GetClipCursor"
+}
+
+/// `HWND_MESSAGE`: the parent of windows that only get messages.
+priv const ONLY_MESSAGES: i64 = -3
+
+/// `GWLP_USERDATA`: room in a window for a number of its program. Here it's the box of the grip.
+priv const GRIP: i32 = -21
+
+/// `WM_INPUT` and `RID_INPUT`
+priv const INPUT: u32 = 0xFF
+priv const WHOLE: u32 = 0x1000_0003
+
+/// `RIDEV_INPUTSINK`, which a window needs that's never in front, and `RIDEV_REMOVE`
+priv const ALWAYS: u32 = 0x100
+priv const NO_MORE: u32 = 0x1
+
+/// `MOUSE_MOVE_ABSOLUTE` and `MOUSE_VIRTUAL_DESKTOP`
+priv const IS_PLACE: u16 = 1
+priv const IS_ON_ALL_SCREENS: u16 = 2
+
+/// `SM_CXSCREEN` and `SM_CXVIRTUALSCREEN`. The heights follow.
+priv const SCREEN: i32 = 0
+priv const ALL_SCREENS: i32 = 78
+
+/// What `GetAsyncKeyState` calls the buttons.
+priv const BUTTONS: [i32; 5] = [1, 2, 4, 5, 6]
+
+/// The window that gets the messages.
+@derive(Copy)
+struct Listener { priv window: Window }
+
+/// Opens it. That changes nothing until somebody holds the mouse.
+priv fn open_listener(grip: u64) -> Option<Listener> needs { RawInput } {
+    if !(std.os.target() is .Windows) { return .None }
+    let name = c"bqtools.input"
+    // The second time, the class is there already.
+    let _ = RawInput.register_class(WindowClass {
+        bytes: std.mem.size_of<WindowClass>().to_u32(), see: RawInput.see(), name: name.as_ptr()
+    })
+    let window = RawInput.create(0, name, .None, 0, 0, 0, 0, 0, ONLY_MESSAGES, 0, 0, 0)?
+    let _ = RawInput.set_data(window, GRIP, grip)
+    .Some(Listener { window })
+}
+
+fn Listener.close(l: Listener) needs { RawInput } {
+    if std.os.target() is .Windows { let _ = RawInput.destroy(l.window) }
+}
+
+fn Listener.hold(l: Listener, grip: u64) -> bool needs { RawInput } {
+    if !(std.os.target() is .Windows) { return false }
+    let g = std.hot.with_box<Grip, Grip>(grip) { g => g }
+    let front = window_in_front()
+    if g.window is .Some(held) {
+        if front is .Some(window) && window.handle.to_i64() == held {
+            stay_in_middle(window)
+            return true
+        }
+        l.release(grip)
+        return false
+    }
+    let .Some(window) = front else { return false }
+    if g.was_held && !is_free_over(window) || !listen(l.window.handle, ALWAYS) { return false }
+    let _ = RawInput.show(0)
+    stay_in_middle(window)
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.begin(window.handle.to_i64()) }
+    true
+}
+
+/// The pointer stays in the middle of the window, as on a Mac.
+fn Listener.release(l: Listener, grip: u64) needs { RawInput } {
+    if !(std.os.target() is .Windows) { return }
+    let .Some(_) = std.hot.with_box<Grip, Option<i64>>(grip) { g => g.window } else { return }
+    let _ = listen(0, NO_MORE)
+    let _ = RawInput.confine(.None)
+    let _ = RawInput.show(1)
+    std.hot.with_box_mut<Grip, ()>(grip) { mut g => g.end() }
+}
+
+/// Asks for what mice do, or for no more of it: page 1 and usage 2 are a mouse.
+priv fn listen(window: u64, flags: u32) -> bool needs { RawInput } {
+    if !(std.os.target() is .Windows) { return false }
+    let what = Wanted { page: 1, usage: 2, flags, window }
+    RawInput.want(what, 1, std.mem.size_of<Wanted>().to_u32()) != 0
+}
+
+priv fn window_in_front() -> Option<Window> needs { RawInput } {
+    if !(std.os.target() is .Windows) { return .None }
+    let window = RawInput.active()?
+    if RawInput.foreground() == .Some(window) { .Some(window) } else { .None }
+}
+
+/// Where the contents of a window are on the screen.
+priv fn contents_of(window: Window) -> Bounds needs { RawInput } {
+    let (inside, corner) = (Bounds {}, Spot {})
+    if !(std.os.target() is .Windows) { return inside }
+    let _ = RawInput.contents(window, mut inside)
+    let _ = RawInput.to_screen(window, mut corner)
+    Bounds { left: corner.x, top: corner.y, right: corner.x + inside.right, bottom: corner.y + inside.bottom }
+}
+
+/// Whether the pointer is over the contents of a window, and no button is down.
+priv fn is_free_over(window: Window) -> bool needs { RawInput } {
+    if !(std.os.target() is .Windows) { return false }
+    let at = Spot {}
+    if RawInput.pointer(mut at) == 0 || RawInput.window_at(at) != .Some(window) { return false }
+    let is_down = BUTTONS.any { button => RawInput.key(button) < 0 }
+    !is_down && contents_of(window).has(at)
+}
+
+fn Bounds.has(b: Bounds, at: Spot) -> bool {
+    at.x >= b.left && at.x < b.right && at.y >= b.top && at.y < b.bottom
+}
+
+/// The pixel in the middle.
+fn Bounds.middle(b: Bounds) -> Bounds {
+    let (x, y) = (b.left + (b.right - b.left) / 2, b.top + (b.bottom - b.top) / 2)
+    Bounds { left: x, top: y, right: x + 1, bottom: y + 1 }
+}
+
+/// Keeps the pointer in the middle of a window, where its clicks reach no other. Windows lets it go again whenever it
+/// likes, such as when another window opens, and the window can have moved.
+priv fn stay_in_middle(window: Window) needs { RawInput } {
+    if !(std.os.target() is .Windows) { return }
+    let (middle, now) = (contents_of(window).middle(), Bounds {})
+    let _ = RawInput.confined(mut now)
+    if now != middle { let _ = RawInput.confine(.Some([middle])) }
+}
+
+/// Windows calls this on the thread that opened the window. Once the box is gone, it finds nothing.
+@target(os: "windows")
+@c_fn("bq_input_see_raw")
+priv fn see_raw(window: Window, message: u32, w: u64, l: u64) -> i64 needs { RawInput } {
+    if message == INPUT {
+        let (raw, bytes) = (MouseInput {}, std.mem.size_of<MouseInput>().to_u32())
+        // The header is what comes before the flags.
+        if RawInput.read(l, WHOLE, mut raw, mut bytes, 24) == bytes && raw.kind == 0 {
+            let screen = if raw.flags & IS_ON_ALL_SCREENS != 0 { ALL_SCREENS } else { SCREEN }
+            let size = (RawInput.metric(screen), RawInput.metric(screen + 1))
+            let _ = std.hot.try_with_box_mut<Grip, ()>(RawInput.data(window, GRIP)) { mut g => g.note_raw(raw, size) }
+        }
+    }
+    // It also has to see this one, to clean up.
+    RawInput.pass_on(window, message, w, l)
+}
+
+/// `size` is how many pixels the screen has. A finger on a screen, a remote desktop and some virtual machines say where
+/// the pointer is, from 0 to 65535, and not how far it went.
+fn Grip.note_raw(mut g: Grip, raw: MouseInput, size: (i32, i32)) {
+    if g.window is .None { return }
+    if raw.flags & IS_PLACE != 0 {
+        if g.place is .Some((x, y)) { g.move_by(pixels(raw.x - x, size.0), pixels(raw.y - y, size.1)) }
+        g.place = .Some((raw.x, raw.y))
+    } else {
+        g.move_by(raw.x.to_f64(), raw.y.to_f64())
+    }
+    for button in 0u32..5 {
+        let bits = raw.buttons >> (2 * button)
+        if bits & 1 != 0 { g.click(button, true) }
+        if bits & 2 != 0 { g.click(button, false) }
+    }
+}
+
+priv fn pixels(way: i32, size: i32) -> f64 { way.to_f64() * size.to_f64() / 65535.0 }
