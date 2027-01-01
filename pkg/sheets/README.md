@@ -5,8 +5,8 @@ A game's own pictures and letters, for what goes over the view: the status bar, 
 ```text
 let art = sheets.Art.from_files(files).or_letters()             // by their names: `gfx.wad`, `gfx/pause.lmp`, the palette
 let marks: [sheets.Mark; 2] = [
-    .Picture { name: "face1", x: 0, y: 0 }
-    .Text { text: lettering.game_text(b"^1Go on"), x: 32, y: 8, font: .Gold }
+    sheets.picture("face1", 0, 0)
+    sheets.gold(lettering.game_text(b"^1Go on"), 32, 8)
 ]
 let layout = sheets.Layout { scale: 3, width: 160, height: 24 }  // in texels, each of them 3 by 3 pixels
 let slide = sheets.Slide.new()

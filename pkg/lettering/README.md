@@ -17,7 +17,7 @@ messages.shown(now)                                          // the newest lines
 messages.log                                                 // all that was said, for the console
 ```
 
-- **`readable`** is for names of files, what players type and errors that have either in them. It takes out control characters and what changes the direction of writing.
+- **`readable`** is for names of files, what players type and errors that have either in them. It takes out control characters and what changes the direction of writing. `one_line` does the same for what a stranger sent, and leaves no end of a line.
 - **Nothing here can command a terminal.** Whatever bytes a stranger sends, `plain` leaves only letters, digits, signs and the ends of lines.
 
 A time is any clock in seconds that only goes forward. [console](../console/README.md) has the `Scrollback` that keeps the log.

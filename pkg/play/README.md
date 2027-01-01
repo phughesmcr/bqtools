@@ -29,7 +29,7 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **A camera of its own** goes into `s.camera.lens`, for an app that shows the game from anywhere in the level. The player's body shows then, and the game goes on as if nobody watched. It works for a recording too.
 - **The status** comes as values: `play.gauges(status)`, `play.weapon(status)`, and in `s.round.seat.client` the messages, the console's text and how a level ended. An app with enough pixels uses the game's pictures: `play.read_art(s.round.game)` reads them, and `s.over_view(art, size, now)` says which go where, as the player wants the status, and how much of the window is left for the view.
 - **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.round.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
-- **The menu** is for an app that says `has_menu: true`. `s.menu_poster(art, size, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(size, now)`.
+- **The menu** is that of [menu](../menu/README.md), for an app that says `has_menu: true`. `s.menu_poster(art, size, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(size, now)`.
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
 - **The network** is a `play.Network`. The app calls `s.poll_network(mut network, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
 - **More players at one screen** are for an app that says `max_seats: play.MAX_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
@@ -99,12 +99,9 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 
 **The menu**
 
-- **Mods** and **Levels** are new. Typing finds one of them, as in Ironwail.
-- **New game** asks for the episode and how hard it should be. In Quake a player walks through `start` for both, which **Start** still does.
-- A command can have three keys. In Quake it's two.
+- [menu](../menu/README.md#differences) has those of its pages.
 - A change is in the config as soon as you leave the page. Other engines write theirs when they quit.
 - **Join a game** looks on the network at home as soon as it opens. It brings no address of a master and asks none by itself, as FTEQW does.
-- The list of saves has all that are in the folder, the newest first.
 
 **The console**
 
