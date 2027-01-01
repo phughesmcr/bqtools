@@ -55,7 +55,8 @@ tick 424, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 | `look` | Lists what's in sight, and how far the player can walk each way |
 | `map` | Draws what the player has seen of the level, from above |
 | `inventory` | Lists weapons, ammunition, keys and powers, and counts kills and secrets |
-| `picture FILE.png` | Writes what the player sees into this file, but not what a mod's own program (`csprogs.dat`) draws. The first one in a level doesn't show explosions, smoke or marks from before it, so take one early if you need those. If there's a file by that name, it's replaced |
+| `drawn` | Lists the text that [the game's own program](#what-a-csprogsdat-draws), `csprogs.dat`, draws |
+| `picture FILE.png` | Writes what the player sees into this file, with what a `csprogs.dat` draws. The first one in a level doesn't show explosions, smoke or marks from before it, so take one early if you need those. If there's a file by that name, it's replaced |
 | `save NAME` | Keeps the game in memory by this name, until the program ends |
 | `load NAME` | Goes back to that |
 
@@ -222,6 +223,7 @@ failed: wanted weapon == Axe, but weapon is Shotgun
 | `health > 50` | Compares a number, with `==`, `!=`, `<`, `<=`, `>` or `>=`. The numbers are `tick`, `health`, `armour`, `ammo`, `shells`, `nails`, `rockets`, `cells`, `blue_mana`, `green_mana`, `level`, `experience`, `x`, `y`, `z`, `speed`, `killed`, `monsters`, `secrets_found` and `secrets` |
 | `map == e1m2` | Compares the level, the `weapon` or the `class`, with `==` or `!=`. The names are those in the answers, and no weapon is `none`. Mana, `level`, `experience` and `class` are for [Hexen II](#hexen-ii) |
 | `said TEXT` | Looks for a text in what the game and bqagent have said. For `expect` that's since the last command that does something, and for `wait` since it began |
+| `drawn TEXT` | Looks for a text in what [the game's own program](#what-a-csprogsdat-draws) draws now |
 
 Capital letters make no difference. There's no "and": write two lines.
 
@@ -531,6 +533,30 @@ lift.png: 800 by 600, 16 of 100 bright
 
 It has the weapon but no status bar, as every answer says what's on that. No graphics card is needed.
 
+### What a csprogs.dat draws
+
+Many mods have a second program, `csprogs.dat`, which draws the status bar or all that the player sees. A picture has that too, and `drawn` gives its text, with the place of the upper left corner of each piece. [Draw a status line of your own](../modding/first-csprogs.md) makes the program of this example:
+
+```text
+> drawn
+tick 0, start: health 100, armour 0, Shotgun 50, at 400 -760 29, facing 90
+drawn
+  "Health 100" at 16 576
+  "Armour 0" at 267 576
+  "Ammo 50" at 533 576
+> wait 72 +attack until drawn Ammo 49
+tick 1, start: health 100, armour 0, Shotgun 49, at 400 -760 29, facing 90, moving at 11
+  1: Hold out for ten waves
+ok: "Ammo 49" is drawn
+```
+
+- **The page has 800 by 600 units**, as many as a picture has pixels, and places are in these.
+- **It only draws when you ask**: for `picture`, for `drawn`, and for a condition with `drawn`, which `wait` checks after each tick. `picture` and `drawn` take no time, so the same lines still give the same pictures.
+- **It knows the game as of the last tick.** After a `do give h 20`, write `wait 1 until drawn Health 20`.
+- **A piece is what can be read in one line.** It can come from several calls. Text counts that something else on the page hides, but not what's off the page, or letters that are pictures of their own.
+- **If the program fails**, the answer says why, and it's off until the next level. The picture then has only the view.
+- **`do cl_nocsqc 1` and then `do map NAME`** go on without the program. `drawn` then says that none draws.
+
 ### Trying something again
 
 ```text
@@ -567,7 +593,7 @@ Then ask it to play. Or put the server into a file and use it for one game only,
 | `play` | Does the commands above, one a line, and gives all their answers. So several moves cost one call |
 | `look` | What `look` gives. It changes nothing |
 | `map` | What `map` gives. It changes nothing |
-| `picture` | What the player sees, as a PNG that the agent can look at, but not what a mod's own program draws. It changes nothing |
+| `picture` | What the player sees, as a PNG that the agent can look at, and with what a `csprogs.dat` draws. It changes nothing in the game |
 
 This is one call of `play`, with `go to 230 552`, `face #88` and `go 30 +attack`. Somebody came in sight on the way, so the rest had to wait:
 
@@ -578,8 +604,8 @@ tick 272, e1m1: health 100, armour 0, Shotgun 25, at 327 569 24, facing 213, mov
 not done: face #88; go 30 +attack
 ```
 
-- **After something that `go` ends for, a check that failed, a command that did nothing, or [new code with a mistake](#with-code-that-changes), the rest isn't done**, so that the agent can think again. `look`, `map` and `inventory` still are, as they only tell.
-- `inventory`, `save` and `load` have no tools of their own, and go through `play`.
+- **After something that `go` ends for, a check that failed, a command that did nothing, or [new code with a mistake](#with-code-that-changes), the rest isn't done**, so that the agent can think again. `look`, `map`, `inventory` and `drawn` still are, as they only tell.
+- `inventory`, `drawn`, `save` and `load` have no tools of their own, and go through `play`.
 - The words are the same as on stdin. What the game's program prints is in the answers, and stdout has nothing but the protocol.
 - `do quit` ends the server. A call after that gets no answer.
 - Time stands still between calls, so a slow agent has no worse game than a quick one. [With others](#with-others) it doesn't, and a call can be cancelled.
@@ -601,7 +627,7 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 - `comrades` has the `id`, `name` and `distance` of each, without a distance if they're dead.
 - `hash` stands for the state of the game's program: its variables, and what's in the level. If two games went the same way, it's the same, also after a `load`. With others or in a recording there's none.
 - A way that ends in lava or slime has `into`, such as `"drop":64.0,"into":"lava"`.
-- `look` adds `things` and `ways`, `map` adds `plan`, and `inventory` and `picture` add a field of their own name.
+- `look` adds `things` and `ways`, `map` adds `plan`, and `inventory`, `drawn` and `picture` add a field of their own name. `drawn` has the first 100 pieces, each as `{"text":"Health 100","at":[16.0,576.0]}`, and `drawn_left_out` counts the rest.
 - `wait` adds `check`, such as `{"wanted":"x < 0 within 720 ticks","holds":true,"found":"x is -3.15"}`. `expect` gives only that and the tick.
 - `plan` has the signs in `rows`, from the top down. `left` and `top` are the upper left corner of the first, `width` and `height` the size of each, and `marks` the things.
 - A command that did nothing gives `{"tick":..,"error":".."}`.
