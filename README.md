@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 
 ## Get it
 
-Take the programs for macOS or Linux, or the [experimental tools for Windows](docs/install.md#the-tools-on-windows), from the [releases page](https://github.com/phughesmcr/bqtools/releases), or [build them](docs/building.md) with Blood 0.0.28:
+Take the programs for macOS or Linux, or the [experimental tools for Windows](docs/install.md#the-tools-on-windows), from the [releases page](https://github.com/phughesmcr/bqtools/releases), or [build them](docs/building.md) with Blood 0.0.29:
 
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools

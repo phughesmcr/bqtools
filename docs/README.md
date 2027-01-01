@@ -58,7 +58,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [A tour of the code](developing/tour.md)
 - [How a frame goes through the packages](developing/frame.md), and a server's tick
 - [Packages](developing/packages.md), and the examples
-- [What Blood does here](developing/blood.md): by feature of the language, with notes on 0.0.28
+- [What Blood does here](developing/blood.md): by feature of the language, with notes on 0.0.29
 - [How the light compares](developing/light-compared.md) with other tools
 - [CONTRIBUTING.md](../CONTRIBUTING.md): what has to pass before you send a change
 

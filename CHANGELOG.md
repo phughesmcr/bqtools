@@ -39,6 +39,11 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
 - `bqcvm decompile` turns programs of version 7 back. Of FortressOne's three programs and Nazi Zombies: Portable, 1,259 of 4,540 functions stayed empty, and `bqcc` took none of the four sources. Now 80 are empty, `bqcc` takes all four, and [4,431 functions do the same](pkg/decompiler/README.md#how-well-it-works). The engine's functions that have no name in a program get their usual one only where that's sure: menus have numbers of their own, and so have the engines that some mods bring.
 
+**For those who build it.**
+
+- bqtools is written for Blood 0.0.29 now.
+- For games in Blood, `qc.Attenuation.None` is `qc.Attenuation.Everywhere`, which is what it does.
+
 ## 0.1.4
 
 Explosions, shots and blood have a new look, rockets throw shadows, and fire and lamps glow. Mods show effects of their own, and you can change one while you play. If you host a game with a password and go to another with `game NAME`, please update: the next one was open to everyone.
