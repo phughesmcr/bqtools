@@ -134,7 +134,7 @@ This is a version before 1.0, so options, file names and the libraries can still
 
 **These work, but have been tried less:**
 
-- **Playing with others.** It joins servers of FTEQW and mvdsv, and FTEQW and QuakeSpasm join ours, all tried on one computer. Nobody has hosted a crowd.
+- **Playing with others.** It joins servers of FTEQW and mvdsv, and FTEQW and QuakeSpasm join ours, all tried on one computer. [A made-up crowd](bench/README.md#a-crowd-on-bad-lines) of 16 stayed on ours for an hour, though their lines lost packets. Nobody has hosted a real one.
 - **Hexen II.** Scripts played its demo through, and tried every level of the whole game and its mission pack with each class. Nobody has played those through.
 - **The window on Linux.** It ran in containers, and not on a desktop with a graphics card.
 - **The web page.** It plays the whole game, but only alone.

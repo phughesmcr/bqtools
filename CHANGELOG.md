@@ -24,6 +24,7 @@ Not released yet.
 - **Keys with a slip in them.** `bqbsp` and `bqlight` say of `_minligth` that it's ignored, and ask whether you meant `_minlight`. They stay quiet about keys that are near none they know.
 - **`bqcc` says which name you meant**: "unknown name `heath`: did you mean `health`?" If a parameter hides a field that the function uses, the error says that, and with `-W F306` there's a warning of each one that could.
 - **`bqagent` watches recordings.** After `do playdemo NAME`, every line got an error. Now `step`, `look`, `expect` and `picture` tell of whoever made it.
+- **A crowd to measure with.** [`bqbench crowd`](bench/README.md#a-crowd-on-bad-lines) fills a server with 16 made-up players, each on a line that loses packets, and says what they cost in time, memory and bytes. In an hour of the game nobody had to go.
 
 **Pages.**
 

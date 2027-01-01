@@ -1,0 +1,154 @@
+/// A player at the other end of a bad line, for `bqbench crowd`.
+namespace bqbench
+
+/// What a player's line does to packets, in both directions.
+@derive(Copy)
+struct Line {
+    /// How many of a hundred get lost.
+    loss: u64
+    /// How long each of the others takes, in seconds.
+    delay: f64
+}
+
+/// What went one way, whether it arrived or not.
+@derive(Copy, std.Default, Eq, Show)
+struct Traffic {
+    packets: u64 = 0
+    /// What was in the packets, without what the network puts before it.
+    bytes: u64 = 0
+}
+
+fn Traffic.add(mut t: Traffic, more: Traffic) {
+    t.packets += more.packets
+    t.bytes += more.bytes
+}
+
+linear struct Guest {
+    socket: net.Socket
+    address: std.sys.SocketAddr
+    link: netclient.Link
+    who: netclient.PlayerInfo
+    /// Whether it plays as id's Quake does, and not with QuakeWorld's protocol.
+    is_quakes: bool
+    line: Line
+    random: std.rand.Rng
+    /// What the player does, and until when.
+    input: qcserver.Input = qcserver.Input { forward: 400.0 }
+    changes: f64 = 0.0
+    /// The packets on their way, oldest first.
+    coming: Vec<Parcel> = []
+    going: Vec<Parcel> = []
+    from_server: Traffic = Traffic {}
+    to_server: Traffic = Traffic {}
+    /// Why the game is over for this player, if it is.
+    ending: Option<netclient.Ending> = .None
+}
+
+priv struct Parcel {
+    due: f64
+    /// The other end.
+    address: std.sys.SocketAddr
+    bytes: Vec<u8>
+}
+
+/// What the player's machine foretells never gets to the server. So nothing stands in anyone's way here, which takes
+/// no time to find out.
+priv layer Nowhere: movement.Space {
+    fn sweep(from: vec.Vec3, to: vec.Vec3) -> movement.Sweep { movement.Sweep { end: to } }
+    fn look(from: vec.Vec3, to: vec.Vec3) -> movement.Sweep { movement.Sweep { end: to } }
+    fn contents(at: vec.Vec3) -> i32 { bsp.EMPTY }
+}
+
+/// Player `number` asks the server to come in. Every other one plays as id's Quake does.
+fn Guest.new(number: u64, server: std.sys.SocketAddr, line: Line, seed: u64, now: f64)
+    -> Guest needs { std.sys.Net } fails { std.sys.IoError }
+{
+    let socket = net.Socket.open(std.sys.SocketAddr.localhost(0))?
+    errdefer net.Socket.close(move socket)
+    let g = Guest {
+        address: std.sys.SocketAddr.localhost(socket.port()?), socket: move socket
+        link: netclient.Link.new(protocol.ServerAddress { host: "127.0.0.1", port: .Some(server.port()) }, "")
+        who: netclient.PlayerInfo { name: "guest$number", colours: (number % 14).to_u8() }
+        is_quakes: number % 2 == 1
+        line
+        random: std.rand.seeded(seed)
+    }
+    g.link.ask(server, g.who, .Bits, now)
+    g
+}
+
+fn Guest.close(move g: Guest) needs { std.sys.Net } {
+    let Guest { socket, .. } = move g
+    (move socket).close()
+}
+
+/// Runs a frame of the player's machine, to which the server has `sent` so many packets. `files` is what it has of the
+/// level. Returns how many packets it sends.
+fn Guest.play(mut g: Guest, files: netclient.OwnFiles, sent: u64, now: f64) -> u64
+    needs { std.sys.Clock, std.sys.Net }
+{
+    let packet = std.bytes.Bytes.new()
+    let arrivals = Arrivals { sent }
+    while arrivals.next(g.socket, mut packet) is .Some(address) {
+        g.from_server.add(Traffic { packets: 1, bytes: packet.len() })
+        g.line.carry(mut g.random, mut g.coming, address, packet, now)
+    }
+    for parcel in take_due(mut g.coming, now) { g.link.receive(parcel.address, parcel.bytes, now) }
+    g.link.tick(now)
+    while g.link.take_due(now) is .Some(due) {
+        match due {
+            .Told(.Signon(step)) => if !g.link.has_next_level() { g.link.answer(step, g.who, files) }
+            .Told(.Over(ending)) => g.ending = .Some(ending)
+            _ => {}
+        }
+    }
+    if g.link.is_due(now) {
+        g.decide(now)
+        provide { Nowhere } { g.link.act(g.input, now) }
+        // A key counts once.
+        g.input.impulse = 0
+    }
+    for datagram in g.link.take_datagrams() {
+        // The machine asks in both protocols, and plays by the one that gets an answer.
+        if g.link.address() is .None && g.is_quakes == datagram.bytes[..].starts_with(QUAKEWORLD_ASKS) { continue }
+        g.to_server.add(Traffic { packets: 1, bytes: datagram.bytes.len() })
+        g.line.carry(mut g.random, mut g.going, datagram.to, datagram.bytes, now)
+    }
+    let due = take_due(mut g.going, now)
+    for parcel in due { g.socket.send(parcel.address, parcel.bytes) }
+    due.len()
+}
+
+/// What a packet of QuakeWorld's begins with that isn't part of a game.
+priv const QUAKEWORLD_ASKS: [u8; 4] = [255; 4]
+
+/// Puts a packet on its way, unless it gets lost.
+priv fn Line.carry(
+    line: Line, mut random: std.rand.Rng, mut parcels: Vec<Parcel>, address: std.sys.SocketAddr, packet: [u8], now: f64
+) {
+    if random.below(100) < line.loss { return }
+    parcels.push(Parcel { due: now + line.delay, address, bytes: packet.to_vec() })
+}
+
+/// Takes the packets out that have arrived by now.
+priv fn take_due(mut parcels: Vec<Parcel>, now: f64) -> Vec<Parcel> {
+    let count = parcels.find_index({ parcel => parcel.due > now }) ?? parcels.len()
+    let due = parcels[..count].to_vec()
+    parcels.drop_front(count)
+    due
+}
+
+/// Has the player do something else from time to time: run on, turn, shoot, jump, or take another weapon. The dead come
+/// back with the same keys.
+priv fn Guest.decide(mut g: Guest, now: f64) {
+    if now < g.changes { return }
+    g.changes = now + g.random.range_f64(0.2, 1.5)
+    g.input = qcserver.Input {
+        angles: vec.vec3(g.random.range_f32(-20.0, 20.0), g.random.range_f32(0.0, 360.0), 0.0)
+        forward: if g.random.below(8) == 0 { 0.0 } else { 400.0 }
+        side: g.random.range_f32(-200.0, 200.0)
+        fire: g.random.below(2) == 0
+        jump: g.random.below(4) == 0
+        impulse: if g.random.below(8) == 0 { g.random.range_u64(1, 9).to_u8() } else { 0 }
+    }
+}

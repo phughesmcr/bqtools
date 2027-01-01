@@ -15,6 +15,7 @@ The programs to download for a Mac and for Linux on ARM are built with `--lto fu
 | `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
 | `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 | `bqbench games DIR` | Plays every level of the games in a Quake folder, and checks that nothing goes wrong. See [below](#trying-the-engine-on-real-games) |
+| `bqbench crowd MAP` | Fills a server with players on bad lines, and says what they cost it. See [below](#a-crowd-on-bad-lines) |
 | `bqbench mutate COPY PACKAGE [--user PACKAGE]` | Changes a package in small ways, and says which changes no test notices. See [below](#what-the-tests-dont-notice) |
 | `bqbench tables docs/reference/engines-quakec.md` | Writes the tables of [compat](../pkg/compat/README.md) into the page that shows them. Run it after a change to one of them |
 
@@ -74,6 +75,31 @@ If you have [FTEQW](https://github.com/fte-team/fteqw)'s server or [mvdsv](https
 ```
 
 It starts each on this computer only, in a temporary folder with a copy of `id1`, and stops it at the end. FTEQW is joined once with QuakeWorld's protocol and once with Quake's. Every packet is held back for 50 ms, as on the way to a server far off. The player has to get in and move, and at least 85% of the places where the server puts them have to be within 2 units of where our side had foretold. `-k servers` leaves the levels out.
+
+## A crowd on bad lines
+
+`bqbench crowd` has 16 players roam, jump and fire on a server for an hour. Half of them join by QuakeWorld's protocol and half by Quake's. Of the packets, 5% get lost each way, and the others take 50 ms. The level starts over every ten minutes, so everybody also has to load one on such a line.
+
+```bash
+./bqbench crowd maps/lqdm5.bsp
+```
+
+In LQDM5 of LibreQuake everybody stayed for the hour, and each player got and sent this much on average:
+
+| Protocol | Gets | | Sends | |
+|---|---|---|---|---|
+| QuakeWorld | 15,537 bytes/s | 42 packets/s | 2,127 bytes/s | 71 packets/s |
+| Quake | 35,605 bytes/s | 74 packets/s | 1,985 bytes/s | 74 packets/s |
+
+On a Ryzen 9 9900X with nothing else to do, the server needed 2.1% of a core's time in a run of 15 minutes. A frame took 0.27 ms, one in a hundred over 0.51 ms, and the longest 5.1 ms. The memory was 25 MB after a minute and 35 MB after the hour. It grew when the level started over, and not in between.
+
+- **The server and the players are in one program.** Each has a socket, and the packets go through the system, but only on this computer. Each player's end loses packets and holds them back, in both directions.
+- **The hour isn't one on the wall.** The clock goes on by a frame as soon as all are done with the last, so it takes some minutes.
+- **The times are the server's alone.** It reads what came in, runs the game, and sends what there is to see, 72 times a second. The memory is that of the server and all 16 players.
+- **The bytes are what's in the packets.** UDP and IP put 28 more before each. A player of QuakeWorld's protocol gets as much as their `rate` says, and by default that's 20,000 bytes a second. Quake's protocol has no such setting.
+- **The same `--seed` gives much the same game**, and not the very same. Three runs of 200 seconds differed by up to 8% in the bytes that a player gets.
+
+If somebody can't stay, it says so and ends with status 1. `--players`, `--seconds`, `--loss` and `--delay` change what it tries.
 
 ## What its tests do
 
