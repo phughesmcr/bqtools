@@ -45,6 +45,10 @@ Not released yet.
 - The guides say [where `bqplay` is](docs/install.md#start-the-game-with-a-command) if you downloaded it, and `from-fteqcc.md` names all flags that `bqcc` doesn't take.
 - For those who write Blood: [How the renderer uses SIMD](docs/developing/simd.md) shows the code that colours a wall, and the instructions it compiles to. [What Blood does here](docs/developing/blood.md) has new notes on linear handles for Metal's objects, and on how `gles` provides `std.Unsafe`.
 
+**For those who build it.**
+
+- bqtools is written for Blood 0.0.30 now. That takes Apple's Clang 17 or later on a Mac, and Clang 18 on Linux on ARM.
+
 ## 0.1.5
 
 Quake moves as it does on id's own server, all of Hexen II is there to play, and `bqcc` says which engines your mod runs on. The game also comes for Windows, as an experiment.

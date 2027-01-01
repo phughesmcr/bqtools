@@ -68,7 +68,7 @@ let texels = [HOLE; 8]
 for i in 0..EIGHT { texels[i] = own[places[i].to_u64()] }
 ```
 
-Each texel is somewhere else in memory, and `std.simd` of Blood 0.0.29 has no gather, so this part isn't SIMD. The compiler writes the loop out, so this is there eight times:
+Each texel is somewhere else in memory, and `std.simd` of Blood 0.0.30 has no gather, so this part isn't SIMD. The compiler writes the loop out, so this is there eight times:
 
 ```asm
 vpextrd $0x1,%xmm8,%esi       # the second place

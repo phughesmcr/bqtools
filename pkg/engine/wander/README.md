@@ -48,7 +48,7 @@ These aren't:
 
 ## Changing it
 
-After a change to the QuakeC, compile it with [bqcc](../../../apps/bqcc/README.md), and put what comes out into [program.blood](program.blood), as Blood 0.0.29 can't take a file into a program. A test fails if the two don't fit together.
+After a change to the QuakeC, compile it with [bqcc](../../../apps/bqcc/README.md), and put what comes out into [program.blood](program.blood), as Blood 0.0.30 can't take a file into a program. A test fails if the two don't fit together.
 
 ```bash
 ./bqcc pkg/engine/wander/progs.src -W all -O1 -o wander.dat && base64 -b 116 -i wander.dat
