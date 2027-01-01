@@ -1,0 +1,159 @@
+/// Where the lobby meets the game on this screen: others who play along in it, and what the player reads of them.
+namespace play
+
+/// Has the player read what the lobby says, and tells the round and the menu how things are there. This follows
+/// everything that changes the lobby, so that the round knows whether it may wait, and the menu what there is to join.
+fn Session.heed(mut s: Session, notices: [lobby.Notice], now: f64) {
+    for notice in notices {
+        match notice {
+            .Say(text) => s.round.say(text, now)
+            .Note(text) => s.round.note(text)
+            .Print(text) => s.round.print(text, now)
+        }
+    }
+    s.round.has_guests = s.lobby.has_guests()
+    s.covers.list_servers(s.lobby)
+}
+
+/// Whether our own game has room for others, and its door is still shut.
+fn Session.wants_door(s: Session) -> bool {
+    s.lobby.wants_guests() && s.round.has_level() && !s.round.is_away() && s.round.elsewhere is .None
+        && s.round.game.server.vm.entities.players() > s.round.seats()
+}
+
+/// Opens the game to others, who get in by `way`.
+fn Session.open_house(mut s: Session, way: lobby.Way, now: f64) {
+    let host_name = s.round.game.server.setting_text(NAME)
+    let notices = s.lobby.open(way, s.round.game, host_name, s.round.seat.client.translation) catch {
+        kind => return s.round.complain(kind, now)
+    }
+    s.heed(notices, now)
+}
+
+/// Opens the door for guests if our own game has room for them, and shuts it once that's over.
+fn Session.mind_guests(mut s: Session, mut network: lobby.Network, now: f64)
+    needs { std.sys.Net, std.sys.Random }
+{
+    if s.lobby.is_open() { return }
+    if !s.wants_door() { return network.keep_guests_out() }
+    let way = network.let_guests_in(s.lobby) catch {
+        lobby.NoWayIn { why } => return s.heed(s.lobby.stay_alone(why), now)
+    }
+    s.open_house(way, now)
+}
+
+/// Does what the guests' machines have said. While a level loads, that has to wait.
+fn Session.receive_guests(mut s: Session, now: f64) needs { std.sys.Fs, qcvm.Console } {
+    if s.round.is_away() { return s.lobby.hold_guests(now) }
+    s.heed(s.lobby.receive_guests(mut s.round.game, now), now)
+}
+
+/// Tells the guests what has happened in a frame, and what they see now.
+fn Session.tell_guests(mut s: Session, events: [qcserver.Event], now: f64) needs { qcvm.Console } {
+    s.lobby.tell_guests(mut s.round.game.server, events, now)
+    s.heed([], now)
+}
+
+/// Has the guests come along to the level that the game has just entered.
+fn Session.lead_guests(mut s: Session, now: f64) {
+    s.lobby.lead_guests(s.round.game, now) catch { kind => s.round.complain(kind, now) }
+    s.heed([], now)
+}
+
+/// Whether the guests come along on a trip. A new game may have no room for them.
+fn Round.keeps_guests(r: Round, goal: Goal) -> bool {
+    if r.game.server.request is .Some(.Change(_) | .Restart) { return goal is .Level(_) }
+    goal is .Level(_) && r.game.server.next_places() > 1
+}
+
+/// Takes the guests out of the game, and shuts it.
+fn Session.see_guests_off(mut s: Session) needs { qcvm.Console } {
+    s.lobby.see_guests_off(mut s.round.game.server)
+    s.round.has_guests = false
+}
+
+/// Shuts a game that's over anyway.
+fn Session.shut_house(mut s: Session) {
+    s.lobby.shut()
+    s.round.has_guests = false
+}
+
+/// Takes a packet that came in.
+pub fn Session.receive(mut s: Session, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    s.heed(s.lobby.receive(from, packet, now), now)
+    s.round.with_link { mut link => link.receive(from, packet, now) }
+}
+
+/// What to send since the last call.
+pub fn Session.take_datagrams(mut s: Session) -> Vec<protocol.Datagram> {
+    let datagrams = s.lobby.take_datagrams()
+    s.round.with_link { mut link => datagrams.append_move(link.take_datagrams()) }
+    datagrams
+}
+
+/// Hears what servers and guests say, and tells them what goes on here. An app calls this in every turn of its loop.
+pub fn Session.poll_network(mut s: Session, mut network: lobby.Network, now: f64)
+    needs { std.sys.Net, std.sys.Random, qcvm.Console }
+{
+    network.receive() { from, packet => s.receive(from, packet, now) }
+    s.act_afar(now)
+    let own: Vec<std.sys.Ipv4Addr> = if s.lobby.asks_home() { lobby.own_addresses() } else { [] }
+    s.poll_server_search(own, now)
+    for datagram in s.lobby.take_last_words() { network.send(datagram) }
+    s.mind_guests(mut network, now)
+    for datagram in s.take_datagrams() { network.send(datagram) }
+}
+
+/// The `rcon` command, for the server that the player is on.
+fn Session.command_server(mut s: Session, line: console.Line, now: f64) {
+    s.heed(s.lobby.command(line, s.round.server_address(), s.round.game.server.vm.clock, now), now)
+}
+
+/// Looks for games to join: through the master at that address, or at home without one.
+fn Session.look_out(mut s: Session, master: str, now: f64) {
+    s.lobby.look_out(master, now)
+    s.heed([], now)
+}
+
+/// Goes on with the search for games. `own` has the addresses of this machine, if they're needed.
+pub fn Session.poll_server_search(mut s: Session, own: [std.sys.Ipv4Addr], now: f64) {
+    s.heed(s.lobby.search(own, s.shows_servers(), now), now)
+}
+
+/// Whether the page of the menu shows that has the games to join.
+fn Session.shows_servers(s: Session) -> bool {
+    s.round.seat.client.cover == .Menu && s.covers.menu is .Some(m) && m.kind == .Join
+}
+
+/// Puts the games that the search has found by now on the page for them.
+priv fn Covers.list_servers(mut v: Covers, l: lobby.Lobby) {
+    slot.change(mut v.menu) { mut m =>
+        if m.kind != .Join { return }
+        m.servers = [server_choice(server) for server in l.servers()]
+        m.search_state = l.search_state()
+    }
+}
+
+/// Whatever a server says of itself is a stranger's text.
+priv fn server_choice(server: net.Browser.Server) -> menu.ServerChoice {
+    menu.ServerChoice {
+        address: server.address.text()
+        kind: if server.kind is .Quake { "Quake" } else { "QuakeWorld" }
+        name: lettering.one_line(server.name)
+        level: lettering.one_line(server.level)
+        players: server.players
+        max_players: server.max_players
+        milliseconds: server.milliseconds
+    }
+}
+
+/// When something happens next that no key brings about, if ever: a frame of the game, a key that counts as let go, or
+/// somebody who wants to join or answers a search.
+pub fn Session.next_change(s: Session) -> f64 {
+    let next = if s.round.is_running() {
+        std.f64.min(std.f64.min(s.round.pace.next, s.round.next_news()), s.round.seat.keyboard.next_release())
+    } else {
+        s.lobby.next_knock()
+    }
+    std.f64.min(next, s.lobby.next_answer())
+}

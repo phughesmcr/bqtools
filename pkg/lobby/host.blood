@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows host_cmd.c, net_main.c and sv_main.c in Quake and QuakeSpasm. Copyright id
+// Software and others: see COPYRIGHT.
+
+/// Our own game, open to others: they join over the network while the player here goes on in it.
+///
+/// A game with room for more than one opens by itself. `Network` opens the door, and `Lobby.open` the house behind it.
+namespace lobby
+
+/// What it takes to have guests.
+struct House {
+    service: netserver.Service
+    /// When it last heard them.
+    priv heard: f64 = 0.0
+}
+
+/// Who may come in, and where.
+@derive(Copy)
+struct Door {
+    /// Whether a game with room for others is open to them.
+    priv is_open: bool = true
+    /// All addresses of the machine are at one that's unspecified.
+    address: std.sys.SocketAddr = std.sys.SocketAddr.unspecified(nq.PORT)
+    /// Whether that couldn't be had for this game.
+    priv is_stuck: bool = false
+}
+
+/// How long another packet can take to come, in seconds, while the game waits and nobody is there.
+priv const KNOCKS_EVERY: f64 = 0.05
+
+/// The protocol for guests. QuakeSpasm, FTEQW and our own clients know it.
+priv const SPOKEN: protocol.Protocol = protocol.RMQ
+
+/// Every address that begins with this is the machine itself, so it's of no use to others.
+priv const LOOPBACK: u8 = 127
+
+/// Why guests have to go.
+priv const FAREWELL: str = "The host has ended the game"
+
+/// What a player reads who asks for guests when there can't be any.
+priv const NO_GUESTS: str = "Nobody else can be here"
+
+/// Whether others can join our own game now.
+pub fn Lobby.is_open(l: Lobby) -> bool { l.house is .Some(_) }
+
+/// Whether the door should open as soon as there's a game with room for others.
+pub fn Lobby.wants_guests(l: Lobby) -> bool { l.house is .None && l.door.is_open && !l.door.is_stuck }
+
+/// Whether somebody else plays here, for whom the game goes on whatever covers the level on this screen.
+pub fn Lobby.has_guests(l: Lobby) -> bool { l.house is .Some(house) && !house.service.is_empty() }
+
+/// When to listen for guests again while the game itself waits, if any can come.
+pub fn Lobby.next_knock(l: Lobby) -> f64 {
+    if l.house is .Some(house) { house.heard + KNOCKS_EVERY } else { std.f64.INFINITY }
+}
+
+/// How long the packets of a guest take, in milliseconds. Whoever plays right here needs none.
+pub fn Lobby.ping_of(l: Lobby, e: qcvm.Entity) -> Option<u32> {
+    let .Some(house) = l.house else { return .None }
+    .Some(((house.service.delay_of(e) ?? 0.0) * 1000.0).round().to_u32())
+}
+
+/// Opens the game of a player with this name to others, who get in by `way`. `translation` has the words of the game
+/// in the player's language.
+pub fn Lobby.open(
+    mut l: Lobby, way: Way, game: engine.Game, host_name: str, translation: engine.Translation
+) -> Vec<Notice> fails { qcvm.Fault.Kind } {
+    let server = game.server
+    let name = server.setting_text("hostname")
+    if name.is_empty() { name = "$host_name's game" }
+    let host = net.Host.new(way.secret, net.Settings {
+        name: std.bytes.of_str(name)
+        address: way.address
+        max_players: server.vm.entities.players()
+        sizes: netserver.sizes(SPOKEN)
+    })
+    errdefer { l.door.is_stuck = true }
+    let service = netserver.Service.new(
+        move host, SPOKEN, server, game.map, game.mod_name(), translation.clone()
+    )?
+    // The host hears it as every player does.
+    service.logs_talk = false
+    l.passwords.open()
+    l.passwords.guard(mut service.host)
+    let is_guarded = service.host.settings.password.is_set()
+    l.house = .Some(House { service })
+    let notices: Vec<Notice> =
+        [.Say(if is_guarded { "Others can join now with the password" } else { "Others can join now" })]
+    if !l.door.is_for_all() {
+        notices.push(.Note("They join with connect ${way.address.text()}"))
+        return notices
+    }
+    let ending = if way.address.port() == nq.PORT { "" } else { ":${way.address.port()}" }
+    for ip in way.addresses {
+        if ip.octets()[0] != LOOPBACK { notices.push(.Note("They join with connect ${ip.text()}$ending")) }
+    }
+    notices
+}
+
+/// Goes on without others, because there's no door for them.
+pub fn Lobby.stay_alone(mut l: Lobby, why: str) -> Vec<Notice> {
+    l.door.is_stuck = true
+    [.Say(lettering.readable("Nobody can join: $why"))]
+}
+
+/// Does what the guests' machines have said.
+pub fn Lobby.receive_guests(mut l: Lobby, mut game: engine.Game, now: f64) -> Vec<Notice>
+    needs { std.sys.Fs, qcvm.Console }
+{
+    let notices: Vec<Notice> = []
+    slot.change(mut l.house) { mut house =>
+        house.heard = now
+        house.service.receive(mut game.server, protocol.nanoseconds(now))
+        house.service.hand_out(game)
+        for line in house.service.take_log() { notices.push(.Note(lettering.readable(line))) }
+    }
+    notices
+}
+
+/// Keeps the guests while a level loads. What they've said has to wait.
+pub fn Lobby.hold_guests(mut l: Lobby, now: f64) {
+    slot.change(mut l.house) { mut house =>
+        house.heard = now
+        house.service.host.tick(protocol.nanoseconds(now))
+    }
+}
+
+/// Takes a packet that came through the door.
+fn Lobby.receive_knock(mut l: Lobby, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    slot.change(mut l.house) { mut house => house.service.host.receive(protocol.nanoseconds(now), from, packet) }
+}
+
+/// Tells the guests what has happened in a frame, and what they see now.
+pub fn Lobby.tell_guests(mut l: Lobby, mut server: qcserver.Server, events: [qcserver.Event], now: f64)
+    needs { qcvm.Console }
+{
+    slot.change(mut l.house) { mut house => house.service.tell(mut server, events, protocol.nanoseconds(now)) }
+}
+
+/// Has the guests come along to the level that the game has just entered.
+pub fn Lobby.lead_guests(mut l: Lobby, game: engine.Game, now: f64) fails { qcvm.Fault.Kind } {
+    l.door.is_stuck = false
+    slot.change(mut l.house) { mut house =>
+        house.service.enter(game.server, game.map, protocol.nanoseconds(now))?
+    }?
+}
+
+/// Counts anew who plays, as somebody at this machine has come or gone.
+pub fn Lobby.count_places(mut l: Lobby, server: qcserver.Server) {
+    slot.change(mut l.house) { mut house => house.service.count_places(server) }
+}
+
+/// Takes the guests out of the game, and shuts it.
+pub fn Lobby.see_guests_off(mut l: Lobby, mut server: qcserver.Server) needs { qcvm.Console } {
+    slot.change(mut l.house) { mut house => house.service.dismiss_all(mut server, .None, FAREWELL) }
+    l.shut()
+}
+
+/// Shuts a game that's over anyway.
+pub fn Lobby.shut(mut l: Lobby) {
+    let .Some(house) = l.house.take() else { return }
+    l.outbox.append_move(netserver.Service.close(house.service, FAREWELL))
+}
+
+/// `listen 1` lets others in, `listen 0` keeps them out, and `listen` says who can come and where. The next level has
+/// room for `places` players.
+pub fn Lobby.let_others_in(mut l: Lobby, line: console.Line, places: u64) -> Vec<Notice> {
+    if line.arg_count() > 0 {
+        l.door.is_open = line.number(1) != 0.0
+        l.door.is_stuck = false
+        let is_open = l.door.is_open
+        slot.change(mut l.house) { mut house => house.service.host.is_open = is_open }
+    }
+    let answer = if !l.door.is_open {
+        "Nobody can join"
+    } else if l.house is .Some(house) {
+        let settings = house.service.host.settings
+        let count = house.service.host.locals + house.service.guest_count()
+        let secret = if settings.password.is_set() { ", and they need the password" } else { "" }
+        "Others can join: $count of ${settings.max_players} are here, on port ${settings.address.port()}$secret"
+    } else if places > 1 {
+        "The next level has room for $places"
+    } else {
+        "The game has room for one, so say maxplayers 4 before the next level"
+    }
+    [.Say(answer)]
+}
+
+/// Whether others reach the door at every address of this machine.
+priv fn Door.is_for_all(d: Door) -> bool { d.address.ip() == std.sys.SocketAddr.unspecified(0).ip() }
+
+/// `port NUMBER` says where others knock from the next new game on. With `port ADDRESS:NUMBER` they only can at this
+/// address, such as 127.0.0.1 for a game that nobody else on the network should find. It can do without the number.
+pub fn Lobby.choose_port(mut l: Lobby, line: console.Line) -> Vec<Notice> {
+    let notices: Vec<Notice> = []
+    if line.arg_count() > 0 {
+        let typed = line.joined(1)
+        if door_at(typed) is .Some(address) {
+            l.door.address = address
+            l.door.is_stuck = false
+        } else {
+            // What it says next matters here: the game may still be open to all.
+            notices.push(.Say(lettering.readable("\"$typed\" is no port or address")))
+        }
+    }
+    let place = if l.door.is_for_all() { "port ${l.door.address.port()}" } else { l.door.address.text() }
+    notices.push(.Say("Others join on $place${if l.is_open() { " from the next new game on" } else { "" }}"))
+    notices
+}
+
+/// The door that a player means by a port, an address or both.
+priv fn door_at(typed: str) -> Option<std.sys.SocketAddr> {
+    let address = try {
+        if typed.contains(":") {
+            std.sys.SocketAddr.parse(typed)?
+        } else if (try std.sys.Ipv4Addr.parse(typed)) is .Ok(ip) {
+            std.sys.SocketAddr.v4(ip, nq.PORT)
+        } else {
+            std.sys.SocketAddr.parse("0.0.0.0:$typed")?
+        }
+    } catch {
+        std.Malformed { .. } => return .None
+    }
+    if address.is_v4() && address.port() > 0 { .Some(address) } else { .None }
+}
+
+/// Says who plays.
+pub fn Lobby.status(l: Lobby, server: qcserver.Server) -> Vec<Notice> {
+    let .Some(house) = l.house else { return [.Say(NO_GUESTS.clone())] }
+    [.Print(std.bytes.of_str(house.service.status(server)))]
+}
+
+/// `kick WHO [WHY]` shows a guest out.
+pub fn Lobby.kick(mut l: Lobby, mut server: qcserver.Server, line: console.Line) -> Vec<Notice> needs { qcvm.Console } {
+    if !l.is_open() { return [.Say(NO_GUESTS.clone())] }
+    let is_gone = false
+    slot.change(mut l.house) { mut house => is_gone = house.service.kick(mut server, line) }
+    if is_gone { [] } else { [.Say(lettering.readable("There's no guest called \"${line.word(1)}\""))] }
+}

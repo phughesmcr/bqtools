@@ -8,7 +8,7 @@ provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
     let s = play.Session.open(play.StartOptions { app, games: ["hipnotic"] }, .OnlyView, now)?
     let picture = render.Picture.new(1280, 720)
     loop {
-        // Wait for a key, until `s.round.next_change()` at most.
+        // Wait for a key, until `s.next_change()` at most.
         s.key(.Down(keys.Key { name: .Some("w"), code: 'w', text: "w" }), now)
         let _ = s.advance(now)?                                 // the game's frames that are due by now
         if s.round.seat.client.is_over { return }
@@ -31,7 +31,7 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **A mod's own bar or view**, its `csprogs.dat`, is drawn by `s.over_view` too. If that says so, `s.round.seat.program` has the page, for [qcclient](../qcclient/README.md) to paint. An app that can't show pages starts with `set cl_nocsqc 1`.
 - **The menu** is that of [menu](../menu/README.md), for an app that says `has_menu: true`. `s.menu_poster(art, size, now)` says what to draw where. A mod's own `menu.dat` is drawn with `s.draw_game_menu(size, now)`.
 - **Sound** is for an app that says `hears: true`. `s.listen(mut piece)` fills a piece with what the player hears next, music included.
-- **The network** is a `play.Network`. The app calls `s.poll_network(mut network, now)` in each turn of its loop. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
+- **The network** is a `lobby.Network`. The app calls `s.poll_network(mut network, now)` in each turn of its loop, and [lobby](../lobby/README.md) has what comes of it. That joins games, looks for them, and lets others into the player's own. An app without a network says `is_alone: true`.
 - **More players at one screen** are for an app that says `max_seats: play.MAX_SEATS`. `s.for_seat(1) { mut s => s.key(stroke, now) }` has the second player take the first one's place for a moment.
 - **Loading a level** takes up to a second. An app that says `loads_in_background: true` has a `play.Helpers`, runs `play.run_load_tasks(helpers.load_tasks, helpers.outcomes)` in two tasks, and calls `s.poll_loading(helpers, now)` over and over. `draw` and `listen` go on meanwhile. Otherwise the app waits.
 - **Code that changes while it runs** is for an app that says `compiles: true`. It runs `live.work` of [live](../live/README.md) in a task, with the `requests` and `builds` of the same `helpers`, calls `s.update_live_code(helpers, now)` before each frame, and `s.round.note_shown(now)` after each picture.
@@ -133,7 +133,6 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 - Pings are on the list in Quake's own games too.
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but with [limits](../qcclient/README.md#what-it-cant-do). On FTEQW's servers, it [can't talk](../qw/README.md#differences) to the game's program.
 - Missing files come only with `cl_downloads 1`, and go into a folder beside the saves that only counts on this server. `cl_downloads_mb` says how much those of all servers may take on the disk. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.
-- `rcon` only sends a sum over the password. `password` is for the next server alone. In FTEQW it's a setting that goes to every server.
 - `track` without a name goes to the next player. `cl_autotrack` and `cl_hightrack` aren't there.
 
 **What players tell each other**
@@ -146,12 +145,12 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 
 **Your own game for others**
 
+- [lobby](../lobby/README.md#differences) has what differs for the port, the passwords and `rcon`.
 - `maxplayers` works at any time, and counts from the next level on. It only makes the game a deathmatch if you haven't said which kind it is.
 - While you are alone, a menu holds the game. It goes on when somebody comes.
 - Players at one screen can come and go while the game runs, and a save has all of them. Other engines may refuse such a save.
 - `cl_splitscreen` makes just enough room on the next level by itself, and opens no door to the network. A game for one becomes a co-operative one then, unless `deathmatch` is on.
 - Each player at one screen has a `csprogs.dat` of their own running. In FTEQW one program draws all their views, so it has to know about them.
-- If the port is taken, the game takes one of the next nine. Id's Quake ends with an error.
 
 **Recordings**
 

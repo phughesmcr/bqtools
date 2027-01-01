@@ -1,0 +1,152 @@
+/// The search for games to join: for the menu as long as its page shows, or for `slist` until it's over.
+///
+/// `Network` brings the answers and has the questions sent.
+namespace lobby
+
+priv struct Lookout {
+    browser: net.Browser = net.Browser.new()
+    /// Whether it has yet to ask everybody at home. Who that is only the network knows.
+    asks_home: bool = false
+    /// The master to ask, until its address is there.
+    master: Option<protocol.ServerAddress> = .None
+    /// Whether somebody looks that up already.
+    is_looking_up: bool = false
+    /// What went wrong.
+    trouble: str = ""
+    /// How many games the console has listed, if that's what they are for.
+    listed: Option<u64> = .None
+    /// When it last heard anything.
+    heard: f64 = 0.0
+}
+
+/// How often to look for answers, in seconds. They say how far away a server is, so it's often.
+priv const ANSWERS_EVERY: f64 = 0.005
+
+/// Looks for games: through the master at that address, or at home without one.
+pub fn Lobby.look_out(mut l: Lobby, master: str, now: f64) {
+    let lookout = Lookout { heard: now }
+    if l.is_alone {
+        lookout.trouble = NO_WAY.clone()
+    } else if master.trim().is_empty() {
+        lookout.asks_home = true
+    } else if protocol.ServerAddress.from_text(master) is .Some(place) {
+        if place.address(qw.MASTER_PORT) is .Some(address) {
+            lookout.browser.ask_master(address)
+        } else {
+            lookout.master = .Some(place)
+        }
+    } else {
+        lookout.trouble = lettering.readable("${master.trim()} can't be an address")
+    }
+    l.lookout = .Some(move lookout)
+}
+
+/// Lists in the console who has a game open at home, as Quake's own `slist` does.
+pub fn Lobby.list_servers(mut l: Lobby, now: f64) -> Vec<Notice> {
+    if l.is_alone { return [.Say(NO_WAY.clone())] }
+    l.look_out("", now)
+    slot.change(mut l.lookout) { mut lookout => lookout.listed = .Some(0) }
+    [.Say("Looking for games...")]
+}
+
+priv fn Lookout.is_done(l: Lookout) -> bool { !l.asks_home && l.master is .None && l.browser.is_done() }
+
+/// How the search goes, for as long as there's no game to show.
+priv fn Lookout.state(l: Lookout) -> str {
+    if !l.trouble.is_empty() {
+        l.trouble.clone()
+    } else if l.is_done() {
+        "Nobody has a game open there."
+    } else {
+        "Looking for games..."
+    }
+}
+
+/// Whether a search goes on, or its games are still there to choose from.
+pub fn Lobby.is_searching(l: Lobby) -> bool { l.lookout is .Some(_) }
+
+/// The games of others that the search has found.
+pub fn Lobby.servers(l: Lobby) -> Vec<net.Browser.Server> {
+    if l.lookout is .Some(lookout) { l.others(lookout.browser.servers()) } else { [] }
+}
+
+/// How the search goes, for as long as it has found no game.
+pub fn Lobby.search_state(l: Lobby) -> str { if l.lookout is .Some(lookout) { lookout.state() } else { "" } }
+
+/// When the search wants to be heard again, if it isn't over.
+pub fn Lobby.next_answer(l: Lobby) -> f64 {
+    if l.lookout is .Some(lookout) && !lookout.is_done() { lookout.heard + ANSWERS_EVERY } else { std.f64.INFINITY }
+}
+
+/// The master whose address the search has to know, once.
+pub fn Lobby.next_master(mut l: Lobby) -> Option<protocol.ServerAddress> {
+    let place: Option<protocol.ServerAddress> = .None
+    slot.change(mut l.lookout) { mut lookout =>
+        if !lookout.is_looking_up { place = lookout.master.clone() }
+        lookout.is_looking_up = true
+    }
+    place
+}
+
+/// Asks a master, now that its address is there.
+pub fn Lobby.ask_master(mut l: Lobby, place: protocol.ServerAddress, address: Option<std.sys.SocketAddr>) {
+    slot.change(mut l.lookout) { mut lookout =>
+        if lookout.master != .Some(place.clone()) { return }
+        lookout.master = .None
+        if address is .Some(found) {
+            lookout.browser.ask_master(if found.port() == 0 { found.with_port(qw.MASTER_PORT) } else { found })
+        } else {
+            lookout.trouble = lettering.readable("Nobody knows where ${place.host} is")
+        }
+    }
+}
+
+/// Whether the search needs the addresses of this machine, to ask those beside it.
+pub fn Lobby.asks_home(l: Lobby) -> bool { l.lookout is .Some(lookout) && lookout.asks_home }
+
+/// Goes on with the search. `own` has the addresses of this machine, if they're needed. Unless it's for the console, it
+/// ends as soon as nothing shows its games any more.
+pub fn Lobby.search(mut l: Lobby, own: [std.sys.Ipv4Addr], shows_games: bool, now: f64) -> Vec<Notice> {
+    let lookout = l.lookout.take() ?? return []
+    if lookout.listed is .None && !shows_games { return [] }
+    lookout.heard = now
+    if lookout.asks_home {
+        lookout.asks_home = false
+        lookout.browser.ask_neighbours(own)
+    }
+    lookout.browser.tick(protocol.nanoseconds(now))
+    l.outbox.append_move(lookout.browser.take_datagrams())
+    let notices: Vec<Notice> = []
+    if lookout.listed is .Some(count) {
+        let found = l.others(lookout.browser.servers())
+        for server in found[count..] { notices.push(.Note(server_line(server))) }
+        lookout.listed = .Some(found.len())
+        if lookout.is_done() {
+            notices.push(.Say(if found.is_empty() { lookout.state() } else { "Use connect <server> to join one" }))
+            return notices
+        }
+    }
+    l.lookout = .Some(move lookout)
+    notices
+}
+
+/// Such as `192.168.1.20:26000  3/8  e1m1  Ann's game`.
+priv fn server_line(server: net.Browser.Server) -> str {
+    let players = "${server.players}/${server.max_players}"
+    "${server.address.text()}  $players  ${lettering.one_line(server.level)}  ${lettering.one_line(server.name)}"
+}
+
+/// Takes an answer.
+fn Lobby.receive_answer(mut l: Lobby, from: std.sys.SocketAddr, packet: [u8], now: f64) {
+    slot.change(mut l.lookout) { mut lookout => lookout.browser.receive(protocol.nanoseconds(now), from, packet) }
+}
+
+/// The games of others among those that answered. Our own does too.
+priv fn Lobby.others(l: Lobby, found: [net.Browser.Server]) -> Vec<net.Browser.Server> {
+    let own: u16 = if l.house is .Some(house) { house.service.host.settings.address.port() } else { 0 }
+    [
+        server.clone()
+        for server in found
+        if !(server.address.port() == own && server.address.ip() == .V4(std.sys.Ipv4Addr.LOCALHOST))
+    ]
+}

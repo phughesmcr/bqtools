@@ -1,19 +1,20 @@
 /// A game on another machine that the player joins.
 ///
 /// The session neither knows a network nor waits for one: `receive` takes a packet that came in, `speak` says what the
-/// player does, and `take_datagrams` has what should go out. `poll_network` does all of that for an
-/// app with a `Network`.
+/// player does, and `take_datagrams` has what should go out. `poll_network` does all of that for an app with a
+/// `lobby.Network`.
 namespace play
 
 /// The models that players have, by what QuakeWorld calls the sums over them.
 priv const PLAYER_MODELS: [([u8], str); 2] = [(b"pmodel", "progs/player.mdl"), (b"emodel", "progs/eyes.mdl")]
 
-/// What a player reads who wants to join others where there's no way to them.
-priv const NO_WAY: str = "There's no way to other players from here."
+/// Where the config has the last server that the player named, and the master.
+priv const LAST_SERVER: str = "cl_server"
+priv const MASTER: str = "cl_master"
 
 /// Goes to a server by its name or address.
 pub fn Session.connect(mut s: Session, text: str, now: f64) needs { std.sys.Fs } {
-    if s.round.app.is_alone { return s.round.say(NO_WAY, now) }
+    if s.round.app.is_alone { return s.round.say(lobby.NO_WAY, now) }
     if text.trim().is_empty() {
         return s.round.say(
             "connect <server> : join a game, such as connect example.org or connect 192.168.1.20:26000", now
@@ -28,7 +29,7 @@ pub fn Session.connect(mut s: Session, text: str, now: f64) needs { std.sys.Fs }
 
 /// Joins the last server again, or starts over on this one.
 fn Session.reconnect(mut s: Session, now: f64) needs { std.sys.Fs } {
-    let .Some(place) = s.round.last_server.clone() else {
+    let .Some(place) = s.lobby.last_server.clone() else {
         return s.round.say("There's no server to go back to. Use connect <server> first.", now)
     }
     s.join(place, now)
@@ -42,10 +43,10 @@ priv fn Session.join(mut s: Session, place: protocol.ServerAddress, now: f64, ou
     s.close_level()
     s.round.game.server.refuse_request()
     s.round.seat.client.cover = .Clear
-    s.round.last_server = .Some(place.clone())
+    s.lobby.last_server = .Some(place.clone())
     s.round.note(lettering.readable("Joining ${place.text()}"))
     s.round.game.use_downloads(s.round.folder_for(place))
-    let link = netclient.Link.new(place, s.round.passwords.for_server(place))
+    let link = netclient.Link.new(place, s.lobby.password_for(place))
     link.set_outdated(outdated)
     // One that's a number needs nobody to look it up.
     if place.address(0) is .Some(address) { link.ask(address, s.round.who(), s.round.weapon_codes(), now) }
@@ -54,21 +55,22 @@ priv fn Session.join(mut s: Session, place: protocol.ServerAddress, now: f64, ou
 }
 
 /// The server or the master whose address the session has to know, once.
-fn Round.next_place(mut r: Round) -> Option<protocol.ServerAddress> {
-    if r.take_link() is .Some(link) {
+fn Session.next_place(mut s: Session) -> Option<protocol.ServerAddress> {
+    if s.round.take_link() is .Some(link) {
         let place: Option<protocol.ServerAddress> = if link.wants_address() {
             .Some(link.server_address()) } else { .None }
-        r.elsewhere = .Some(.Server(link))
+        s.round.elsewhere = .Some(.Server(link))
         if place is .Some(_) { return place }
     }
-    r.next_master()
+    s.lobby.next_master()
 }
 
 /// Goes on with joining at the address of `place`, if there's one.
 fn Session.take_address(mut s: Session, place: protocol.ServerAddress, address: Option<std.sys.SocketAddr>, now: f64)
     needs { std.sys.Fs, qcvm.Console, Printed }
 {
-    s.round.ask_master(place, address)
+    s.lobby.ask_master(place, address)
+    s.heed([], now)
     // The player may be on the way elsewhere by now.
     if !(s.round.elsewhere is .Some(.Server(link)) && link.is_looking() && link.server_address() == place) { return }
     let .Some(found) = address else { return s.end_game("Nobody knows where ${place.host} is", now) }
@@ -102,6 +104,11 @@ priv fn Round.own_files(r: Round) -> netclient.OwnFiles needs { std.sys.Fs } {
 
 /// Whether the game that shows is on another machine, or will be.
 pub fn Round.is_connected(r: Round) -> bool { r.elsewhere is .Some(.Server(_)) }
+
+/// Where the server is that the player has joined.
+fn Round.server_address(r: Round) -> Option<std.sys.SocketAddr> {
+    if r.elsewhere is .Some(.Server(link)) { link.address() } else { .None }
+}
 
 /// Whether the player waits for a server that hasn't said yet which level it's on.
 fn Round.is_joining(r: Round) -> bool { r.is_connected() && !r.has_level() && !r.is_away() }
@@ -295,14 +302,6 @@ pub fn Round.introduce(mut r: Round) {
     r.with_link { mut link => link.introduce(who) }
 }
 
-/// Takes a packet that came in.
-pub fn Round.receive(mut r: Round, from: std.sys.SocketAddr, packet: [u8], now: f64) {
-    r.receive_knock(from, packet, now)
-    r.receive_answer(from, packet, now)
-    r.receive_rcon(from, packet, now)
-    r.with_link { mut link => link.receive(from, packet, now) }
-}
-
 /// Has the player act in the game on a server, as far as it's time for that.
 fn Session.act_afar(mut s: Session, now: f64) needs { qcvm.Console } {
     if s.round.elsewhere is .Some(.Server(link)) && link.is_due(now) && !s.round.is_away() {
@@ -333,12 +332,4 @@ priv fn Round.speak(mut r: Round, input: Option<qcserver.Input>, now: f64) {
 priv fn Round.input_for_server(mut r: Round, now: f64) -> Option<qcserver.Input> needs { qcvm.Console } {
     let .Some(.Server(link)) = r.elsewhere else { return .None }
     if link.is_due(now) { .Some(r.next_input(std.f64.clamp(link.idle_for(now), 0.0, 0.25), now)) } else { .None }
-}
-
-/// What to send since the last call.
-pub fn Round.take_datagrams(mut r: Round) -> Vec<protocol.Datagram> {
-    let datagrams = std.mem.take(mut r.outbox)
-    datagrams.append_move(r.take_invitations())
-    r.with_link { mut link => datagrams.append_move(link.take_datagrams()) }
-    datagrams
 }

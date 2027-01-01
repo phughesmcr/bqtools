@@ -82,6 +82,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [nq](../../pkg/nq/README.md) | The connection of Quake's own protocol, and a player's side of it |
 | [net](../../pkg/net/README.md) | The server's side of the connections in both protocols, and a search for games to join |
 | [netserver](../../pkg/netserver/README.md) | Opens a game to players on other machines, in both protocols |
+| [lobby](../../pkg/lobby/README.md) | Lets others into a player's own game, looks for theirs, and keeps the passwords |
 | [netclient](../../pkg/netclient/README.md) | Joins such a game, or plays a recording of one, for any screen |
 | [movement](../../pkg/movement/README.md) | Moves a QuakeWorld player, the same way on both sides |
 | [demo](../../pkg/demo/README.md) | Reads and writes recorded games |
