@@ -19,7 +19,7 @@ The tour leaves out the compilers and the renderer. To read those, start with [q
 `main` provides the real system, runs a command, and turns an error into a message and an exit status.
 
 - **The type is the interface.** `Command` is an enum with a case for each command and a field for each argument. `@derive(cli.Command)` writes the parser and the help from it, so neither can fall behind.
-- **Effects.** A Blood function lists what it touches after `needs`. `Command.run` needs files, output, a `Console`, and `Tasks` to work on several things at once. `print_info`, one call further in, needs only output, so you know it opens no files.
+- **Effects.** A Blood function lists what it touches after `needs`. `Command.run` needs files, output, a `qcvm.Outside`, and `Tasks` to work on several things at once. `print_info`, one call further in, needs only output, so you know it opens no files.
 - **Typed errors.** `fails` lists what can go wrong, `?` passes it up, and `catch` handles each kind by name.
 - **A path isn't text.** A file's name can have bytes that no text has, so `cli.RawOperand` and `std.path.OsPath` carry it to the disk as it is.
 
@@ -46,7 +46,7 @@ The interpreter is a loop around a `match`. There are two: `loop.blood` does the
 - **Two statements in one go.** A comparison is nearly always followed by a jump that asks for its result. The loop does both at once, as the slowest part of an interpreter is to find out what comes next.
 - **`defer` for what must happen on every way out.** The loop keeps its place in a local, which is quicker, and one `defer` writes it back whether the loop returns or fails.
 - **A bad program can't hurt the host.** Everything that can go wrong is a variant of `Fault.Kind`. There are limits on how deep calls go, how many statements a call can run, how many entities there are, and how much memory their fields and a program's own text take. Time has none: a `find` is one statement, and it walks every entity. A host that runs what strangers wrote can limit the work instead, which counts that too.
-- **A service of its own.** [qcvm/machine/console.blood](../../pkg/qcvm/machine/console.blood) is the smallest useful effect: a `service` with one function, a `layer` that prints and one that doesn't. Most tests use the quiet one.
+- **A service of its own.** [qcvm/machine/outside.blood](../../pkg/qcvm/machine/outside.blood) is a small effect: a `service` whose layers only have to print, a `layer` that does and one that keeps quiet. Most tests use that one.
 
 ## 4. Naming what the engine knows
 
@@ -117,8 +117,8 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 - **One file touches the screen.** `window.blood` has the window. The rest takes a key and a time and returns values, so its tests press keys and read what shows without one. That's also why bqplay, bqweb and bqagent can share most of it.
 - **Time is a value too.** The game has 72 frames a second, and a screen can have more. [scene/stage/motion.blood](../../pkg/scene/stage/motion.blood) is a move from one pose to another, and any time in it can be asked for, so nothing has to count pictures.
 - **Ask for a function, not a server.** The floor plan, from which bqagent draws its map, takes `contents: vec.Vec3 -> i32 fails E`. The game passes the level, and the tests a drawing made of text. `E` lets either fail in its own way, or not at all.
-- **A layer can offer two services.** `Printed.Kept` in [play/session/printed.blood](../../pkg/play/session/printed.blood) is the `qcvm.Console` that programs print to, and also the `Printed` that the client takes the text from.
-- **A layer can go on top of another.** `engine.ProgramFiles` gives a program the files of its game, and leaves printing to the console below it. A `bundle` such as `Printed.Console` names the two together.
+- **A layer can offer two services.** `Printed.Kept` in [play/session/printed.blood](../../pkg/play/session/printed.blood) is the `qcvm.Outside` that programs print to, and also the `Printed` that the client takes the text from.
+- **A layer can go on top of another.** `engine.ProgramFiles` gives a program the files of its game, and leaves printing to the layer below it. A `bundle` such as `Printed.Outside` names the two together.
 
 ## 10. The tests
 

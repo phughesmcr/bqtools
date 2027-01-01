@@ -19,7 +19,7 @@ while vm.resume()? is .Some(builtin) {
 }
 ```
 
-`vm.step()` in the place of `vm.resume()` runs a single statement, and `vm.here()` says which is next. `vm.call(function)` is the loop for a program that needs no host. The caller provides a `Console` for what programs print.
+`vm.step()` in the place of `vm.resume()` runs a single statement, and `vm.here()` says which is next. `vm.call(function)` is the loop for a program that needs no host. The caller provides an `Outside` for what programs print.
 
 ## What it covers
 

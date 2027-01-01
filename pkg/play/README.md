@@ -3,7 +3,7 @@
 A game with somebody who plays it: keys, console, menu, saved games, view and sound, but no screen or speakers. [bqplay](../../apps/bqplay/README.md) puts it in a window, [bqweb](../../apps/bqweb/README.md) in a web page, and [agent](../agent/README.md) plays it by lines of text. [engine](../engine/README.md) runs the game below it, and [scene](../scene/README.md) has how it looks. For players, there's [a manual](../../docs/README.md#playing).
 
 ```text
-provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Console } {
+provide { std.sys.Host, std.tasks.PoolTasks, play.Printed.Outside } {
     let app = play.App { defaults: "seta fov 100\n", has_menu: true }
     let s = play.Session.open(play.StartOptions { app, games: ["hipnotic"] }, .OnlyView, now)?
     let picture = render.Picture.new(1280, 720)

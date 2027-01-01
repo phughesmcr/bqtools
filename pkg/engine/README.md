@@ -11,7 +11,7 @@ namespace walk
 
 /// Walks forward for a minute, and prints which level that ends on.
 pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
-    provide { std.sys.Host, qcvm.Console.Stdout } {
+    provide { std.sys.Host, qcvm.Outside.Stdout } {
         let map = std.path.OsPath.from_str("id1/pak0.pak:maps/start.bsp")
         let .Some(program) = engine.find_program(map) else { return std.sys.Stdio.eprintln("no progs.dat") }
         let game = engine.Game.new(engine.read_program(program)?, engine.GameFiles.new(program, map))
@@ -52,7 +52,7 @@ A `SaveFolder` writes only in its own folder: `NAME.sav`, `NAME.cfg`, `NAME.txt`
 After `game.keep_files_in(saves)`:
 
 - `game.read_save` and `game.read_config` look into the `SaveFolder` first, and then into the game's folders.
-- Programs can write files, with `fopen` and the like, but only in `data`, a folder beside the saves. They read what is in it first, and then the game's own files, but only of the kinds that games have. Configs and an engine's logs can have a player's passwords, so programs don't get those. For this, provide `engine.ProgramFiles` after a layer that prints, such as `qcvm.Console.Stdout`.
+- Programs can write files, with `fopen` and the like, but only in `data`, a folder beside the saves. They read what is in it first, and then the game's own files, but only of the kinds that games have. Configs and an engine's logs can have a player's passwords, so programs don't get those. For this, provide `engine.ProgramFiles` after a layer that prints, such as `qcvm.Outside.Stdout`.
 
 ## A game that runs elsewhere
 

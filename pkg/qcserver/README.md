@@ -20,7 +20,7 @@ loop {
 }
 ```
 
-The caller provides a `qcvm.Console` for what programs print.
+The caller provides a `qcvm.Outside` for what programs print.
 
 - **For a host that shows and plays the level**, `server.model_names()` and `server.sound_names()` say what it uses. `server.lasting_events()` has the light styles, torches and ambient sounds so far, and `server.ambience_at(place)` how loud water and the sky are.
 - **Boxes of ammunition and health** are levels of their own, such as `maps/b_shell0.bsp`. Before `enter_level`, `server.missing_models(level)` says which of them it could use, and `add_brush_file` gives it one.

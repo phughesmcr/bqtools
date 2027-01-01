@@ -9,7 +9,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | Feature | A good place to see it |
 |---|---|
 | Effects: `needs` lists everything a function can touch | [bqcvm/cli/commands.blood](../../apps/bqcvm/cli/commands.blood) |
-| Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/console.blood](../../pkg/qcvm/machine/console.blood), [bqcvm/cli/commands_tests.blood](../../apps/bqcvm/cli/commands_tests.blood) |
+| Services and layers: `main` provides the real system, tests an imaginary one | [qcvm/machine/outside.blood](../../pkg/qcvm/machine/outside.blood), [bqcvm/cli/commands_tests.blood](../../apps/bqcvm/cli/commands_tests.blood) |
 | Parallel work: every level at once, with the results in order | [bqserver/cli/check.blood](../../apps/bqserver/cli/check.blood) |
 | `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [qcc/compile.blood](../../pkg/qcc/compile.blood) |
 | Atomics, and a `linear struct`: a ring between two threads that never wait for each other | [speaker/ring.blood](../../pkg/speaker/ring.blood) |
