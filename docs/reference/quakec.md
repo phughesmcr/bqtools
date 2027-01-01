@@ -136,7 +136,7 @@ The other way takes a call, such as `ftoi(x)`, but for a number that's known, as
 
 ## Mistakes that fteqcc lets through
 
-`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a number where a vector is wanted, a ninth argument to `...`, or a variable that's given a second value. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = time`.
+`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a number where a vector is wanted, more arguments than a function has parameters, or a variable that's given a second value. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = time`. What a call passes too much is worked out all the same. An engine's function gets it too, up to 8 arguments.
 
 Of two values, the last one counts: `float speed = 1; float speed = 2;` is 2 in the whole program, and a `const` is the second one from there on. So is an engine's function with two numbers. `fteqcc` needs a `#pragma noref 1` for this. It also mixes the two: `speed + 1` is 3 there, and `x = speed` is 1.
 
