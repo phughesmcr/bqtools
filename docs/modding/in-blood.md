@@ -124,6 +124,7 @@ void() stand1 = [0, stand2]
 ```
 
 - **Its entity comes in `self`** if one of the game's function types is right for it, so it can be a `think`, and be called by name too. A second one comes in `other`, as for a `touch`, if it takes nothing else and returns nothing. Any other function has them as parameters.
+- **A function on an enum** is called with a dot, as `gun.name()` is for `fn Gun.name(gun: Gun) -> str`. In QuakeC it's a plain `gun_name`. [Horde's weapons](../../examples/horde/weapons.blood) have several.
 - **`w.animate(me, frame, next)`** is QuakeC's `[frame, next]`, and is written that way when it comes first. `w.hold(me, frame)` leaves `think` as it is, for a frame that leads back to itself.
 
 ## In Quake

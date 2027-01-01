@@ -30,6 +30,7 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 | `w.counts[i.to_u64()]`, `w.counts.len()` | `counts[i]`, `4` |
 | `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]` | `counts[i]`, which stays in the array by itself |
 | `fn f(n: f32 = 1.0)`, `f()` | `f(1)` |
+| `fn Gun.name(gun: Gun) -> str` on an enum of the game's, `gun.name()` | `string(float gun) gun_name`, `gun_name(gun)` |
 | `w.ents[e].health` | `e.health` |
 | `w.kills`, `w.engine.time` | `kills`, `time` |
 | `Option<fn(mut World, qc.Entity)>`, and with a second `qc.Entity` | A `void()` function, or none |
@@ -51,7 +52,7 @@ All the files in a game's folder can be given, as `examples/slice/*.blood`, alth
 
 - files named `package.blood` or `*_tests.blood`, and `test` blocks
 - every `impl` and `@derive`, such as `@derive(qc.Game)`
-- functions of a type, such as `World.new`
+- functions on any type but an enum, such as `World.new`
 - functions with a `needs`, such as `main`
 
 Anything else is refused, with a message that points at it, and so is a call of something left out. bqcc checks only what it needs, so run `blood check` too.

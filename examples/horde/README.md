@@ -47,7 +47,7 @@ With [our own engine](../../docs/README.md#playing), that's `./bqplay -game hord
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
 | [defs.blood](defs.blood) | The fields and globals |
 
-To change the game while you play it, start with the constants at the top of [monsters.blood](monsters.blood), [waves.blood](waves.blood) and [level.blood](level.blood). What an explosion looks like is in [effectinfo.txt](effectinfo.txt), and [a guide](../../docs/modding/effects.md) shows how to change that. Then there are `budget_for` and `reward_for` in [waves.blood](waves.blood), and `cost_of` and `first_wave` in [kinds.blood](kinds.blood).
+To change the game while you play it, start with the constants at the top of [monsters.blood](monsters.blood), [waves.blood](waves.blood) and [level.blood](level.blood). What an explosion looks like is in [effectinfo.txt](effectinfo.txt), and [a guide](../../docs/modding/effects.md) shows how to change that. Then there are `budget_for` and `reward_for` in [waves.blood](waves.blood), and `Kind.cost` and `Kind.first_wave` in [kinds.blood](kinds.blood).
 
 ## Within the first engine
 
