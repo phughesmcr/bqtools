@@ -1,6 +1,6 @@
 # qcserver
 
-The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound, and opens no file and no connection. Its host gives it levels and what players do. It gets back what they see, as values, and what happens, as events.
+The rules of Quake around [qcvm](../qcvm/README.md), as a library: levels, monsters, physics, doors, weapons and players. It draws nothing, plays no sound, and opens no file and no connection. Its host gives it levels and what players do. It gets back what they see, as values, and what happens, as events. [seen](../seen/README.md) has the types of both.
 
 [collide](../collide/README.md) reads a level and says where its walls are, [engine](../engine/README.md) finds the files and takes a game from level to level, [netserver](../netserver/README.md) lets in players on other machines, and [play](../play/README.md) adds a player at this one.
 
@@ -113,7 +113,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 - **Rain and snow fall to the bottom of their box**, and no further.
 - **The temporary entities that only those engines have are Quake's own particles**, in the colours that come closest.
 - **`particleeffectnum` gives every name a number**, up to 1023 of them. The server doesn't read a mod's files, so it can't say that nobody describes an effect.
-- **`pointparticles("te_explosion")` and the 11 others that Quake has something for make no sound**, as in FTEQW. `Event.stand_ins` says what they look like without a file.
+- **`pointparticles("te_explosion")` and the 11 others that Quake has something for make no sound**, as in FTEQW. `seen.Event.stand_ins` says what they look like without a file.
 - **`ex_prompt` keeps a player where they are** while it asks, such as which team to join. All answers show with a number, and the digit takes one. In FTEQW three show, and the control to step to the right takes one. That works here too.
 - **A program that moves players itself, with `SV_PlayerPhysics`, always does so.** FTEQW has a setting against it. `SV_RunClientCommand` runs once in a frame, and not once for every packet.
 - **A program doesn't hear the addresses of players**, and `logfrag` keeps no log.
@@ -199,7 +199,7 @@ A program for Hexen II or its mission pack Portal of Praevus says so in its head
 - **Classes.** `playerclass 3` before a new game chooses the necromancer. The numbers go from 1, the paladin, to 5, the mission pack's demoness. `Server.class_for` says which one a player on another machine has.
 - **Hubs.** Players go back and forth in a group of levels, and each stays as they left it, until the program says that the group is done. A saved game has all of the hub's levels.
 - **Ways to move.** Things can go along with another, get pushed or swim, players can fly, crouch or be hasted, and each thing has a gravity and a friction of its own.
-- **What it shows.** `HexenEvent` has its effects, lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces.
+- **What it shows.** `seen.HexenEvent` has its effects, lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces.
 
 Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Then scripts tried those and the 42 levels of the whole game with every class: all weapons and artifacts, all 92 ways out, and saving and loading. A player who stood before each kind of monster lost health to all of them but the rats, which don't bite, and two that wait for something to wake them: the snake, and Eidolon's helpers. Nobody has played them through.
 

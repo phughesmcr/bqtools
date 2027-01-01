@@ -14,7 +14,7 @@ Where to see each part of [Blood](https://github.com/anomalyco/blood) at work, o
 | `scope`, `fork` and channels: `compile_along` compiles what another core has checked so far | [qcc/compile.blood](../../pkg/qcc/compile.blood) |
 | Atomics, and a `linear struct`: a ring between two threads that never wait for each other | [speaker/ring.blood](../../pkg/speaker/ring.blood) |
 | Typed errors: `fails`, `?` and `catch` | [bqcvm/cli/open.blood](../../apps/bqcvm/cli/open.blood) |
-| Enums and exhaustive `match` | [qcserver/physics/turn.blood](../../pkg/qcserver/physics/turn.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood) |
+| Enums and exhaustive `match` | [qcserver/physics/turn.blood](../../pkg/qcserver/physics/turn.blood), [seen/event.blood](../../pkg/seen/event.blood) |
 | Recursive enums and your own `Show` | [qcvm/machine/expressions_tests.blood](../../pkg/qcvm/machine/expressions_tests.blood) |
 | Generics, traits, and enums that derive their own names | [qcvm/machine/definitions.blood](../../pkg/qcvm/machine/definitions.blood) |
 | A derive of your own: `@derive(Words)` turns a struct into the numbers that a shader reads | [drawcalls/words.blood](../../pkg/drawcalls/words.blood) |

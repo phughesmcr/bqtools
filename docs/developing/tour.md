@@ -89,12 +89,12 @@ Together they make engine code read like the game: `vm.set_vector(e, .Velocity, 
 
 ## 8. A whole game
 
-[qcserver/game/start.blood](../../pkg/qcserver/game/start.blood), [qcserver/game/frame.blood](../../pkg/qcserver/game/frame.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood)
+[qcserver/game/start.blood](../../pkg/qcserver/game/start.blood), [qcserver/game/frame.blood](../../pkg/qcserver/game/frame.blood), [qcserver/game/outbox.blood](../../pkg/qcserver/game/outbox.blood), [seen/event.blood](../../pkg/seen/event.blood)
 
 - **Events instead of callbacks.** The game doesn't play a sound, it adds `.Sound { .. }` to a list. That keeps graphics and audio out of it, and lets a test compare what happened with `==`.
 - **Failures are data.** When a monster's code breaks, `frame` returns it in a list and the others go on.
 
-[qcserver/messages/read.blood](../../pkg/qcserver/messages/read.blood), [qcserver/view/view.blood](../../pkg/qcserver/view/view.blood), [engine/engine.blood](../../pkg/engine/engine.blood)
+[qcserver/messages/read.blood](../../pkg/qcserver/messages/read.blood), [qcserver/view/view.blood](../../pkg/qcserver/view/view.blood), [seen/view.blood](../../pkg/seen/view.blood), [engine/engine.blood](../../pkg/engine/engine.blood)
 
 - **Bytes become values at once.** A program sends an explosion as raw network bytes, one builtin call at a time. They come out as `.Burst { kind: .Explosion, .. }`, and the rest of the code sees no bytes.
 - **Looking changes nothing.** `Server.view` borrows the server and returns a value. Ask twice and you get the same, which makes it easy to test.
@@ -142,4 +142,4 @@ Good ones to start with:
 1. In `pkg/qcvm/machine/loop.blood`, swap the `a` and `b` of `.SubF` and run `blood test -k "expressions come"`. The test finds a big expression that goes wrong, and shows you a small one.
 2. In `pkg/qcserver/game/settings.blood`, set `sv_gravity` to 100 and run `blood test`. Which tests notice?
 3. Add a command to `pkg/qcserver/game/player_commands.blood` that heals the player, and a test beside the others in `pkg/qcserver/game/commands_tests.blood`.
-4. Add a variant to `Event` in `qcserver`. The compiler stops at each `match` that names every variant. Give the one in `print_texts`, in `bqserver`, a `_` at its end, and the compiler no longer tells you about that place.
+4. Add a variant to `Event` in `pkg/seen/event.blood`. The compiler stops at each `match` that names every variant. Give the one in `print_texts`, in `bqserver`, a `_` at its end, and the compiler no longer tells you about that place.

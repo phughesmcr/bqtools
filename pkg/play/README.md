@@ -57,7 +57,7 @@ These run first, each over the one before: the game's `quake.rc` with its `defau
 
 ## One path to the screen
 
-A game on this machine, one on a server and a recording look the same, because all of them become a `Snapshot`: all that there is to see at one moment, with what has happened since the last.
+A game on this machine, one on a server and a recording look the same, because all of them become a `Snapshot` of [seen](../seen/README.md): all that there is to see at one moment, with what has happened since the last.
 
 ```text
 our own server's frame ──────────────────────────────┐

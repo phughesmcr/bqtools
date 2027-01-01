@@ -38,6 +38,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | | |
 |---|---|
 | [qcserver](../../pkg/qcserver/README.md) | Runs a level: physics, monsters and players |
+| [seen](../../pkg/seen/README.md) | Has the values for what a player sees, hears and does, wherever the game runs |
 | [engine](../../pkg/engine/README.md) | Takes a game from level to level, and saves it |
 | [play](../../pkg/play/README.md) | Adds a player to it, for any screen |
 | [menu](../../pkg/menu/README.md) | Has the pages of the menu, and what a key does on each |

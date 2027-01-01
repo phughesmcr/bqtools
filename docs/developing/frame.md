@@ -16,7 +16,7 @@ bqplay   bqagent   bqweb             bqserver           the apps: a window, line
                      qcvm                                 the game's program
 ```
 
-Nothing below `play` and `netserver` knows of a screen, a key or a network. A game says what happened in a list of [events](../../pkg/qcserver/game/outbox.blood), and a host takes them.
+Nothing below `play` and `netserver` knows of a screen, a key or a network. A game says what happened in a list of [events](../../pkg/seen/event.blood), and a host takes them. Those are in [seen](../../pkg/seen/README.md), a package of values alone: what a player sees, hears and does. What shows a game, and [netclient](../../pkg/netclient/README.md), which hears of one on another machine, use the same values.
 
 ## On a player's machine
 
@@ -24,7 +24,7 @@ Nothing below `play` and `netserver` knows of a screen, a key or a network. A ga
 
 1. **Keys and the mouse** go into the [Session](../../pkg/play/session/session.blood) of `play`. A key becomes a command by its binding, as `+attack`, and the mouse turns the view at once.
 2. **The game's frames that are due** run in `Session.advance`, 72 in a second, whatever the display does. For each, the session sets what the player does, and calls `Game.frame` of `engine`, which calls [`Server.frame`](#in-the-game).
-3. **What came of it** becomes a `Snapshot`: where everything is, how the player is, and the events. `Camera.show` gives it to the [stage](../../pkg/scene/stage/stage.blood), which draws, to the [ears](../../pkg/hearing/ears.blood), which hear, and to the [client](../../pkg/play/client/client.blood), which has the messages and the bar.
+3. **What came of it** becomes a [`Snapshot`](../../pkg/seen/snapshot.blood): where everything is, how the player is, and the events. `Camera.show` gives it to the [stage](../../pkg/scene/stage/stage.blood), which draws, to the [ears](../../pkg/hearing/ears.blood), which hear, and to the [client](../../pkg/play/client/client.blood), which has the messages and the bar.
 4. **Sound** for the next moments is mixed by `Session.listen` with [sound](../../pkg/sound/README.md), and goes into the ring of [speaker](../../pkg/speaker/README.md). The system empties that on a thread of its own.
 5. **A picture** is drawn once the display can take one, which has nothing to do with the game's frames. The stage puts each thing where it is between the last two snapshots. [render](../../pkg/render/README.md) then draws that itself, or lists it for the graphics card, by way of [drawcalls](../../pkg/drawcalls/README.md) and [metal](../../pkg/metal/README.md) on a Mac, or [glcommon](../../pkg/glcommon/README.md) and [gles](../../pkg/gles/README.md) on Linux.
 6. **It waits** for a key, for the display, or until the next frame is due.
