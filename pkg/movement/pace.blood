@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c, sv_phys.c and view.c in Quake, and sv_user.c and sv_phys.c in Hexen II. Copyright id Software,
+// Raven Software and others: see COPYRIGHT.
+
+/// What a server of Quake's own kind makes of a velocity, without the level and the program around it.
+///
+/// Such a server moves its players by this, and a player's machine does the same ahead of the answer. All of it is
+/// rounded where id's C rounds it, so that a server ends on the same bits. What isn't a number stays that, as there.
+namespace movement
+
+/// How fast somebody gets quicker and slower in a frame of `seconds`.
+@derive(Copy)
+pub struct Pace {
+    pub accelerate: f32
+    pub friction: f32
+    /// The ground slows whoever goes slower than this as if they went as fast.
+    pub stop_speed: f32
+    pub seconds: f64
+}
+
+/// `v` after the ground has slowed it.
+pub fn Pace.rub(p: Pace, v: vec.Vec3) -> vec.Vec3 {
+    let speed = v.level().length()
+    if speed == 0.0 { v } else { v.scale(p.slowed(speed, p.stop_speed) / speed) }
+}
+
+/// `v` of somebody on foot who wants to go along `to` at `speed`. In the air, their keys add little.
+///
+/// Only the part of `v` along `to` counts, and that is how players get faster by turning in the air.
+pub fn Pace.walk(p: Pace, v: vec.Vec3, to: vec.Vec3, speed: f32, is_on_ground: bool) -> vec.Vec3 {
+    let (way, _) = to.to_direction_and_length()
+    let wanted = if is_on_ground { speed } else { smaller(speed, MAX_IN_AIR) }
+    p.push(v, way, speed, wanted - v.dot(way))
+}
+
+/// `v` of somebody who swims or floats, and wants to go along `to` at `speed`. Whoever stops gets slower.
+pub fn Pace.glide(p: Pace, v: vec.Vec3, to: vec.Vec3, speed: f32) -> vec.Vec3 {
+    let (way, _) = to.to_direction_and_length()
+    let now = v.length()
+    if now == 0.0 { return p.push(v, way, speed, speed) }
+    let slowed = p.slowed(now, 0.0)
+    p.push(v.scale(slowed / now), way, speed, speed - slowed)
+}
+
+/// Adds to `v` what somebody who wants to go at `speed` gains in a frame, and no more than `room`.
+priv fn Pace.push(p: Pace, v: vec.Vec3, way: vec.Vec3, speed: f32, room: f32) -> vec.Vec3 {
+    let gain = ((p.accelerate * speed).to_f64() * p.seconds).to_f32()
+    if room > 0.0 { v.add(way.scale(smaller(gain, room))) } else { v }
+}
+
+/// What friction leaves of `speed`. It takes as much as it would from `least`, if that's more.
+priv fn Pace.slowed(p: Pace, speed: f32, least: f32) -> f32 {
+    let taken = p.seconds * (if speed < least { least } else { speed }).to_f64() * p.friction.to_f64()
+    let left = (speed.to_f64() - taken).to_f32()
+    if left < 0.0 { 0.0 } else { left }
+}
+
+/// `std.f32.min` would drop what isn't a number.
+priv fn smaller(a: f32, b: f32) -> f32 { if a > b { b } else { a } }
+
+/// `to`, but no faster than `most`, and how fast that is.
+pub fn capped(to: vec.Vec3, most: f32) -> (vec.Vec3, f32) {
+    let speed = to.length()
+    if speed > most { (to.scale(most / speed), most) } else { (to, speed) }
+}
+
+/// Where somebody in water wants to go who looks along `view`. `wish` is how fast they want to go forward, sideways and
+/// up. Without a stroke they sink.
+pub fn stroke(view: vec.Axes, wish: vec.Vec3) -> vec.Vec3 {
+    let to = view.forward.scale(wish.x).add(view.right.scale(wish.y))
+    to.z += if wish.is_zero() { -SINKING } else { wish.z }
+    to
+}
+
+/// How fast a player of Hexen II walks, ahead and to the side.
+priv const WALK: (f32, f32) = (200.0, 225.0)
+
+/// How fast somebody with `haste` goes who wants to go as fast as `wish` says. Haste doesn't add to running, and 0 is
+/// none.
+pub fn hurried(wish: vec.Vec3, haste: f32) -> vec.Vec3 {
+    if haste == 0.0 { return wish }
+    if haste <= 1.0 { return wish.scale(haste) }
+    let (ahead, side) = (std.f32.clamp(wish.x, -WALK.0, WALK.0), std.f32.clamp(wish.y, -WALK.1, WALK.1))
+    vec.vec3(ahead, side, wish.z).scale(haste)
+}
+
+/// How far somebody turned as `angles` say leans into a move to the side, in degrees: `most` from `speed` on. This is
+/// the engine's `V_CalcRoll`.
+pub fn lean(angles: vec.Vec3, v: vec.Vec3, most: f32, speed: f32) -> f32 {
+    let side = v.dot(vec.Axes.from_angles(angles).right)
+    let lean = if side.abs() < speed { side.abs() * most / speed } else { most }
+    if side < 0.0 { -lean } else { lean }
+}
+
+/// From where to where to look for ground ahead of `feet`, for somebody who moves. If there's none they're at an edge,
+/// and the ground slows them more.
+pub fn ground_ahead(feet: vec.Vec3, v: vec.Vec3) -> Option<(vec.Vec3, vec.Vec3)> {
+    let speed = v.level().length()
+    if speed == 0.0 { return .None }
+    let ahead = vec.vec3(feet.x + v.x / speed * 16.0, feet.y + v.y / speed * 16.0, feet.z)
+    .Some((ahead, above(ahead, -34.0)))
+}
+
+/// The part of `v` along a surface. `bounce` is how much of the speed into it goes: 1 for all of it, and with more the
+/// rest comes back.
+pub fn clip(v: vec.Vec3, normal: vec.Vec3, bounce: f32) -> vec.Vec3 {
+    let out = v.sub(normal.scale(v.dot(normal) * bounce))
+    vec.vec3(without_creep(out.x), without_creep(out.y), without_creep(out.z))
+}
+
+/// Stops very slow movement, which would never end.
+priv fn without_creep(x: f32) -> f32 { if x.abs() < 0.1 { 0.0 } else { x } }
+
+/// The part of `free` that goes into none of the surfaces that were hit, or the way along the edge between two. With
+/// more there's no way out. `free` is the velocity before the first of them, and `now` the one that hit the last.
+pub fn way_past(free: vec.Vec3, now: vec.Vec3, normals: [vec.Vec3]) -> Option<vec.Vec3> {
+    for i in 0..normals.len() {
+        let on = clip(free, normals[i], 1.0)
+        for j in 0..normals.len() {
+            if j != i && on.dot(normals[j]) < 0.0 { break }
+        } else { return .Some(on) }
+    }
+    if normals.len() != 2 { return .None }
+    // This is as long as the corner is square, so things fall slowly in one that isn't.
+    let edge = normals[0].cross(normals[1])
+    .Some(edge.scale(edge.dot(now)))
+}
+
+/// Slows somebody who runs along a wall while looking at it, which is `forward`.
+pub fn scrape(v: vec.Vec3, normal: vec.Vec3, forward: vec.Vec3) -> vec.Vec3 {
+    let d = normal.dot(forward) + 0.5
+    if d >= 0.0 { return v }
+    let on = v.sub(normal.scale(normal.dot(v)))
+    vec.vec3(on.x * (1.0 + d), on.y * (1.0 + d), v.z)
+}
+
+/// Less than this is no movement at all.
+priv const GAP: f64 = 0.03125
+
+/// Whether two places are the same on a map, however high.
+pub fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool {
+    (a.x - b.x).to_f64().abs() < GAP && (a.y - b.y).to_f64().abs() < GAP
+}
+
+/// Which ways to shove somebody who gets nowhere, and for how many seconds they go on from there.
+pub const SHOVES: [(f32, f32); 8] = [
+    (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)
+]
+pub const SHOVE_TIME: f32 = 0.1
+
+/// Whether a shove has freed somebody who presses `ahead`. It took them `shoved`, and with the move after it they got
+/// as far as `by`.
+///
+/// This is from the engine's `SV_TryUnstick`. That wants them to get 4 units further along x or y. Whoever stands still
+/// and presses at an angle has no speed for that at 72 frames a second, so here one unit is enough too, as long as it's
+/// the way that they press and not the shove's doing.
+pub fn is_freed(by: vec.Vec3, shoved: vec.Vec3, ahead: vec.Vec3) -> bool {
+    by.x.abs() > 4.0 || by.y.abs() > 4.0 || by.dot(ahead) - std.f32.max(shoved.dot(ahead), 0.0) > 1.0
+}
+
+/// How fast somebody who floats in Hexen II drifts up and down, and how that changes in a frame of the game's own,
+/// which had up to 72 a second. It's meant for that many: with fewer, the game itself only ever drifts up.
+priv const DRIFT: f32 = 6.0
+priv const DRIFT_STEP: f32 = 0.4
+priv const DRIFT_TIME: f64 = 1.0 / 72.0
+
+/// How fast somebody who floats goes up after a frame of `seconds`, and which way they drift from then on. `up` and
+/// `drift` are the same from before.
+pub fn hover(up: f32, drift: f32, seconds: f64) -> (f32, f32) {
+    let share = (seconds / DRIFT_TIME).to_f32()
+    // It takes a while to come to rest.
+    if up.abs() > DRIFT { return (up * std.f32.max(1.0 - 0.1 * share, 0.0), drift) }
+    let next = up + drift * share
+    if next.abs() < DRIFT { return (next, drift) }
+    let back = if next > 0.0 { -DRIFT_STEP } else { DRIFT_STEP }
+    (next + back * share, back)
+}

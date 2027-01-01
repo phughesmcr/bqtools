@@ -137,14 +137,6 @@ priv fn Server.try_place(mut sv: Server, e: qcvm.Entity, to: vec.Vec3) -> bool
     true
 }
 
-/// Less than this along x and y is no movement at all.
-priv const TINY: f64 = 0.03125
-
-/// Whether `a` and `b` are the same place on a map, however high.
-priv fn is_same_spot(a: vec.Vec3, b: vec.Vec3) -> bool {
-    (a.x - b.x).to_f64().abs() < TINY && (a.y - b.y).to_f64().abs() < TINY
-}
-
 /// Moves a player along, up steps too. This is the engine's `SV_WalkMove`.
 ///
 /// Whoever has gone up a step only stands on it from the next frame on. The engine means to note the floor there, but
@@ -162,11 +154,11 @@ priv fn Server.slide_or_climb(mut sv: Server, e: qcvm.Entity, dt: f64)
     // Perhaps the wall is only a step. Go back, then up, along and down again.
     let (low, low_velocity) = (sv.vm.vector(e, .Origin)?, sv.vm.vector(e, .Velocity)?)
     sv.vm.set_vector(e, .Origin, from)?
-    let _ = sv.move_by(e, vec.vec3(0.0, 0.0, STEP))?
+    let _ = sv.move_by(e, vec.vec3(0.0, 0.0, movement.STEP_HEIGHT))?
     sv.climb(e, from, v, below.wall_normal, dt)?
-    let depth = STEP.to_f64() - v.z.to_f64() * dt
+    let depth = movement.STEP_HEIGHT.to_f64() - v.z.to_f64() * dt
     let down = sv.move_by(e, vec.vec3(0.0, 0.0, (-depth).to_f32()))?
-    if down.path.normal.z.to_f64() > FLOOR {
+    if down.path.normal.z > movement.FLOOR {
         let is_rising = down.path.normal.dot(sv.vm.vector(e, .Velocity)?) > 0.0
         if sv.vm.program().is_extended() && !is_rising { sv.stand_on(e, down.hit ?? qcvm.WORLD)? }
         return
@@ -174,7 +166,7 @@ priv fn Server.slide_or_climb(mut sv: Server, e: qcvm.Entity, dt: f64)
 
     // There's nothing to stand on, so the move along the ground stands. In Quake those who get nowhere stay caught.
     sv.vm.set_vector(e, .Origin, low)?
-    if is_same_spot(from, low) && sv.shove(e, vec.Vec3 { z: 0.0, ..v })? is .Some(_) { return }
+    if movement.is_same_spot(from, low) && sv.shove(e, vec.Vec3 { z: 0.0, ..v })? is .Some(_) { return }
     sv.vm.set_vector(e, .Velocity, low_velocity)?
 }
 
@@ -195,54 +187,34 @@ priv fn Server.climb(mut sv: Server, e: qcvm.Entity, from: vec.Vec3, v: vec.Vec3
     sv.vm.set_vector(e, .Velocity, ahead)?
     let contact = sv.slide(e, dt.to_f32())?
     let is_scraping = contact.wall
-    if (contact.floor || contact.wall) && is_same_spot(from, sv.vm.vector(e, .Origin)?) {
+    if (contact.floor || contact.wall) && movement.is_same_spot(from, sv.vm.vector(e, .Origin)?) {
         let shoved = sv.shove(e, ahead)?
         if shoved is .None { sv.vm.set_vector(e, .Velocity, vec.ZERO)? }
         is_scraping = shoved ?? false
     }
     if contact.wall_normal is .None { contact.wall_normal = below }
-    if is_scraping && contact.wall_normal is .Some(wall) { sv.scrape(e, wall)? }
+    if is_scraping && contact.wall_normal is .Some(wall) {
+        let view = vec.Axes.from_angles(sv.vm.vector(e, .VAngle)?)
+        sv.vm.set_vector(e, .Velocity, movement.scrape(sv.vm.vector(e, .Velocity)?, wall, view.forward))?
+    }
 }
 
 /// Frees a player who presses on and gets nowhere, such as in a corner that's only a unit deep. A little to one side
 /// the same move may get them somewhere, and then it returns whether they ran into a wall there. `v` is how they want
-/// to go.
-///
-/// This is the engine's `SV_TryUnstick`. That wants them to get 4 units further along x or y. Whoever stands still and
-/// presses at an angle has no speed for that at 72 frames a second, so here less is enough too, as long as it's the
-/// way that they press and not the shove's doing.
+/// to go. This is the engine's `SV_TryUnstick`.
 priv fn Server.shove(mut sv: Server, e: qcvm.Entity, v: vec.Vec3) -> Option<bool>
     needs { qcvm.Console } fails { qcvm.Fault.Kind }
 {
     let pinned = sv.vm.vector(e, .Origin)?
     let ahead = v.normalized()
-    for (x, y) in SHOVES {
+    for (x, y) in movement.SHOVES {
         let _ = sv.move_by(e, vec.vec3(x, y, 0.0))?
-        let shoved = sv.vm.vector(e, .Origin)?.sub(pinned).dot(ahead)
+        let shoved = sv.vm.vector(e, .Origin)?.sub(pinned)
         sv.vm.set_vector(e, .Velocity, v)?
-        let contact = sv.slide(e, 0.1)?
+        let contact = sv.slide(e, movement.SHOVE_TIME)?
         let by = sv.vm.vector(e, .Origin)?.sub(pinned)
-        if by.x.abs() > AWAY || by.y.abs() > AWAY || by.dot(ahead) - std.f32.max(shoved, 0.0) > FREED {
-            return .Some(contact.wall)
-        }
+        if movement.is_freed(by, shoved, ahead) { return .Some(contact.wall) }
         sv.vm.set_vector(e, .Origin, pinned)?
     }
     .None
-}
-
-/// Which ways to shove somebody, and how far they have to get then: that far along x or y, or further ahead than the
-/// shove took them.
-priv const SHOVES: [(f32, f32); 8] = [
-    (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0), (0.0, -2.0), (2.0, 2.0), (-2.0, 2.0), (2.0, -2.0), (-2.0, -2.0)
-]
-priv const AWAY: f32 = 4.0
-priv const FREED: f32 = 1.0
-
-/// Slows a player who runs along a wall while looking at it.
-priv fn Server.scrape(mut sv: Server, e: qcvm.Entity, normal: vec.Vec3) fails { qcvm.Fault.Kind } {
-    let d = normal.dot(vec.Axes.from_angles(sv.vm.vector(e, .VAngle)?).forward) + 0.5
-    if d >= 0.0 { return }
-    let v = sv.vm.vector(e, .Velocity)?
-    let along = v.sub(normal.scale(normal.dot(v)))
-    sv.vm.set_vector(e, .Velocity, vec.vec3(along.x * (1.0 + d), along.y * (1.0 + d), v.z))?
 }

@@ -37,7 +37,13 @@ We let players run, turn, jump and swim at random through 12 levels on FTEQW's s
 
 `Classic` has what such a server decides besides. That includes whether the player floats, passes through walls, crouches or is quick, as in Hexen II.
 
-[netclient](../netclient/README.md#moving-at-once) works out a player's moves with it. The server itself doesn't need it: its own physics is in [qcserver](../qcserver/README.md), and the tests compare the two.
+[netclient](../netclient/README.md#moving-at-once) works out a player's moves with it. The server moves everything in a game, with each entity's fields and the program's functions in between, so its physics is its own, in [qcserver](../qcserver/README.md). The arithmetic is the same, though, and both have it from here:
+
+- **`Pace`** is how a player speeds up and slows down on the ground, in the air and in water.
+- **`clip`, `way_past` and `scrape`** are what's left of a speed after one wall, several, and along a wall that's too high to step onto.
+- **`SHOVES`** are where a player who's stuck in a wall is pushed.
+
+The sums are in the order of id's code, so the server comes to the same bits as id's. The tests compare the two sides as well.
 
 ## Differences
 

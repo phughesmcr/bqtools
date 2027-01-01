@@ -91,28 +91,22 @@ pub fn Server.told_input(sv: Server) -> Input {
 /// The kick of a shot wears off, by ten degrees each second.
 fn Server.fade_kick(mut sv: Server, e: qcvm.Entity, dt: f64) fails { qcvm.Fault.Kind } {
     let (way, size) = sv.vm.vector(e, .Punchangle)?.to_direction_and_length()
-    sv.vm.set_vector(e, .Punchangle, way.scale(or_still((size.to_f64() - 10.0 * dt).to_f32())))?
+    let left = (size.to_f64() - 10.0 * dt).to_f32()
+    sv.vm.set_vector(e, .Punchangle, way.scale(if left < 0.0 { 0.0 } else { left }))?
 }
 
 /// Turns what others see of the player: it leans into turns, and looks a third of the way up or down. The kick of a
 /// shot shows too.
 fn Server.turn_body(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
     let angles = sv.vm.vector(e, .Angles)?
-    angles.z = sv.shell.rules.lean(angles, sv.vm.vector(e, .Velocity)?) * 4.0
+    let Rules { roll_angle, roll_speed, .. } = sv.shell.rules
+    angles.z = movement.lean(angles, sv.vm.vector(e, .Velocity)?, roll_angle, roll_speed) * 4.0
     if sv.vm.float(e, .Fixangle)? == 0.0 {
         let view = sv.vm.vector(e, .VAngle)?.add(sv.vm.vector(e, .Punchangle)?)
         angles.x = -view.x / 3.0
         angles.y = view.y
     }
     sv.vm.set_vector(e, .Angles, angles)?
-}
-
-/// How far a player leans into a sideways move. This is the engine's `V_CalcRoll`.
-priv fn Rules.lean(rules: Rules, angles: vec.Vec3, velocity: vec.Vec3) -> f32 {
-    let side = velocity.dot(vec.Axes.from_angles(angles).right)
-    let Rules { roll_angle: most, roll_speed: speed, .. } = rules
-    let lean = if side.abs() < speed { side.abs() * most / speed } else { most }
-    if side < 0.0 { -lean } else { lean }
 }
 
 /// Climbs out of water onto a ledge, for as long as `teleport_time` says.
@@ -128,27 +122,20 @@ priv fn Server.jump_ashore(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Ki
 // In what follows, `wish` is how fast the player wants to go forward, sideways and up.
 
 priv fn Server.steer_swim(mut sv: Server, e: qcvm.Entity, wish: vec.Vec3, dt: f64) fails { qcvm.Fault.Kind } {
-    let view = vec.Axes.from_angles(sv.vm.vector(e, .VAngle)?)
-    let to = view.forward.scale(wish.x).add(view.right.scale(wish.y))
-    // Without a stroke the player sinks.
-    if wish.is_zero() { to.z -= 60.0 } else { to.z += wish.z }
-    let (capped, asked) = sv.capped(e, to, to.length())?
-    sv.glide(e, capped, (asked.to_f64() * sv.swim_share(e)?.to_f64()).to_f32(), dt)?
+    let to = movement.stroke(vec.Axes.from_angles(sv.vm.vector(e, .VAngle)?), wish)
+    sv.glide(e, to, sv.swim_share(e)?, dt)?
 }
 
-/// Speeds somebody in water up to `speed` in the direction of `to`, which slows whoever stops.
-fn Server.glide(mut sv: Server, e: qcvm.Entity, to: vec.Vec3, speed: f32, dt: f64) fails { qcvm.Fault.Kind } {
-    let v = sv.vm.vector(e, .Velocity)?
-    let now = v.length()
-    let slowed: f32 = 0.0
-    if now != 0.0 {
-        slowed = or_still((now.to_f64() - dt * now.to_f64() * sv.shell.rules.friction.to_f64()).to_f32())
-        v = v.scale(slowed / now)
-    }
-    let room = speed - slowed
-    let gain = sv.shell.rules.gain(speed, dt)
-    if room > 0.0 { v = v.add(to.to_direction_and_length().0.scale(smaller(gain, room))) }
-    sv.vm.set_vector(e, .Velocity, v)?
+/// Moves somebody in water along `to`, for which `share` is a part of walking.
+fn Server.glide(mut sv: Server, e: qcvm.Entity, to: vec.Vec3, share: f32, dt: f64) fails { qcvm.Fault.Kind } {
+    let (way, speed) = movement.capped(to, sv.top_speed(e)?)
+    sv.vm.set_vector(e, .Velocity, sv.pace(dt).glide(sv.vm.vector(e, .Velocity)?, way, speed * share))?
+}
+
+/// How fast players get quicker and slower in a frame of `dt` seconds.
+priv fn Server.pace(sv: Server, dt: f64) -> movement.Pace {
+    let Rules { accelerate, friction, stop_speed, .. } = sv.shell.rules
+    movement.Pace { accelerate, friction, stop_speed, seconds: dt }
 }
 
 /// Walking, and the little that can be done in the air. Someone who goes through walls is here too, and has
@@ -161,24 +148,13 @@ priv fn Server.steer_walk(mut sv: Server, e: qcvm.Entity, wish: vec.Vec3, dt: f6
     let to = body.forward.scale(ahead).add(body.right.scale(wish.y))
     let kind = sv.vm.move_type(e)?
     to.z = if kind == .Walk { 0.0 } else { wish.z }
-    let (way, asked) = to.to_direction_and_length()
-    let (capped, speed) = sv.capped(e, to, asked)?
-    if kind == .Noclip { return sv.vm.set_vector(e, .Velocity, capped)? }
+    let (way, speed) = movement.capped(to, sv.top_speed(e)?)
+    if kind == .Noclip { return sv.vm.set_vector(e, .Velocity, way)? }
 
     let is_grounded = sv.vm.has_flag(e, qcvm.FL_ONGROUND)?
     let v = sv.vm.vector(e, .Velocity)?
     if is_grounded { v = sv.with_friction(e, v, dt)? }
-    let wanted = if is_grounded { speed } else { smaller(speed, 30.0) }
-    sv.vm.set_vector(e, .Velocity, accelerated(v, way, wanted, sv.shell.rules.gain(speed, dt)))?
-}
-
-/// How much faster someone who wants to go at `speed` can get in `dt` seconds.
-priv fn Rules.gain(rules: Rules, speed: f32, dt: f64) -> f32 { ((rules.accelerate * speed).to_f64() * dt).to_f32() }
-
-/// Limits a move of `speed` to what the player can do.
-fn Server.capped(sv: Server, e: qcvm.Entity, to: vec.Vec3, speed: f32) -> (vec.Vec3, f32) fails { qcvm.Fault.Kind } {
-    let most = sv.top_speed(e)?
-    if speed > most { (to.scale(most / speed), most) } else { (to, speed) }
+    sv.vm.set_vector(e, .Velocity, sv.pace(dt).walk(v, to, speed, is_grounded))?
 }
 
 /// How fast player `e` can go, which its `maxspeed` can say. In QuakeWorld 0 holds the player where they are.
@@ -187,31 +163,13 @@ fn Server.top_speed(sv: Server, e: qcvm.Entity) -> f32 fails { qcvm.Fault.Kind }
     if own > 0.0 || sv.is_for_quakeworld && sv.vm.has_field(.Maxspeed) { own } else { sv.shell.rules.max_speed }
 }
 
-/// Speeds `v` up along `way` by at most `gain`, until it goes that way at `speed`. It looks only at the part along
-/// `way`, and that is how players gain speed by turning in the air.
-priv fn accelerated(v: vec.Vec3, way: vec.Vec3, speed: f32, gain: f32) -> vec.Vec3 {
-    let room = speed - v.dot(way)
-    if room > 0.0 { v.add(way.scale(smaller(gain, room))) } else { v }
-}
-
 /// Slows `v` as the ground does, which is stronger at an edge.
 priv fn Server.with_friction(sv: Server, e: qcvm.Entity, v: vec.Vec3, dt: f64) -> vec.Vec3 fails { qcvm.Fault.Kind } {
-    let speed = (v.x * v.x + v.y * v.y).to_f64().sqrt().to_f32()
-    if speed == 0.0 { return v }
-    // Is there floor a little way ahead?
-    let origin = sv.vm.vector(e, .Origin)?
-    let ahead =
-        vec.vec3(origin.x + v.x / speed * 16.0, origin.y + v.y / speed * 16.0, origin.z + sv.vm.vector(e, .Mins)?.z)
-    let t = sv.trace(collide.Course { start: ahead, end: vec.Vec3 { z: ahead.z - 34.0, ..ahead } }, .Brushes, e)?
-    let edge = if t.path.fraction == 1.0 { sv.shell.rules.edge_friction } else { 1.0 }
-    let friction = sv.shell.rules.friction * edge * sv.hold_of_ground(e)?
-    let slow = sv.shell.rules.stop_speed
-    let control = if speed < slow { slow } else { speed }
-    let left = or_still((speed.to_f64() - dt * control.to_f64() * friction.to_f64()).to_f32())
-    v.scale(left / speed)
+    let feet = sv.vm.vector(e, .Origin)?
+    feet.z += sv.vm.vector(e, .Mins)?.z
+    let .Some((start, end)) = movement.ground_ahead(feet, v) else { return v }
+    let t = sv.trace(collide.Course { start, end }, .Brushes, e)?
+    let Rules { friction, edge_friction, .. } = sv.shell.rules
+    let edge = if t.path.fraction == 1.0 { edge_friction } else { 1.0 }
+    movement.Pace { friction: friction * edge * sv.hold_of_ground(e)?, ..sv.pace(dt) }.rub(v)
 }
-
-/// As in id's C, a speed that isn't a number stays that here and below, and `std.f32.min` would drop it.
-priv fn smaller(a: f32, b: f32) -> f32 { if a > b { b } else { a } }
-
-priv fn or_still(speed: f32) -> f32 { if speed < 0.0 { 0.0 } else { speed } }
