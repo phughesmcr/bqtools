@@ -82,7 +82,8 @@ function Expect([bool] $is, [string] $what) {
 
 $wrong = @()
 $said = Join-Path $Pictures "said.txt"
-$game = Start-Process (Join-Path $Folder "bqplay.exe") (Join-Path $Folder "horde/maps/start.bsp"), "+vid_renderer", "gl" -PassThru `
+$level = Join-Path $Folder "horde/maps/start.bsp"
+$game = Start-Process (Join-Path $Folder "bqplay.exe") $level, "-condebug", "+vid_renderer", "gl" -PassThru `
     -RedirectStandardError $said
 foreach ($i in 1..60) {
     Start-Sleep 1
@@ -143,7 +144,9 @@ if ($game) {
     Stop-Process $game
 }
 
-$words = Get-Content $said
+Get-Content $said
+# Only the log has what the console says.
+$words = Get-Content "$env:LOCALAPPDATA/bqtools/qconsole.log"
 $words
-Expect ([bool] ($words -match "draws the level")) "it says what draws the level"
+Expect ([bool] ($words -match "draws the level(:|, as)")) "it says what draws the level"
 if ($wrong) { throw "It isn't so that $($wrong -join ', or that ')" }
