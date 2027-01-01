@@ -16,6 +16,7 @@ It writes `room.bsp` beside the map. That can be played already, but until `bqvi
 $ ./bqbsp room.map
 room.map:131: no WAD has the texture `door02`
 room.map:190: this brush has no inside, so it's left out
+room.map:204: ignored `_minligth`: did you mean `_minlight`?
 room.map: 14 entities, 52 brushes, 316 sides, 9 textures
   func_detail: 2 entities, 8 brushes
   func_door: 1 entity, 2 brushes
@@ -24,6 +25,8 @@ room.map: 14 entities, 52 brushes, 316 sides, 9 textures
 $ ./bqbsp broken.map
 broken.map:212: expected a number, found `x`
 ```
+
+A key that starts with `_` gets such a warning if it's a letter or two from one that the tools know. Mods have keys of their own, so nothing is said of any other.
 
 ## Options
 
