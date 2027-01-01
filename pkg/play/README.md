@@ -40,6 +40,13 @@ A time is any clock in seconds that only goes forward. Nothing here reads one, s
 - **A window that isn't in front** says so with `s.look_after(false)`, and the game waits.
 - **At the end**, `s.finish(mut network, now)` says goodbye to the server, and keeps what the player recorded and changed.
 
+## What a session is made of
+
+- **`Session.round`** is the game and its players, wherever it runs, without a picture or a sound. What needs no more than that takes a `Round`, so a script or a test can go without the rest. What belongs together there is in a part of its own: [a game elsewhere](together/elsewhere.blood), [who sits where](together/seats.blood), [the way to the next level](session/trip.blood), [saves](session/autosave.blood), [recordings](commands/recordings.blood), [the language](start/language.blood) and [how the game began](commands/start.blood).
+- **`Session.camera`** is what the player sees and hears of it.
+- **`Session.covers`** is what lies over that: the console, the chat and the [menu](../menu/README.md).
+- **`Session.lobby`** is a [lobby](../lobby/README.md): guests, the search for games, and passwords. [guests.blood](together/guests.blood) is where the two meet.
+
 ## How a game starts
 
 `Session.open` finds Quake with [installs](../installs/README.md), or takes the folder that the player named. Without a level to start on, an app with a menu shows that over the game's title, and any other goes to the level `start`. `s.round.has_level()` says whether there's one. Without any Quake, the menu says what to do.
