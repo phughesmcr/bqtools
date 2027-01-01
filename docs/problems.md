@@ -8,7 +8,7 @@ What to do when a program doesn't start, a game doesn't run or a level looks odd
 
 ### "there's no Quake or Hexen II here that I can find"
 
-Quake's files aren't part of bqtools. Name the folder that has `id1` in it: `./bqplay -basedir DIR`. [Where the files go](playing/start.md#where-the-files-go) lists where the programs look by themselves, and where to get a free game.
+Quake's files aren't part of bqtools. Name the folder that has `id1` in it: [`bqplay`](install.md#start-the-game-with-a-command) `-basedir DIR`. [Where the files go](playing/start.md#where-the-files-go) lists where the programs look by themselves, and where to get a free game.
 
 ### macOS doesn't open the app
 

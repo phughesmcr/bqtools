@@ -23,7 +23,7 @@ An agent, a script or a test plays with [bqagent](../reference/bqagent.md), by l
 ./bqplay mine/new.bsp                         # a level from anywhere
 ```
 
-[The command line](../reference/command-line.md) takes more than this. Escape opens the menu, and `?` lists [the keys](controls.md#keys).
+With the download, [`bqplay` is in another folder](../install.md#start-the-game-with-a-command). [The command line](../reference/command-line.md) takes more than this. Escape opens the menu, and `?` lists [the keys](controls.md#keys).
 
 ## Where the files go
 

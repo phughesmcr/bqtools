@@ -2,7 +2,7 @@
 
 # Make your first level
 
-How to turn a map from an editor into a level, play it, and find a hole in it. It takes [the tools](../install.md) and [the repository](https://github.com/phughesmcr/bqtools), whose `examples/horde/arena.map` is the map here. Quake isn't needed.
+How to turn a map from an editor into a level, play it, and find a hole in it. It takes [the tools and the game](../install.md), and [the repository](https://github.com/phughesmcr/bqtools), whose `examples/horde/arena.map` is the map here. Quake isn't needed. The commands begin with `./`, as if the programs were in the folder that you're in. [Get the programs](../install.md#start-the-game-with-a-command) says what to write if they aren't.
 
 ## 1. The map
 
@@ -12,12 +12,15 @@ An editor such as [TrenchBroom](https://trenchbroom.github.io) saves a text file
 cp examples/horde/arena.map .
 ```
 
-It's a yard with a ledge, a few pillars and sky above. Its textures come from a WAD, `horde.wad`, that has to lie beside it. A program in the repository draws them as PNGs, and `bqpack` puts those together:
+It's a yard with a ledge, a few pillars and sky above. Its textures come from a WAD, `horde.wad`, that has to lie beside it. The game's download has that in its folder `horde`, from 0.1.6 on:
 
-```bash
-blood run forge.main -- examples/forge/castings examples/forge/recordings art
-./bqpack make horde.wad art/wad
-```
+| | |
+|---|---|
+| macOS | `/Applications/bqtools.app/Contents/Resources/horde/horde.wad` |
+| Linux | `~/.local/share/bqtools/games/horde/horde.wad` |
+| Windows | `horde\horde.wad`, beside `bqplay.exe` |
+
+Copy it to where `arena.map` is. If you [build the programs yourself](../building.md), `sh examples/horde/make.sh` makes the folder. Without the WAD all goes on as well, but the walls are chequered.
 
 ## 2. The three tools
 
@@ -39,14 +42,14 @@ arena.map: 25 entities, 37 brushes, 238 sides, 8 textures
 If a line says that a WAD or a texture is missing, those walls will be chequered. [Textures](textures.md) says how to make your own. For a map with Quake's textures, which belong to id, `bqpack` takes them out of the levels of a game that you have, and `--wad` names the result:
 
 ```bash
-./bqpack make id.wad ~/.quake/id1/pak1.pak 'maps/*.bsp'
+./bqpack make id.wad ~/quake/id1/pak1.pak 'maps/*.bsp'
 ./bqbsp mymap.map --wad id.wad
 ```
 
 ## 3. Play it
 
 ```bash
-./bqplay arena.bsp                          # with Quake
+./bqplay arena.bsp -basedir ~/quake         # with Quake, if that's its folder
 ./bqplay arena.bsp --live examples/horde    # without, with the code of horde
 ```
 
@@ -75,9 +78,9 @@ TrenchBroom can [run the tools and start the game](trenchbroom.md) by itself.
 Engines look for levels in the folder `maps` of the game or of a mod, and `map arena` in the console starts it from there. `arena.lit` has the colours of the light, so it goes along:
 
 ```bash
-mkdir -p ~/.quake/arena/maps
-cp arena.bsp arena.lit ~/.quake/arena/maps
-./bqplay -game arena +map arena
+mkdir -p ~/quake/arena/maps
+cp arena.bsp arena.lit ~/quake/arena/maps
+./bqplay -basedir ~/quake -game arena +map arena
 ```
 
 [Make your first mod](../modding/first-mod.md) goes on from here: with textures of your own, game code, and an archive for players.

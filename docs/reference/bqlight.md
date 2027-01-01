@@ -59,10 +59,10 @@ They can be in a PAK. Without them, walls are grey, but in Quake, whose colours 
 
 ## What it says
 
-It names each key that it doesn't know once:
+It names each key of ericw-tools' `light` that [does nothing here](../mapping/from-ericw-tools.md#keys-that-do-nothing), once. It says nothing of a key that neither of them knows, as that may be the mod's own or a slip:
 
 ```text
-bqlight: ignored `_surflight_atten`, which 1 entity has
+bqlight: ignored `_lightmap_scale`, which 1 entity has
 ```
 
 ## Compare two levels

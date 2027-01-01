@@ -6,7 +6,7 @@ How to compile with bqcc a mod that's written for `fteqcc`: what stays the same,
 
 ## What stays the same
 
-bqcc compiles as `fteqcc` does unless you ask for something else. So a mod's `progs.src`, its `#pragma` lines, the flags of `-F` and the codes of `-W` stay as they are. `bqcc -g` writes the `.lno` file for debuggers.
+bqcc compiles as `fteqcc` does unless you ask for something else. So a mod's `progs.src`, its `#pragma` lines, the codes of `-W` and [most flags](#if-a-mod-doesnt-compile) of `-F` stay as they are. `bqcc -g` writes the `.lno` file for debuggers.
 
 Quake's own code, both mission packs, *Capture the Flag*, *Dimension of the Machine*, `mg3` and [Copper](http://www.lunaran.com/copper/) 1.30 compile without options. In play they do the same as when `fteqcc` compiles them, but for one thing: `fteqcc` passes nothing for a parameter whose default is a name such as `FALSE`. bqcc passes the value.
 
@@ -35,7 +35,9 @@ It doesn't take these:
 - `asm { … }`, `alloca` and `entnum`, and `randomv` in a program for `id`.
 - `#message`, `#datafile`, `#merge`, `#package`, `#pragma defaultstatic`, `[[attributes]]`, `(*f)(x)`, and directives in what a macro stands for.
 - `u8""` and `Q""` strings, `_length`, `<=>`, `[2] = 5` in a list of values, names with letters beyond ASCII, and the types `long`, `short` and `char`. `__int64` is there.
-- The options `-E`, `-K` and `-v`, and the flags `assumeint`, `typeexplicit` and `msvcstyle`.
+- The options `-E`, `-K` and `-v`.
+- These flags of `-F`, as the program would be another one: `acc`, `asm`, `assumedouble`, `assumeint`, `attributes`, `auto`, `brokenarray`, `caseinsens`, `char`, `cpriority`, `double`, `hashonly`, `ILP32`, `long`, `macroinstrings`, `nullemptystr`, `parms`, `qccx`, `register`, `rootconstructor`, `short`, `ssp`, `using`, `utf8` and `volatile`.
+- Flags that change what `fteqcc` prints, checks or writes beside the program, such as `verbose`, `typeexplicit`, `msvcstyle` and `dumpfields`. On the command line, `bqcc` refuses those too. Leave them out of a script. In a `#pragma flag` they can stay.
 
 These it doesn't do:
 
@@ -60,7 +62,7 @@ And here `fteqcc` makes something else of a program than it says:
 
 ## Check that nothing changed
 
-This plays every level of a PAK with both programs, and says where they first differ:
+This plays every level of a PAK with both programs, once alone and once with a player who roams and shoots, and says where they first differ:
 
 ```bash
 ./bqserver compare old.dat new.dat id1/pak1.pak

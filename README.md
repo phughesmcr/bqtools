@@ -57,7 +57,7 @@ Quake's own files aren't included. bqplay finds them where Steam, GOG or Epic pu
 ./bqplay -basedir lite     # LibreQuake
 ```
 
-→ [Start playing](docs/playing/start.md)
+→ [Start playing](docs/playing/start.md), and [where `bqplay` is](docs/install.md#start-the-game-with-a-command) if you downloaded it
 
 ## Let an agent play
 
@@ -88,13 +88,15 @@ Then ask it to play. With `--with-others` it can join a game that you host in bq
 
 ## Make a mod
 
-**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
+**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or runs every level without a player and names the faults:
 
 ```bash
 ./bqcc mymod/progs.src -o progs.dat           # QuakeC
 ./bqcc examples/horde/*.blood -o progs.dat    # or a game in Blood
 ./bqserver check progs.dat id1/pak0.pak
 ```
+
+`bqcc --engines` [says where your mod runs](docs/reference/bqcvm.md#which-engines-have-it): what FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools lack of what it calls. After a change, `bqserver compare` plays every level with the old program and the new one, and [names the first thing that differs](docs/modding/testing.md#do-two-programs-play-the-same).
 
 → [Make your first mod](docs/modding/first-mod.md) goes from pictures and a map to an archive for players. [Move from fteqcc](docs/modding/from-fteqcc.md) is for mods that you have.
 
@@ -109,7 +111,9 @@ Then ask it to play. With `--with-others` it can join a game that you host in bq
 ./bqplay arena.bsp --live examples/horde
 ```
 
-The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) makes those too. **bqlevel** looks for mistakes in a finished level, and **bqpack** makes WADs from pictures.
+The last line plays it. It needs no Quake, as `--live` compiles the game's code. The walls are chequered, since the map has no textures beside it: [the guide](docs/mapping/first-level.md) has those too. **bqlevel** looks for mistakes in a finished level, `bqvis check` for [places that it hides by mistake](docs/reference/bqvis.md#check-a-level), and **bqpack** makes WADs from pictures.
+
+They're quick: on an M4 Pro, 55 maps of LibreQuake take `bqbsp` 4.4 seconds and ericw's `qbsp` 64. [The times of all three](docs/mapping/from-ericw-tools.md) are beside those of ericw-tools.
 
 → [Make your first level](docs/mapping/first-level.md), and [If you know ericw-tools](docs/mapping/from-ericw-tools.md)
 

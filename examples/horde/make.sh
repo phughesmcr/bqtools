@@ -42,4 +42,6 @@ cp -R "$work/art/progs" "$work/art/sound" "$work/art/textures" "$work/art/gfx" "
 # The reliefs need to know where the light comes from, which is in the .lux. The grid lights what moves.
 "$work/bqlight" "$work/start.bsp" --extra --lux --light-grid
 cp "$work/start.bsp" "$work/start.lit" "$work/start.lux" "$game/maps/"
+# For those who build levels of their own. A page would only take longer to load with it.
+[ -n "$weight" ] || cp "$work/horde.wad" "$game/"
 echo "made $game, for: bqplay"

@@ -12,6 +12,8 @@ Which program takes the place of which, what becomes of the options in your scri
 | `bspinfo`, `bsputil` | [`bqlevel`](../reference/bqlevel.md) |
 | `maputil` | [`bqbsp --convert`](../reference/bqbsp.md#a-map-in-another-format) |
 
+They take less time. On all 12 cores of an M4 Pro, [55 maps of LibreQuake](../../pkg/mapc/README.md#the-level) went through `bqbsp` in 4.4 seconds and through `qbsp` in 64. `bqvis` had [the largest level that we tried](../../pkg/vis/README.md#how-long-it-takes), `mge5m1`, in 50 seconds, and `vis` in an hour. `bqlight` took [between a sixth and a half](../developing/light-compared.md#time) of the time of `light`.
+
 Your maps need no change: the classes, the textures with a meaning and the keys are the same, but for [a few](#keys-that-do-nothing).
 
 ## Options
@@ -80,4 +82,4 @@ These keys of `light` do nothing here, and `bqlight` names them. We searched the
 - [Light](../../pkg/light/README.md#differences): light that walls throw back comes from what each place sees, and dark corners have no grain. [A comparison](../developing/light-compared.md) has the figures.
 - **Water, slime and lava have no light**, unless `--lit-liquids` or [a `_litwater`](brushes.md) asks for it, because older engines show them as bright as ever. ericw-tools 2.0 lights them by default.
 - **Levels for Quake II are darker**, as from the game's own tool: `base1` has a mean of 53 out of 255, and 67 from ericw-tools. `-anglescale 0.5`, or an `_anglescale` of 0.5 in the world, makes lamps as bright as there. Faces that shine stay darker.
-- [What can be seen](../../pkg/vis/README.md#differences): fewer places see each other by mistake, and a level without a `.prt` file works too.
+- [What can be seen](../../pkg/vis/README.md#differences): fewer places see each other by mistake, and a level without a `.prt` file works too. `bqvis check` looks for [places that a level hides by mistake](../reference/bqvis.md#check-a-level), also in levels from other tools.

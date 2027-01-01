@@ -21,6 +21,8 @@ How to look for faults on every level, play one by a script, check that a mod do
 
 This runs every level in the PAK, each for 10 seconds, on all cores. It names the levels that had faults, and then ends with exit status 1. A number after the PAK is another length in seconds.
 
+There's no player in these levels. So it finds what goes wrong when a level starts and while its monsters stand about, and nothing that takes a shot, a touch or a button. For those there are the next two ways, and [`compare`](#do-two-programs-play-the-same) with the same program twice, which has a player who roams and shoots.
+
 ## Check that it does what it should
 
 ```bash
@@ -101,6 +103,7 @@ The programs may differ in everything else, such as their own globals and fields
 
 ## Go on
 
+- [Have GitHub run these tests](testing-on-github.md) each time you push.
 - [Stop in a function](../reference/bqcvm.md#stop-in-a-function) with the debugger.
 - [Which engines have it](../reference/bqcvm.md#which-engines-have-it): what other engines lack of what your mod calls.
 - [Find what's wrong with a level](../mapping/looking.md).

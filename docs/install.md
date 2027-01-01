@@ -48,6 +48,22 @@ sudo apt install libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfb
   libvulkan1 mesa-vulkan-drivers libegl1 libx11-6 libxi6 libxfixes3 libasound2t64 libasound2-plugins
 ```
 
+## Start the game with a command
+
+The guides start the game with `./bqplay`, as if you were in its folder. With the download it's here:
+
+| | |
+|---|---|
+| macOS | `/Applications/bqtools.app/Contents/MacOS/bqplay`, if the app is in `Applications` |
+| Linux | `~/.local/bin/bqplay`. On most systems `bqplay` is enough, after you've logged in again |
+| Windows | `.\bqplay.exe`, in the folder of the game |
+
+On a Mac, this line in `~/.zshrc` makes it `bqplay` in each new window of the terminal:
+
+```bash
+alias bqplay=/Applications/bqtools.app/Contents/MacOS/bqplay
+```
+
 ## The tools
 
 Unpack the archive. The programs start from its folder, as in `./bqcc`, and that's how these pages write them. To call them from anywhere, put the folder into your `PATH`, and leave out the `./`.

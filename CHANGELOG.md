@@ -2,6 +2,20 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.6
+
+Not released yet.
+
+**For those who make things.**
+
+- [Test a mod on GitHub](docs/modding/testing-on-github.md): each time you push, GitHub compiles your mod, builds its level and plays a script in it. It needs no files of Quake's.
+- The game's download has `horde.wad`, the textures of Horde, for levels of your own. With it, [the first level](docs/mapping/first-level.md) needs only the downloads.
+
+**Pages.**
+
+- The [comparison of five engines](docs/reference/engines.md) is up to date. A test now holds our settings, their defaults and our commands against the program.
+- The guides say [where `bqplay` is](docs/install.md#start-the-game-with-a-command) if you downloaded it, and `from-fteqcc.md` names all flags that `bqcc` doesn't take.
+
 ## 0.1.5
 
 Quake moves as it does on id's own server, all of Hexen II is there to play, and `bqcc` says which engines your mod runs on. The game also comes for Windows, as an experiment.

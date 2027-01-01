@@ -12,7 +12,7 @@ The parts are in [examples/hop](../../examples/hop/):
 | [hop.map](../../examples/hop/hop.map) | The room, for [TrenchBroom](https://trenchbroom.github.io) or another editor |
 | [hop.qc](../../examples/hop/hop.qc) | What the pad does, in QuakeC |
 
-You need Quake, or a game that takes its place, such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake). Here it's in `~/quake`, with a folder `id1` in it. You also need [the tools](../install.md), the game itself and [the repository](https://github.com/phughesmcr/bqtools). From its root, copy the mod to where you want to work on it:
+You need Quake, or a game that takes its place, such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake). Here it's in `~/quake`, with a folder `id1` in it. You also need [the tools and the game](../install.md), and [the repository](https://github.com/phughesmcr/bqtools). The commands begin with `./`, as if the programs were in the folder that you're in. [Get the programs](../install.md#start-the-game-with-a-command) says what to write if they aren't. From the root of the repository, copy the mod to where you want to work on it:
 
 ```bash
 cp -R examples/hop ~/hop
@@ -86,4 +86,4 @@ Id's code is under the GPL, so players have a right to your mod's QuakeC too: pu
 - [Change the code while the game runs](live.md), and [an explosion while you play](effects.md).
 - [Make your first level](../mapping/first-level.md) has more about maps, [Brushes](../mapping/brushes.md) what a texture and a class do to a brush, and [Lamps](../mapping/lamps.md) what a lamp can do.
 - [A mod in Blood](in-blood.md) has its code in Blood instead of QuakeC.
-- [Test a mod without a screen](testing.md) plays its levels by a script.
+- [Test a mod without a screen](testing.md) plays its levels by a script, and [GitHub can do that](testing-on-github.md) each time you push. This mod's script is [hop.txt](../../examples/hop/hop.txt).

@@ -4,7 +4,7 @@
 
 A text file says what a mod's explosions, smoke and sparks look like. bqplay shows a change to it with the next explosion, a moment after you save it. The game goes on meanwhile, and you need no pictures and no code.
 
-You need [the game](../install.md) and Quake, or a game that takes its place, such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake). Here it's in `~/quake`, with a folder `id1` in it.
+You need [the game](../install.md) and Quake, or a game that takes its place, such as [LibreQuake](https://github.com/lavenderdotpet/LibreQuake). Here it's in `~/quake`, with a folder `id1` in it, and [`./bqplay`](../install.md#start-the-game-with-a-command) is the game.
 
 ## 1. The file
 
