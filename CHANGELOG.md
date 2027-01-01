@@ -20,6 +20,8 @@ What each version brings, for those who use it. The text of a version is also th
 - We then went through what else Hexen II's monsters and weapons ask the engine, with the source of [Hammer of Thyrion](https://github.com/sezero/uhexen2) beside ours. Hydras follow you along the surface of the water, where they got stuck. The mission pack's pentacles crawl, where they flew. Wind doesn't throw monsters into the air, and fish don't drop out of the water. A grenade thrown with your back to a wall waits for its time. Doors that turn push you out of the way before they crush you.
 - When two things are in the same place, the one that Quake would pick is hit or touched first. Monsters that stand as far from you along one axis as along the other turn as in Quake, and `sv_aim 0.93` aims as high as it does there.
 - Hexen II plays the tracks of its CD if you have them, and no longer its MIDI music. On a Mac with both, **Options**, **Sound**, **Music from** chooses, or `bgmtype`.
+- Music in FLAC files can have 32 bits a sample. Blood's own decoder reads them now, in less than half the time for the usual ones.
+- Where a level has its light only in the extra lump `RGBLIGHTING`, a mod that asks how bright a place is gets that. It got full brightness.
 - A server can give you short commands of its own, and open pages of a mod's menu. It still can't touch your keys, settings or files.
 - The names that a mod's menu gives its pages work from the start, and a mod's screen is laid out for your window from the first picture.
 - Busy levels run faster. A door, lift or train asks who is near and no longer goes through everything in the level, so the busiest one of Brutalist Jam 3 that we measured takes a quarter of the time. Big fights in Arcane Dimensions take about half, as it's quicker to say which wall is nearest. All else stays the same: we compared every field of every thing in 472 levels.
@@ -49,6 +51,9 @@ What each version brings, for those who use it. The text of a version is also th
 **For those who build it.**
 
 - bqtools is written for Blood 0.0.29 now.
+- `bqagent` knows which doors and lifts of Hexen II's levels are there for its class and skill, and that a door can have its way in `angles`.
+- `bqlevel check` finds faces without their light also in levels that have it only in an extra lump.
+- The server and a player's prediction have [one copy](pkg/movement/README.md) of how a player speeds up, slows down and slides along walls.
 - For games in Blood, `qc.Attenuation.None` is `qc.Attenuation.Everywhere`, which is what it does.
 
 ## 0.1.4
