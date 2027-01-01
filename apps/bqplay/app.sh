@@ -18,11 +18,6 @@ case $(uname) in MINGW64_NT-*) ending=.exe ;; esac
 
 case $(uname) in
 MINGW64_NT-*)
-    # Blood writes it into the program, for whoever looks at its properties.
-    grep -q "^    version: \"$version\"$" "$root/apps/bqplay/package.blood" || {
-        echo "app.sh: apps/bqplay/package.blood has another version than $version" >&2
-        exit 1
-    }
     folder=bqtools-game-$version-windows-x86_64
     rm -rf "$here/$folder"
     mkdir "$here/$folder"

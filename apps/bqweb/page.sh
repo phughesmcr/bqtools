@@ -17,12 +17,13 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Its programs stay there, as bqpack is needed here too.
+export HORDE_TOOLS="${HORDE_TOOLS:-$work}"
 sh "$root/examples/horde/make.sh" "$work/horde" light
-(cd "$root" && blood build bqpack.main -o "$work/bqpack")
 
 mkdir -p "$page/horde"
 # One small file loads faster than a hundred.
-"$work/bqpack" make "$page/horde/pak0.pk3" "$work/horde"
+"$HORDE_TOOLS/bqpack" make "$page/horde/pak0.pk3" "$work/horde"
 # A fifth smaller this way, and nearly as fast wherever a graphics card draws.
 (cd "$root" && blood build bqweb --emit cdylib --target wasm32-unknown-unknown --opt s --lto full -o "$page/bqweb.wasm")
 cp "$root/apps/bqweb/index.html" "$root/apps/bqweb/bqweb.js" "$root/apps/bqweb/card.js" "$root/apps/bqweb/touch.js" "$page/"
