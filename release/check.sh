@@ -36,6 +36,11 @@ says_version() {
     [ "$("$1" --version)" = "$(basename "$1" .exe) $version" ] || fail "$1 --version says something else"
 }
 
+# A new Windows doesn't have it, and then no program that wants it starts.
+needs_no_vcruntime() {
+    if grep -laiF vcruntime "$@"; then fail "$name wants Microsoft's VCRUNTIME140.dll"; fi
+}
+
 check_folder() {
     for paper in README.txt LICENSE COPYRIGHT NOTICES.txt; do
         [ -n "$(find "$1" -name $paper -size +0)" ] || fail "$name has no $paper"
@@ -85,6 +90,11 @@ for archive in bqtools-*"$version"*; do
         says_version "$work/$name/bqtools.app/Contents/MacOS/bqplay"
         has_horde "$work/$name/bqtools.app/Contents/Resources/horde"
         ;;
+    bqtools-game-*-windows-*)
+        says_version "$work/$name/$name/bqplay.exe"
+        needs_no_vcruntime "$work/$name/$name"/*.exe
+        has_horde "$work/$name/$name/horde"
+        ;;
     bqtools-game-*)
         says_version "$work/$name/bin/bqplay"
         has_horde "$work/$name/share/bqtools/games/horde"
@@ -92,8 +102,7 @@ for archive in bqtools-*"$version"*; do
     bqtools-cli-*)
         cli=$work/$name/$name
         for program in "$cli"/b*; do says_version "$program"; done
-        # A new Windows doesn't have it, and then none of them starts.
-        if [ $system = windows ] && grep -laiF vcruntime "$cli"/b*; then fail "$name wants Microsoft's VCRUNTIME140.dll"; fi
+        [ $system != windows ] || needs_no_vcruntime "$cli"/b*
         "$cli/bqcc" "$root/examples/hello/progs.src" -o "$work/hello.dat"
         "$cli/bqcvm" run "$work/hello.dat" main | grep -qx '6 \* 7 = 42' || fail "hello says something else"
         ;;

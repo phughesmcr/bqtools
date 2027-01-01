@@ -1,9 +1,9 @@
 #!/bin/sh
 # Puts into a folder what comes along with our programs: README.txt says what this is and where its source is, LICENSE
 # and COPYRIGHT are ours, and NOTICES.txt has those of everything that's linked in. `game-linux` is for bqplay on
-# Linux, which has more in it, and `cli-windows` for the programs on Windows, which are new there.
+# Linux, which has more in it, and the other two are for Windows, where we're new.
 #
-#     sh release/papers.sh FOLDER [game-linux | cli-windows]
+#     sh release/papers.sh FOLDER [game-linux | game-windows | cli-windows]
 set -eu
 
 to=$1
@@ -67,6 +67,20 @@ END
 
 This program as a whole is under version 3 of that licence, which is in GPL-3.txt, because
 two parts of wgpu-native are under the Apache licence, and that doesn't fit version 2.
+END
+    fi
+    if [ "$kind" = game-windows ]; then
+        cat << END
+
+Open bqplay.exe to play. It finds Quake where Steam, GOG and Epic put it, and without Quake
+there's a game of our own, Horde. Keep the folder horde beside it.
+
+On Windows the game is experimental. What it doesn't do there yet:
+
+  It draws with the processor, and not with the graphics card.
+  It plays no MIDI music, which Hexen II has.
+
+It isn't signed, so Windows warns you when you open it. "More info" has the way on.
 END
     fi
     if [ "$kind" = cli-windows ]; then

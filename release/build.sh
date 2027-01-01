@@ -7,7 +7,7 @@
 # `game` takes what docs/building.md lists, and `web` takes wasm-ld and zip. Then `sh release/check.sh` tries what came
 # out. `LTO=off` builds the game and the programs in less than half the time. They're slower then, so it's only for tests.
 #
-# On Windows it's only the programs, as the game lacks the mouse and sound there. It runs in Git's bash.
+# On Windows it runs in Git's bash, and makes no page.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,7 +25,7 @@ if [ "$system" = windows-x86_64 ]; then
     # Blood's programs want VCRUNTIME140.dll, which a new Windows doesn't have. The linker reads this before its own
     # words, so what's in that library goes into the programs. The rest of C's library is part of Windows.
     export LINK="libcmt.lib libvcruntime.lib -nodefaultlib:libucrt.lib"
-    [ $# -gt 0 ] || set -- cli
+    [ $# -gt 0 ] || set -- game cli
 fi
 # Not everybody has Perl's.
 command -v shasum > /dev/null || shasum() { shift 2 && sha256sum "$@"; }
@@ -34,14 +34,23 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$dist"
 
+# Git's bash has no zip, but the tar of Windows makes one.
+pack_for_windows() {
+    rm -f "$dist/$1.zip"
+    (cd "$work" && "$SYSTEMROOT/System32/tar.exe" -a -cf "$1.zip" "$1")
+    mv "$work/$1.zip" "$dist/"
+}
+
 build_game() {
     (cd "$work" && sh "$root/apps/bqplay/app.sh")
-    if [ "$system" = macos-arm64 ]; then
+    case $system in
+    macos-arm64)
         # `ditto` packs an app so that its signature survives.
         ditto -c -k --norsrc --keepParent "$work/bqtools.app" "$dist/bqtools-game-$version-$system.zip"
-    else
-        mv "$work/bqtools-game-$version-$system.tar.gz" "$dist/"
-    fi
+        ;;
+    windows-x86_64) pack_for_windows "bqtools-game-$version-$system" ;;
+    *) mv "$work/bqtools-game-$version-$system.tar.gz" "$dist/" ;;
+    esac
 }
 
 build_cli() {
@@ -54,9 +63,7 @@ build_cli() {
     done
     if [ "$system" = windows-x86_64 ]; then
         sh "$root/release/papers.sh" "$work/$name" cli-windows
-        # Git's bash has no zip, but the tar of Windows makes one.
-        (cd "$work" && "$SYSTEMROOT/System32/tar.exe" -a -cf "$name.zip" "$name")
-        mv "$work/$name.zip" "$dist/"
+        pack_for_windows "$name"
         return
     fi
     sh "$root/release/papers.sh" "$work/$name"

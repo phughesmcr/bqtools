@@ -1,7 +1,7 @@
 #!/bin/sh
-# Makes something to double-click out of bqplay: bqtools.app on a Mac, and on Linux an archive with a program for the
-# desktop's menu. Both go into the folder that it runs in. A Mac needs Blood and Xcode 26 for it, and Linux what
-# docs/building.md lists. `release/build.sh` makes the downloads with it.
+# Makes something to double-click out of bqplay: bqtools.app on a Mac, on Linux an archive with a program for the
+# desktop's menu, and on Windows a folder with the game in it. They go into the folder that it runs in. A Mac needs Blood
+# and Xcode 26 for it, and Linux what docs/building.md lists. `release/build.sh` makes the downloads with it.
 #
 #     sh apps/bqplay/app.sh
 set -eu
@@ -12,7 +12,28 @@ version=$(sh "$root/release/version.sh")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd "$root" && blood build bqplay.main --lto "${LTO:-full}" -o "$work/bqplay")
+ending=
+case $(uname) in MINGW64_NT-*) ending=.exe ;; esac
+(cd "$root" && blood build bqplay.main --lto "${LTO:-full}" -o "$work/bqplay$ending")
+
+case $(uname) in
+MINGW64_NT-*)
+    # Blood writes it into the program, for whoever looks at its properties.
+    grep -q "^    version: \"$version\"$" "$root/apps/bqplay/package.blood" || {
+        echo "app.sh: apps/bqplay/package.blood has another version than $version" >&2
+        exit 1
+    }
+    folder=bqtools-game-$version-windows-x86_64
+    rm -rf "$here/$folder"
+    mkdir "$here/$folder"
+    cp "$work/bqplay.exe" "$here/$folder/"
+    sh "$root/release/papers.sh" "$here/$folder" game-windows
+    # A game for those without Quake.
+    sh "$root/examples/horde/make.sh" "$here/$folder/horde"
+    echo "made $here/$folder"
+    exit
+    ;;
+esac
 
 if [ "$(uname)" != Darwin ]; then
     # The folders are those of `~/.local` and `/usr/local`, where desktops look for programs.
