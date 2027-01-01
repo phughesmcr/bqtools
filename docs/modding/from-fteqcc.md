@@ -41,7 +41,8 @@ It doesn't take these:
 
 These it doesn't do:
 
-- Warn of a local that hides a global (`F306`), or give the warnings `F310`, `F319` and `Q209`.
+- Warn of a local that hides a global of the same type. Here `F306` is for a parameter that hides a field.
+- Give the warnings `F310`, `F319` and `Q209`.
 - Write a `.cfg` of the autocvars, a `.pot` of the strings in `_("")`, or tags for vi.
 
 ## What differs in the language
