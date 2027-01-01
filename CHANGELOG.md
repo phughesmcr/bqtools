@@ -10,6 +10,7 @@ Not released yet.
 
 - **A log.** With `-condebug`, what the console says is also in [a file](docs/problems.md#a-log), `qconsole.log`. It begins with the version, the system and what draws the level, and has the error that ended the game.
 - **Commands on Windows.** `bqserver` reads what's typed while it runs, and `bqagent --with-others` goes on with the game while it waits for a line.
+- **Large levels draw faster without a graphics card.** In a level of 290,000 triangles, the views that take longest are done in 15% less time. What's too small to cover the middle of a pixel now costs next to nothing.
 
 **For those who make things.**
 

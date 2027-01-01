@@ -21,7 +21,7 @@ Several views can share a picture. `picture.paste(view, left: 160, top: 100)` pu
 
 ## How it draws
 
-It goes through the level's tree with what is on the eye's side of each plane first, and leaves out what the visibility table hides and what is beside the picture. What's left goes into a plan: the outline of each face, and how its texture lies in it.
+It goes through the level's tree with what is on the eye's side of each plane first, and leaves out what the visibility table hides, what is beside the picture, and what is too small to cover the middle of a pixel. What's left goes into a plan: the outline of each face, and how its texture lies in it.
 
 Then the picture is cut into bands of 16 rows. Each core takes a band, and works out which pixels of it each face covers. A pixel that already has something nearer stays as it is. No two cores ever have the same pixel: `std.tasks.par_for_chunks_mut` hands out parts that don't overlap, so nothing has to wait. The picture is the same on any number of cores. What you can look through comes last, from back to front.
 
