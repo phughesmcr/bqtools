@@ -605,7 +605,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `findentityfield` |  | SCM | SCM | - | - | Yes |
 | `findflags` | 449 | SCM | SCM | - | SCM | Yes |
 | `findfloat` | 98 | SCM | SC | - | SCM | Yes |
-| `findfont` | 356 | CM | - | - | C | Nothing |
+| `findfont` | 356 | CM | - | - | C | Yes |
 | `findkeysforcommand` | 521 | CM | CM | - | CM | Yes |
 | `findkeysforcommand_dp` | 610 | Nothing | - | - | - | - |
 | `findkeysforcommand_menu` | 610 | C | - | - | - | Yes |
@@ -755,7 +755,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `lightstylevalue` | 71 | H | - | - | - | H |
 | `loadcubemap` | 358 | - | - | - | C | - |
 | `loadcustomskin` | 377 | C | - | - | - | Nothing |
-| `loadfont` | 357 | CM | - | - | CM | Nothing |
+| `loadfont` | 357 | CM | - | - | CM | Yes |
 | `loadfromdata` | 529 | SCM | - | - | SCM | Yes |
 | `loadfromfile` | 530 | SCM | - | - | SCM | Yes |
 | `localcmd` | 46 | SCM | SCM | SC | SCM | Yes |
@@ -1260,8 +1260,8 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `DP_GFX_EXTERNALTEXTURES` | - | - | - | Yes | - |  |
 | `DP_GFX_EXTERNALTEXTURES_PERMAP` | - | - | - | Yes | - |  |
 | `DP_GFX_FOG` | - | - | - | Yes | - |  |
-| `DP_GFX_FONTS` | Yes | - | - | Yes | - |  |
-| `DP_GFX_FONTS_FREETYPE` | - | - | - | Yes | - |  |
+| `DP_GFX_FONTS` | Yes | - | - | Yes | Yes |  |
+| `DP_GFX_FONTS_FREETYPE` | - | - | - | Yes | Yes |  |
 | `DP_GFX_MODEL_INTERPOLATION` | - | - | - | Yes | - |  |
 | `DP_GFX_QUAKE3MODELTAGS` | Yes | - | - | Yes | - |  |
 | `DP_GFX_SKINFILES` | Yes | - | - | Yes | - |  |

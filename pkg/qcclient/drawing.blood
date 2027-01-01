@@ -57,14 +57,13 @@ fn Client.run_drawing(mut c: Client, call: qcvm.DrawingCall) needs { qcvm.Outsid
         .DrawCharacter => {
             let letter = c.host.vm.arg_int(1)
             if letter != 0 {
-                c.page.stamp(.Letter((letter & 255).to_u8()), c.arg_spot(0), c.arg_spot(2), c.asked_look(3))
+                let only = words.Letter { byte: (letter & 255).to_u8(), style: words.Style {} }
+                c.write([only], c.arg_spot(0), c.arg_spot(2), c.asked_look(3))?
             }
             c.host.vm.return_float(if letter == 0 { -1.0 } else { 1.0 })
         }
         .DrawRawString => {
-            c.host.vm.work(c.host.vm.arg_bytes(1)?.len() * LETTER_WORK)?
-            let plain = [words.Letter { byte, style: words.Style {} } for byte in c.host.vm.arg_bytes(1)?]
-            c.page.write(plain, c.arg_spot(0), c.arg_spot(2), c.asked_look(3))
+            c.write(c.raw_letters(1)?, c.arg_spot(0), c.arg_spot(2), c.asked_look(3))?
             c.host.vm.return_float(1.0)
         }
         .DrawString => {
@@ -75,17 +74,16 @@ fn Client.run_drawing(mut c: Client, call: qcvm.DrawingCall) needs { qcvm.Outsid
             } else {
                 c.asked_look(3)
             }
-            c.page.write(c.asked_letters(1)?, c.arg_spot(0), c.arg_spot(2), look)
+            c.write(c.asked_letters(1)?, c.arg_spot(0), c.arg_spot(2), look)?
             c.host.vm.return_float(1.0)
         }
         .StringWidth => {
-            let count = if c.host.vm.arg_float(1) != 0.0 {
-                c.asked_letters(0)?.len()
-            } else {
-                c.host.vm.arg_bytes(0)?.len()
-            }
-            // Without a size, it's as many letters.
-            c.host.vm.return_float(count.to_f32() * (if c.host.vm.arg_count() > 2 { c.arg_spot(2).x } else { 1.0 }))
+            let letters = if c.host.vm.arg_float(1) != 0.0 { c.asked_letters(0)? } else { c.raw_letters(0)? }
+            // Without a size, it's how many letters of the game's own are as wide.
+            let size = if c.host.vm.arg_count() > 2 { c.arg_spot(2) } else { spot(1.0, 1.0) }
+            let width: f32 = 0.0
+            for wide in c.fonts.widths(letters, c.hand(size)) { width += wide }
+            c.host.vm.return_float(width)
         }
         .DrawSetClipArea => {
             let corner = spot(c.host.vm.arg_float(0), c.host.vm.arg_float(1))
@@ -124,19 +122,50 @@ fn Client.run_drawing(mut c: Client, call: qcvm.DrawingCall) needs { qcvm.Outsid
             c.host.vm.return_word(if is_hung { 1 } else { 0 })
         }
         .ReadImage => c.hand_out_picture()?
+        .FindFont => {
+            let slot = c.fonts.find(c.host.vm.arg_text(0)?)
+            c.host.vm.return_float(if slot is .Some(slot) { slot.to_f32() } else { -1.0 })
+        }
+        .LoadFont => {
+            let (name, files, options) = (c.host.vm.arg_text(0)?, c.host.vm.arg_text(1)?, c.host.vm.arg_text(2)?)
+            let slot = c.fonts.load(
+                c.host.vm.arg_int_or(3, -1), name, files, options, mut c.gallery, mut c.host.vm
+            )?
+            c.host.vm.return_float(if slot is .Some(slot) { slot.to_f32() } else { 0.0 })
+        }
     }
+}
+
+/// How the program writes now, if it asks for letters of this size.
+priv fn Client.hand(c: Client, asked: Spot) -> Hand {
+    let by = spot(1.0, 1.0)
+    if c.host.vm.find_global(.Drawfontscale) is .Some(at) {
+        let scale = c.host.vm.globals.vector(at)
+        if scale.x != 0.0 || scale.y != 0.0 { by = spot(scale.x, scale.y) }
+    }
+    let size = spot(asked.x * by.x, asked.y * by.y)
+    Hand { font: c.host.vm.optional(.Drawfont).to_i32(), size, scale: c.options.scale }
+}
+
+/// Writes text on the page in the program's font.
+priv fn Client.write(mut c: Client, letters: [words.Letter], corner: Spot, size: Spot, look: Look)
+    fails { qcvm.Fault.Kind }
+{
+    let hand = c.hand(size)
+    c.page.write(c.fonts.set(letters, hand, mut c.gallery, mut c.host.vm)?, corner, hand.size, look)
 }
 
 /// `drawtextfield`: text in a box, white but for its own colours. Returns how many lines it takes.
 priv fn Client.draw_text_field(mut c: Client) fails { qcvm.Fault.Kind } {
     let (corner, size, flags) = (c.arg_spot(0), c.arg_spot(1), c.host.vm.arg_int(2))
-    let most = if flags & UNBROKEN != 0 { std.u64.MAX } else { (size.x / LETTER_SIZE.x).to_u64() }
-    let lines = lines_of(c.asked_letters(3)?, most)
+    let hand = c.hand(LETTER_SIZE)
+    let text = c.fonts.set(c.asked_letters(3)?, hand, mut c.gallery, mut c.host.vm)?
+    let lines = lines_of(text, if flags & UNBROKEN != 0 { std.f32.INFINITY } else { size.x })
     let alignment = Alignment {
         is_left: flags & TO_LEFT != 0, is_right: flags & TO_RIGHT != 0,
         is_top: flags & TO_TOP != 0, is_bottom: flags & TO_BOTTOM != 0
     }
-    c.page.write_in(lines, Area.at(corner, size), LETTER_SIZE, alignment)
+    c.page.write_in(lines, Area.at(corner, size), hand.size, alignment)
     c.host.vm.return_float(lines.len().to_f32())
 }
 
@@ -174,6 +203,12 @@ priv fn Client.hand_out_picture(mut c: Client) needs { qcvm.Outside } fails { qc
 priv fn Client.asked_letters(mut c: Client, i: u64) -> Vec<words.Letter> fails { qcvm.Fault.Kind } {
     c.host.vm.work(c.host.vm.arg_bytes(i)?.len() * LETTER_WORK)?
     words.letters(c.host.vm.arg_bytes(i)?)
+}
+
+/// The letters of the text in argument `i`, in which a mark is a letter like any other.
+priv fn Client.raw_letters(mut c: Client, i: u64) -> Vec<words.Letter> fails { qcvm.Fault.Kind } {
+    c.host.vm.work(c.host.vm.arg_bytes(i)?.len() * LETTER_WORK)?
+    words.raw_letters(c.host.vm.arg_bytes(i)?)
 }
 
 fn Client.arg_spot(c: Client, i: u64) -> Spot {

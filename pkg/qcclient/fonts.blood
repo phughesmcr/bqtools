@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_menu.c and gl_font.c in FTEQW, and clvm_cmds.c in DarkPlaces. Copyright id Software and others: see
+// COPYRIGHT.
+
+/// The fonts that a program brings along, and how its text looks in them.
+///
+/// A font comes from a stranger, so there are limits to how large its file is and how much work its letters are. What
+/// it lacks, and what's damaged in it, looks as in the game's own letters. Each letter becomes a picture when it's
+/// first written, exactly as large as it shows. So the page needs to know nothing of fonts.
+namespace qcclient
+
+/// How many fonts a program can have. The first is for text that asks for none.
+priv const FONT_SLOTS: i32 = 32
+
+/// How many files one font can be made of. Each has the letters that those before it lack.
+priv const MAX_SOURCES: u64 = 4
+
+/// How large one file can be, and all of them together.
+priv const MAX_FONT_BYTES: u64 = 32 * 1024 * 1024
+priv const MAX_ALL_FONTS: u64 = 64 * 1024 * 1024
+
+/// How many pixels the pictures of letters may have. That's 16 MiB.
+priv const MAX_LETTER_PIXELS: u64 = 1 << 22
+
+/// The largest letters, in pixels. Larger ones are these, drawn larger.
+priv const MAX_EM: f32 = 256.0
+
+/// How far a letter can reach from where it's written, in ems. Nothing of it shows beyond that.
+priv const MAX_REACH: f32 = 3.0
+
+/// The thickest edge around letters, in pixels.
+priv const MAX_EDGE: f32 = 16.0
+
+/// How many statements a program could run while a letter's outline is looked up, and while a point of it is drawn.
+priv const OUTLINE_WORK: u64 = 2000
+priv const POINT_WORK: u64 = 20
+
+/// How far down a line its letters stand.
+priv const BASELINE: f32 = 0.75
+
+/// What FTEQW makes of white for letters that are red in Quake's font, as others have no red half.
+priv const RED: [f32; 3] = [1.16, 0.54, 0.41]
+
+/// A font, and what the program wants to be different about it.
+priv struct Font {
+    name: str
+    /// What the program asked for, and what of that there is.
+    files: str
+    sources: Vec<Source> = []
+    /// How much larger its letters are than the program says, and how far lower they stand, in heights of a line.
+    scale: f32 = 1.0
+    drop: f32 = 0.0
+    /// How thick the black edge around its letters is, in pixels.
+    edge: f32 = 0.0
+}
+
+/// What has letters: a file with outlines, or a picture with 16 rows of 16 letters.
+@derive(Copy)
+priv enum Source {
+    Outlines(text.font.FaceId)
+    Sheet(u64)
+}
+
+/// Where a letter comes from.
+@derive(Copy)
+priv enum Origin {
+    Game
+    Sheet(u64)
+    /// An outline in a file, and how far it takes the text along, in ems.
+    Outline { face: text.font.FaceId, glyph: text.font.GlyphId, advance: f32 }
+}
+
+/// An outline at one size. Two sizes that differ at all are two, so they're kept as bits.
+@derive(Copy, Eq, Hash)
+priv struct Cut {
+    face: u32
+    glyph: u32
+    wide: u32
+    high: u32
+    edge: u32
+}
+
+pub struct Fonts {
+    /// By their numbers.
+    priv fonts: Map<i32, Font> = Map.new()
+    priv store: text.font.Store = text.font.Store.new()
+    /// The files that programs have asked for, and nothing for those that can't be used.
+    priv files: Map<str, Option<text.font.FaceId>> = Map.new()
+    /// How many bytes those files may have, and how many they have.
+    priv max_bytes: u64 = MAX_ALL_FONTS
+    priv byte_count: u64 = 0
+    /// The letters that are pictures by now, with nothing for a space, and how many pixels those have.
+    priv glyphs: Map<Cut, Option<Glyph>> = Map.new()
+    priv pixel_count: u64 = 0
+}
+
+/// `loadfont`: has a font under this name from now on, and returns its number. `wanted` is the number that the program
+/// wants, or less than 0 if it's all the same. It's none if there's no such number, or none left.
+fn Fonts.load(
+    mut f: Fonts, wanted: i32, name: str, files: str, options: str, mut gallery: Gallery, mut vm: qcvm.Vm
+) -> Option<i32>
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    let slot = if wanted >= 0 { wanted } else { f.find(name) ?? f.free_slot()? }
+    if slot >= FONT_SLOTS { return .None }
+    // A program can ask for the same font again, for more sizes. All sizes are there anyway.
+    let old = f.fonts.remove(slot)
+    let font = if move old is .Some(old) && old.name == name && old.files == files {
+        old
+    } else {
+        Font { name: name.clone(), files: files.clone(), sources: f.read_sources(files, mut gallery, mut vm)? }
+    }
+    for option in options.split(" ") { font.take_option(option) }
+    f.fonts.insert(slot, move font)
+    .Some(slot)
+}
+
+/// `findfont`: the number of the font with this name.
+fn Fonts.find(f: Fonts, name: str) -> Option<i32> {
+    for slot in 0..FONT_SLOTS {
+        if f.fonts.get_view(slot) is .Some(font) && std.text.eq_ignore_ascii_case(font.name, name) {
+            return .Some(slot)
+        }
+    }
+    .None
+}
+
+/// The last number without a font, as in FTEQW. The first one is never given away.
+priv fn Fonts.free_slot(f: Fonts) -> Option<i32> {
+    for i in 1..FONT_SLOTS { if !f.fonts.contains(FONT_SLOTS - i) { return .Some(FONT_SLOTS - i) } }
+    .None
+}
+
+/// Does what one of the words says that stand among the sizes. A size itself asks for nothing, as letters are drawn at
+/// any.
+priv fn Font.take_option(mut font: Font, option: str) {
+    let parts = option.split("=")
+    if parts.len() != 2 { return }
+    let value = words.atof(std.bytes.of_str(parts[1]))
+    match parts[0] {
+        "scale" => if value > 0.0 { font.scale = value }
+        "voffset" => font.drop = value
+        "outline" => font.edge = std.f32.clamp(value, 0.0, MAX_EDGE)
+        _ => {}
+    }
+}
+
+/// Reads the files of a font: names with commas between them. What FTEQW can have after a name, such as another file
+/// for red letters, has no meaning here.
+priv fn Fonts.read_sources(mut f: Fonts, files: str, mut gallery: Gallery, mut vm: qcvm.Vm) -> Vec<Source>
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    let sources: Vec<Source> = []
+    for asked in files.split(",") {
+        if sources.len() == MAX_SOURCES { break }
+        let name = asked.trim()
+        for mark in [":", "?"] { if (try name.find(mark)).ok() is .Some(end) { name = name[..end].clone() } }
+        if name.is_empty() { continue }
+        if f.read_outlines(name, mut vm)? is .Some(id) {
+            sources.push(.Outlines(id))
+        } else if gallery.find(std.bytes.of_str(name), mut vm)? is .Some(number) {
+            sources.push(.Sheet(number))
+        }
+    }
+    sources
+}
+
+/// The outlines in the file with this name. It can leave out the ending.
+priv fn Fonts.read_outlines(mut f: Fonts, name: str, mut vm: qcvm.Vm) -> Option<text.font.FaceId>
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    let names = [name.clone(), "$name.ttf", "$name.otf"]
+    for file in move names {
+        if !file.ends_with(".ttf") && !file.ends_with(".otf") { continue }
+        if f.files.get_cloned(file) is .Some(known) {
+            if known is .Some(_) { return known }
+            continue
+        }
+        if f.files.len() >= MAX_NAMES { return .None }
+        let .Some(path) = qcvm.file_name(std.bytes.of_str(file)) else { continue }
+        vm.work(FILE_WORK)?
+        let .Some(bytes) = qcvm.Outside.read_file(vm.folders, path) else {
+            f.files.insert(move file, .None)
+            continue
+        }
+        vm.work(bytes.len())?
+        match f.take_in(move bytes) {
+            .Ok(id) => {
+                f.files.insert(move file, .Some(id))
+                return .Some(id)
+            }
+            .Err(why) => {
+                qcvm.say(std.bytes.of_str("Can't use $file: $why\n"))?
+                f.files.insert(move file, .None)
+            }
+        }
+    }
+    .None
+}
+
+/// Keeps the file of a font, or says why it can't be used.
+priv fn Fonts.take_in(mut f: Fonts, move bytes: Vec<u8>) -> Result<text.font.FaceId, str> {
+    let count = bytes.len()
+    if count > MAX_FONT_BYTES || f.byte_count + count > f.max_bytes { return .Err("it's too large") }
+    try {
+        let format = (text.font.Face.from_bytes(bytes)?).outline_format()
+        if !(format is .TrueType) { return .Err("it has no TrueType outlines") }
+        let id = f.store.insert(move bytes)?
+        f.byte_count += count
+        .Ok(id)
+    } catch {
+        error => .Err(error.message())
+    }
+}
+
+/// How a program writes: with which font, how large its letters are on the page, and how many pixels a unit of that
+/// has.
+@derive(Copy)
+struct Hand {
+    font: i32
+    size: Spot
+    scale: f32
+}
+
+/// How many units wide each of these letters is.
+fn Fonts.widths(f: Fonts, letters: [words.Letter], hand: Hand) -> Vec<f32> {
+    let .Some(font) = f.fonts.get_view(hand.font) else { return Vec.filled(letters.len(), hand.size.x) }
+    [f.origin(font, letter).width(font, hand.size) for letter in letters]
+}
+
+/// The letters with all that the page needs to show them.
+fn Fonts.set(
+    mut f: Fonts, letters: [words.Letter], hand: Hand, mut gallery: Gallery, mut vm: qcvm.Vm
+) -> Vec<SetLetter>
+    fails { qcvm.Fault.Kind }
+{
+    let .Some(font) = f.fonts.get_cloned(hand.font) else {
+        return [SetLetter { letter, width: hand.size.x } for letter in letters]
+    }
+    let set: Vec<SetLetter> = Vec.with_capacity(letters.len())
+    for letter in letters {
+        let origin = f.origin(font, letter)
+        let shape: Shape = match origin {
+            .Game => .Own
+            .Sheet(number) => .Sheet(number)
+            .Outline { face, glyph, .. } => f.shape(font, face, glyph, hand, mut gallery, mut vm)?
+        }
+        set.push(SetLetter { letter, width: origin.width(font, hand.size), shape })
+    }
+    set
+}
+
+/// Where a font has a letter.
+priv fn Fonts.origin(f: Fonts, font: Font, letter: words.Letter) -> Origin {
+    // The others are pictures that only Quake's font has.
+    if letter.typed is .None && (letter.byte < ' ' || letter.byte >= 127) { return .Game }
+    let c = letter.typed ?? letter.byte.to_u32()
+    for source in font.sources {
+        match source {
+            .Sheet(number) => return .Sheet(number)
+            .Outlines(id) => {
+                let .Some(face) = f.store.face(id) else { continue }
+                let .Some(glyph) = face.glyph_id(c) else { continue }
+                let advance = face.advance_width(glyph).to_f32() / face.metrics().units_per_em.to_f32()
+                return .Outline { face: id, glyph, advance }
+            }
+        }
+    }
+    .Game
+}
+
+priv fn Origin.width(o: Origin, font: Font, size: Spot) -> f32 {
+    match o {
+        .Outline { advance, .. } => advance * size.x * font.scale
+        .Game | .Sheet(_) => size.x
+    }
+}
+
+/// How a letter of a file looks at this size. It's drawn if it isn't here yet.
+priv fn Fonts.shape(
+    mut f: Fonts, font: Font, file: text.font.FaceId, letter: text.font.GlyphId,
+    hand: Hand, mut gallery: Gallery, mut vm: qcvm.Vm,
+) -> Shape
+    fails { qcvm.Fault.Kind }
+{
+    let em = hand.size.times(font.scale * hand.scale)
+    let largest = std.f32.max(em.x, em.y)
+    if !(em.x > 0.0 && em.y > 0.0 && largest < 1e6) { return .Empty }
+    let share = std.f32.min(MAX_EM / largest, 1.0)
+    let cut = Cut {
+        face: file.to_u32(), glyph: letter.to_u32()
+        wide: (em.x * share).to_bits(), high: (em.y * share).to_bits(), edge: (font.edge * share).to_bits()
+    }
+    let known = f.glyphs.get_cloned(cut)
+    let drawn = if known is .Some(drawn) {
+        drawn
+    } else {
+        // Without room for more, the game has letters too.
+        let .Some(outline) = f.trace(cut, file, letter, mut vm)? else { return .Own }
+        if f.pixel_count + outline.pixels() > MAX_LETTER_PIXELS { return .Own }
+        vm.work(outline.pixels() * PIXEL_WORK)?
+        f.pixel_count += outline.pixels()
+        let drawn = outline.to_picture().map { move picture =>
+            Glyph { low: outline.low, size: picture.size(), number: gallery.add_letter(move picture) }
+        }
+        f.glyphs.insert(cut, drawn)
+        drawn
+    }
+    let .Some(glyph) = drawn else { return .Empty }
+    .Drawn(glyph, Fit { scale: hand.scale * share, drop: (BASELINE + font.drop) * hand.size.y })
+}
+
+/// The outline of a letter in pixels, if its file has a sound one.
+priv fn Fonts.trace(f: Fonts, cut: Cut, file: text.font.FaceId, letter: text.font.GlyphId, mut vm: qcvm.Vm)
+    -> Option<Tracing>
+    fails { qcvm.Fault.Kind }
+{
+    let .Some(face) = f.store.face(file) else { return .None }
+    vm.work(OUTLINE_WORK)?
+    let units = face.metrics().units_per_em.to_f32()
+    let (wide, high) = (f32.from_bits(cut.wide), f32.from_bits(cut.high))
+    let pen = Pen { scale: spot(wide / units, -high / units), reach: spot(wide * MAX_REACH, high * MAX_REACH) }
+    let is_sound = (try face.outline_into(letter, mut text.font.Scratch.new(), mut pen)).is_ok()
+    vm.work(pen.points * POINT_WORK)?
+    if !is_sound { return .None }
+    .Some(Tracing.around(move pen, f32.from_bits(cut.edge)))
+}
+
+/// Forgets the letters if there are many, so that a new page has room for its own.
+fn Fonts.make_room(mut f: Fonts, mut gallery: Gallery) {
+    if f.pixel_count <= MAX_LETTER_PIXELS / 2 { return }
+    f.glyphs.for_each { _, drawn => if drawn is .Some(glyph) { gallery.remove_letter(glyph.number) } }
+    f.glyphs.clear()
+    f.pixel_count = 0
+}
+
+/// Takes down the outline of a letter in pixels, to the right and down from where the letter is written.
+priv struct Pen {
+    path: svg.PathBuf = svg.path_buf_new(64)
+    /// How many pixels a unit of the font is, and how far a letter can reach.
+    scale: Spot
+    reach: Spot
+    points: u64 = 0
+    /// The box around all points.
+    low: Spot = Spot {}
+    high: Spot = Spot {}
+}
+
+/// Where a point of the font is in pixels.
+priv fn Pen.place(mut p: Pen, x: f32, y: f32) -> (f64, f64) {
+    let at = spot(
+        std.f32.clamp(x * p.scale.x, -p.reach.x, p.reach.x), std.f32.clamp(y * p.scale.y, -p.reach.y, p.reach.y)
+    )
+    if p.points == 0 {
+        p.low = at
+        p.high = at
+    }
+    p.points += 1
+    p.low = spot(std.f32.min(p.low.x, at.x), std.f32.min(p.low.y, at.y))
+    p.high = spot(std.f32.max(p.high.x, at.x), std.f32.max(p.high.y, at.y))
+    (at.x.to_f64(), at.y.to_f64())
+}
+
+impl text.font.OutlineSink for Pen {
+    fn move_to(mut sink: Pen, x: f32, y: f32) {
+        let end = sink.place(x, y)
+        sink.path.move_to(end.0, end.1)
+    }
+
+    fn line_to(mut sink: Pen, x: f32, y: f32) {
+        let end = sink.place(x, y)
+        sink.path.line_to(end.0, end.1)
+    }
+
+    fn quad_to(mut sink: Pen, cx: f32, cy: f32, x: f32, y: f32) {
+        let (pull, end) = (sink.place(cx, cy), sink.place(x, y))
+        sink.path.quad_to(pull.0, pull.1, end.0, end.1)
+    }
+
+    fn cubic_to(mut sink: Pen, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let (first, second, end) = (sink.place(c1x, c1y), sink.place(c2x, c2y), sink.place(x, y))
+        sink.path.cubic_to(first.0, first.1, second.0, second.1, end.0, end.1)
+    }
+
+    fn close(mut sink: Pen) { sink.path.close() }
+}
+
+/// An outline, and the whole pixels around it and its edge.
+priv struct Tracing {
+    path: svg.PathBuf
+    edge: f32
+    low: Spot
+    width: u64
+    height: u64
+}
+
+priv fn Tracing.around(move pen: Pen, edge: f32) -> Tracing {
+    let (low, high) = (spot((pen.low.x - edge).floor(), (pen.low.y - edge).floor()), pen.high.add(spot(edge, edge)))
+    Tracing {
+        path: pen.path, edge, low
+        width: if pen.points == 0 { 0 } else { (high.x - low.x).ceil().to_u64() }
+        height: if pen.points == 0 { 0 } else { (high.y - low.y).ceil().to_u64() }
+    }
+}
+
+priv fn Tracing.pixels(o: Tracing) -> u64 { o.width * o.height }
+
+/// The letter in white over its black edge. A space has no picture.
+priv fn Tracing.to_picture(o: Tracing) -> Option<Picture> {
+    let (width, height) = (o.width, o.height)
+    let canvas = (try svg.canvas_try_new(width, height)).ok()?
+    let scratch = svg.raster_scratch_new(width, height)
+    let place = svg.tf_translate(-o.low.x.to_f64(), -o.low.y.to_f64())
+    if o.edge > 0.0 {
+        let style = svg.StrokeStyle { width: o.edge.to_f64() * 2.0, cap: .Round, join: .Round, miter_limit: 4.0 }
+        let edge = svg.path_buf_new(64)
+        svg.expand_stroke(o.path, style, 0.25, mut svg.stroke_scratch_new(), mut edge)
+        svg.raster_fill_solid(mut canvas, edge, place, .NonZero, OPAQUE, mut scratch)
+    }
+    svg.raster_fill_solid(mut canvas, o.path, place, .NonZero, WHITE, mut scratch)
+    let bytes: Vec<u8> = []
+    svg.canvas_to_rgba8(canvas, mut bytes)
+    .Some(Picture { width, height, pixels: [std.bytes.load_u32_le(bytes, i * 4) for i in 0..width * height] })
+}

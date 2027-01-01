@@ -138,7 +138,7 @@ FortressOne 1.0.4 has three programs of version 7, for QuakeWorld: the game's, t
 - **`setlocaluserinfo` and `getlocaluserinfo`** do nothing and give nothing. The player's program keeps its own delay of packets there. What players say about themselves is theirs to change here.
 - **Its menu's list of servers stays empty**, as programs can't look for servers here. Ours has one.
 - **`uri_get`** fails, as no program here reaches the network. FortressOne sends the results of matches to a server of its own with it, and lets players log in there.
-- **`loadfont` and `setcustomskin`** do nothing. Its texts have the letters of the game, and models the skins that they come with.
+- **`setcustomskin`** does nothing. Models have the skins that they come with.
 - **Watchers** play no part in the program: nothing calls its `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`.
 - **`bind` and settings from the player's own program** don't count while the game runs on another machine. The commands of a server come the same way, and none of those may touch keys and settings.
 - **`sv_gameplayfix_grenadebouncedownslopes`** isn't there, and grenades bounce as in Quake.

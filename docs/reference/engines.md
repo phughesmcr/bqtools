@@ -742,7 +742,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | SQL database for QuakeC | Yes | No | No | No | No | `USE_SQLITE`; off in client-only/no-thread builds |
 | Lua game code | Off | No | No | No | No | `VM_LUA` disabled in default config |
 | In-game text editor | Yes | No | No | No | No | `TEXTEDITOR` |
-| TrueType / OpenType fonts | Yes | No | No | Yes | No | FTEQW `gl_font`; DarkPlaces `loadfont` (needs FreeType) |
+| TrueType / OpenType fonts | Yes | No | No | Yes | Partial | FTEQW `gl_font`; DarkPlaces `loadfont` (needs FreeType); bqtools `loadfont`, for TrueType outlines |
 | Steam status and achievements | No | No | Yes | No | No | Ironwail: when run with the Steam copy |
 
 ### Screenshots, demos, video
