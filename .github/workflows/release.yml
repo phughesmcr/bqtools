@@ -1,6 +1,8 @@
-# Makes a draft of a release when a tag such as v0.1.0 is pushed, with the files for Linux, Windows and the web page.
-# Nobody sees a draft until a person publishes it. Before that, those for the Mac are built and signed on one, and added:
-# CONTRIBUTING.md has the steps. Started by hand, it only builds, as a trial.
+# Makes the files of a release for Linux, Windows and the web page. Started by hand, on main, it builds and tries
+# them, as a trial. When a tag such as v0.1.0 is pushed, it makes a draft of the release with the files of that
+# commit's trial, and only builds them if there was none. Tests that went well when the commit was pushed aren't run
+# again either. Nobody sees a draft until a person publishes it. Before that, those for the Mac are built and signed
+# on one, and added: CONTRIBUTING.md has the steps.
 name: Release
 
 on:
@@ -12,9 +14,17 @@ permissions:
   contents: read
 
 jobs:
-  version:
+  before:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      # The numbers of runs that did some of this for the same commit, or nothing.
+      trial: ${{ steps.look.outputs.trial }}
+      tests: ${{ steps.look.outputs.tests }}
+      windows: ${{ steps.look.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,30 +33,49 @@ jobs:
       - name: Compare the tag with the version of the programs
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(sh release/version.sh)"
+      - name: Look for what's done already
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          trial=
+          if [ "$GITHUB_REF_TYPE" = tag ]; then trial=$(sh .github/passed.sh release.yml workflow_dispatch); fi
+          tests=$(sh .github/passed.sh test.yml push)
+          windows=$(sh .github/passed.sh windows.yml push)
+          printf 'trial=%s\ntests=%s\nwindows=%s\n' "$trial" "$tests" "$windows" | tee -a "$GITHUB_OUTPUT"
 
   test:
-    needs: version
+    needs: before
+    if: needs.before.outputs.trial == '' && needs.before.outputs.tests == ''
     uses: ./.github/workflows/test.yml
+    with:
+      only-tests: true
 
   test-windows:
-    needs: version
+    needs: before
+    if: needs.before.outputs.trial == '' && needs.before.outputs.windows == ''
     uses: ./.github/workflows/windows.yml
+    with:
+      only-tests: true
 
   build:
-    needs: version
+    needs: before
+    if: needs.before.outputs.trial == ''
     strategy:
       fail-fast: false
       matrix:
+        # What's built in Debian 12 also runs on newer systems, and on others with its glibc 2.36 or a later one.
         include:
-          - system: linux-x86_64
-            runner: ubuntu-24.04
-            parts: game cli web
-          - system: linux-arm64
-            runner: ubuntu-24.04-arm
-            parts: game cli
+          - { system: linux-x86_64, runner: ubuntu-24.04, container: "debian:12", parts: game }
+          # The programs for the command line make the level that check.sh tries the page with.
+          - { system: linux-x86_64, runner: ubuntu-24.04, container: "debian:12", parts: cli web }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm, container: "debian:12", parts: game }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm, container: "debian:12", parts: cli }
+          # Both are experimental there.
+          - { system: windows-x86_64, runner: windows-2025, parts: game }
+          - { system: windows-x86_64, runner: windows-2025, parts: cli }
     runs-on: ${{ matrix.runner }}
-    # What's built in Debian 12 also runs on newer systems, and on others with its glibc 2.36 or a later one.
-    container: debian:12
+    container: ${{ matrix.container }}
     timeout-minutes: 45
     defaults:
       run:
@@ -56,58 +85,101 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/set-up
+        if: runner.os == 'Linux'
+      - uses: ./.github/actions/set-up-windows
+        if: runner.os == 'Windows'
       - run: sh release/build.sh ${{ matrix.parts }}
       - run: sh release/check.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.system }}
+          name: release-${{ matrix.system }}-${{ matrix.parts }}
           path: dist/bqtools-*
           if-no-files-found: error
           retention-days: 7
 
-  # Both are experimental there.
-  build-windows:
-    needs: version
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+  try-on-linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/set-up-windows
-      - run: sh release/build.sh game cli
-      - run: sh release/check.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/set-up
         with:
-          name: windows-x86_64
-          path: dist/bqtools-*
-          if-no-files-found: error
-          retention-days: 7
+          screen: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-linux-x86_64-*
+          path: dist
+          merge-multiple: true
+      - uses: ./.github/actions/try-on-linux
 
-  draft:
-    needs: [test, test-windows, build, build-windows]
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
+  try-on-windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: release-windows-x86_64-*
           path: dist
           merge-multiple: true
-      - name: Say where the files were built
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      - uses: ./.github/actions/try-on-windows
+
+  # Says in public which commit and which run the files are from, so only for those that can become a release.
+  attest:
+    needs: [build, try-on-linux, try-on-windows]
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/bqtools-*
+
+  draft:
+    needs: [before, test, test-windows, attest]
+    # Jobs that weren't needed count as skipped, which by itself would skip this one too.
+    if: ${{ !cancelled() && !failure() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ needs.before.outputs.trial || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Make sure that the files of the trial were built from this commit
+        if: needs.before.outputs.trial != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in dist/bqtools-*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}

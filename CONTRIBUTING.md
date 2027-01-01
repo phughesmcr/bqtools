@@ -16,7 +16,7 @@ sh release/build.sh
 sh release/check.sh
 ```
 
-`sh .github/before-push.sh` runs the first four and looks over what you committed: that it's signed, that links go somewhere, and that nothing names your computer. Its start says how to have it look for more.
+`sh .github/before-push.sh` runs the first four and looks over what you committed: that it's signed, that links go somewhere, and that nothing names your computer. Its start says how to have it look for more, and how to run the tests on another computer.
 
 `release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
 
@@ -57,16 +57,16 @@ If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/
 
 ## Making a release
 
-This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it.
+This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it. `sh release/version.sh` prints it, and fails if the two differ.
 
-1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything for Linux, Windows and the web page, and keeps the files for a week. It makes no release.
-2. Push the tag: `git tag -s v0.1.5 -m "bqtools 0.1.5" && git push origin v0.1.5`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.
+1. Try it: once the tests of the last push to `main` have passed, start the workflow "Release" by hand there. It builds everything for Linux, Windows and the web page, tries it, and keeps the files for a week. It makes no release. If the tests haven't passed yet, it runs them too.
+2. Push the tag: `git tag -s v0.1.5 -m "bqtools 0.1.5" && git push origin v0.1.5`. GitHub makes a draft with the files of step 1, which only those see who can write to the repository. If that commit has no trial that went well, or its files are gone, it does all of step 1 first.
 3. On a Mac, check out the tag, test it, and fetch the draft's files: `git switch --detach v0.1.5`, `blood test --all-reaching`, and `rm -rf dist && gh release download v0.1.5 -D dist`.
 4. Build those for the Mac beside them: `sh release/build.sh game cli`.
 5. Sign them, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
 6. Add them to the draft: `gh release upload v0.1.5 dist/*macos* dist/SHA256SUMS --clobber`.
 7. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
-8. Put the page online: start the workflow "Pages" by hand, on `main`.
+8. Put the page online: start the workflow "Pages" by hand, on `main`. It takes the page from the newest release.
 
 If the tag's workflow fails because of something in the source, nothing is published yet: delete the draft, if there's one, and the tag, which only those who look after the repository can, and go on from step 1.
 
