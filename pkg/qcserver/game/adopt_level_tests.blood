@@ -1,0 +1,165 @@
+namespace qcserver
+
+/// The little game, with the globals that count what there is to do.
+priv fn counting_game() -> progs.Assembler {
+    let a = progs.Assembler.new()
+    let _ = a.global("total_monsters", .Float)
+    add_game(mut a, .WithPlayers)
+    a
+}
+
+/// A game in the room with these entities besides the world, and a player who stands at `origin`.
+priv fn live_game(entities: str, origin: vec.Vec3 = vec.vec3(0.0, 0.0, 200.0)) -> Server
+    needs { qcvm.Console } fails { progs.Error, bsp.Error, qcvm.Fault.Kind }
+{
+    let sv = server_with(counting_game())?
+    let _ = sv.join("ranger", 0)?
+    let _ = sv.enter_level("test", room("$WORLDSPAWN $entities")?)?
+    sv.have_walk(PLAYER, origin)?
+    sv
+}
+
+/// The room with a wall across it for boxes as large as a player, between these places along x.
+priv fn room_with_slab(from: f32, to: f32) -> collide.Level fails { bsp.Error, bsp.TooBig } {
+    let l = collide.room_level(std.bytes.of_str(WORLDSPAWN))
+    let floor = l.clip_nodes[0]
+    let planes = l.planes.len().to_u32()
+    for dist in [from + MAN.low.x, to + MAN.high.x] {
+        l.planes.push(bsp.Plane { normal: vec.vec3(1.0, 0.0, 0.0), dist, axis: 0 })
+    }
+    let n = l.clip_nodes.len().to_u32()
+    l.clip_nodes[0] = bsp.ClipNode { plane: planes, front: .Node(n), back: .Node(n + 1) }
+    l.clip_nodes.push(bsp.ClipNode { plane: planes + 1, front: .Node(n + 1), back: .Contents(bsp.SOLID) })
+    l.clip_nodes.push(floor)
+    collide.Level.from_bytes(l.to_bytes(.Version29)?)?
+}
+
+/// The things of this class.
+priv fn Server.of_class(sv: Server, class: [u8]) -> Vec<qcvm.Entity> fails { qcvm.Fault.Kind } {
+    [e for e in sv.vm.entities.in_use() if sv.class_of(e)? == class]
+}
+
+/// `count` is a class whose spawn function adds to `touches`.
+priv const FIRST: str = "{ \"classname\" \"count\" \"origin\" \"100 0 50\" }"
+priv const SECOND: str = "{ \"classname\" \"count\" \"targetname\" \"a\" \"origin\" \"200 0 50\" }"
+
+test "what's the same in both versions stays as it is, and only what's new starts" provide { qcvm.Console.Null } {
+    let sv = live_game(FIRST)?
+    let thing = sv.of_class(b"count")?[0]
+    sv.vm.set_vector(thing, .Origin, vec.vec3(-300.0, 0.0, 50.0))?
+    let before = sv.touches()?
+    let changes = sv.adopt_level(room("$WORLDSPAWN $SECOND $FIRST")?)?
+    assert (changes.loaded.spawned, changes.removed, sv.touches()?) == (1, 0, before + 1.0)
+    assert sv.of_class(b"count")?.len() == 2 && sv.of_class(b"count")?[0] == thing
+    assert sv.vm.vector(thing, .Origin)? == vec.vec3(-300.0, 0.0, 50.0)
+    assert sv.run_frames(3)? == 0
+}
+
+test "what has been removed while playing doesn't come back" provide { qcvm.Console.Null } {
+    let sv = live_game("$FIRST $SECOND")?
+    sv.remove(sv.of_class(b"count")?[0])?
+    let changes = sv.adopt_level(room("$WORLDSPAWN $SECOND $FIRST")?)?
+    assert (changes.loaded.spawned, changes.removed) == (0, 0) && sv.of_class(b"count")?.len() == 1
+}
+
+test "what has changed comes anew, and who knew it knows the new one" provide { qcvm.Console.Null } {
+    let sv = live_game("$FIRST $SECOND")?
+    let old = sv.of_class(b"count")?
+    sv.vm.set_entity(PLAYER, .Enemy, old[1])?
+    sv.vm.set_entity(PLAYER, .Goalentity, old[0])?
+    let changes = sv.adopt_level(room("$WORLDSPAWN ${SECOND.replace("200", "220")}")?)?
+    assert (changes.loaded.spawned, changes.removed) == (1, 2)
+    let now = sv.of_class(b"count")?
+    assert now.len() == 1 && sv.vm.vector(now[0], .Origin)?.x == 220.0
+    assert sv.vm.entity(PLAYER, .Enemy)? == now[0] && sv.vm.entity(PLAYER, .Goalentity)? == qcvm.WORLD
+}
+
+test "the field in front of a door goes with it, and a monster that lives isn't counted any more"
+    provide { qcvm.Console.Null }
+{
+    let sv = live_game("$FIRST $SECOND")?
+    let things = sv.of_class(b"count")?
+    let (field, rocket) = (sv.vm.spawn()?, sv.vm.spawn()?)
+    sv.vm.set_float(field, .Solid, 1.0)?
+    sv.vm.set_entity(field, .Enemy, things[0])?
+    sv.vm.set_entity(rocket, .Enemy, things[0])?
+    let total = sv.vm.program().find_global("total_monsters").get()?.at
+    sv.vm.globals.set_float(total, 2.0)
+    for (e, health) in [(things[0], 50.0f32), (things[1], -5.0)] {
+        sv.vm.add_flag(e, qcvm.FL_MONSTER)?
+        sv.vm.set_float(e, .Health, health)?
+    }
+    assert sv.adopt_level(room(WORLDSPAWN)?)?.removed == 3
+    assert !sv.vm.entities.is_in_use(field) && sv.vm.entities.is_in_use(rocket)
+    assert sv.vm.globals.float(total) == 1.0
+}
+
+/// A torch at `x`, which leaves itself to the client.
+priv fn torch(x: u64) -> str {
+    "{ \"classname\" \"misc_model\" \"model\" \"progs/flame.mdl\" \"origin\" \"$x 0 50\" }"
+}
+
+/// Where along x there's a torch for those who join.
+priv fn Server.torches(sv: Server) -> Vec<f32> {
+    [origin.x for event in sv.lasting_events() if event is .SpawnStatic { origin, .. }]
+}
+
+test "a torch that's gone doesn't show any more, and one that has moved shows once" provide { qcvm.Console.Null } {
+    let sv = live_game("${torch(1)} ${torch(2)}")?
+    assert sv.torches() == [1.0, 2.0]
+    let _ = sv.adopt_level(room("$WORLDSPAWN ${torch(2)} ${torch(3)}")?)?
+    assert sv.torches() == [2.0, 3.0]
+    let _ = sv.adopt_level(room(WORLDSPAWN)?)?
+    assert sv.torches().is_empty()
+}
+
+test "a player in a new wall gets out of it" provide { qcvm.Console.Null } {
+    let sv = live_game("", vec.vec3(100.0, 0.0, 24.1))?
+    let changes = sv.adopt_level(room_with_slab(60.0, 200.0)?)?
+    assert changes.moved == [PLAYER] && changes.stuck.is_empty() && sv.stuck_ones()?.is_empty()
+    let origin = sv.vm.vector(PLAYER, .Origin)?
+    assert origin.x < 60.0 && origin.x > 30.0 && origin.z == 24.1f32
+}
+
+test "a player in a wall that grows stays on the same side of it" provide { qcvm.Console.Null } {
+    let sv = live_game("", vec.vec3(80.0, 0.0, 24.1))?
+    assert sv.adopt_level(room_with_slab(104.0, 112.0)?)?.moved.is_empty()
+    // The other side is nearer.
+    assert sv.adopt_level(room_with_slab(20.0, 112.0)?)?.moved == [PLAYER]
+    assert sv.vm.vector(PLAYER, .Origin)?.x < 20.0
+}
+
+test "a player with no room anywhere near stays, and is named" provide { qcvm.Console.Null } {
+    let sv = live_game("", vec.vec3(0.0, 0.0, 24.1))?
+    let changes = sv.adopt_level(room_with_slab(-5000.0, 5000.0)?)?
+    assert changes.stuck == [PLAYER] && sv.vm.vector(PLAYER, .Origin)? == vec.vec3(0.0, 0.0, 24.1)
+}
+
+test "what stood on something that's gone falls" provide { qcvm.Console.Null } {
+    let sv = live_game("$FIRST $SECOND")?
+    let things = sv.of_class(b"count")?
+    for (e, height) in [(things[0], 24.1f32), (things[1], 90.0)] {
+        sv.vm.set_vector(e, .Origin, vec.vec3(300.0, 0.0, height))?
+        sv.set_size(e, MAN)?
+        sv.vm.add_flag(e, qcvm.FL_ONGROUND)?
+    }
+    let _ = sv.adopt_level(room("$WORLDSPAWN $FIRST $SECOND")?)?
+    assert sv.vm.has_flag(things[0], qcvm.FL_ONGROUND)? && !sv.vm.has_flag(things[1], qcvm.FL_ONGROUND)?
+}
+
+test "after a game has been loaded, only what the level lists is taken for that" provide { qcvm.Console.Null } {
+    let sv = live_game("$FIRST $SECOND")?
+    let things = sv.of_class(b"count")?
+    // A thing that the program has made is in the place of the first one.
+    sv.vm.set_word(things[0], .Classname, sv.vm.strings.keep(b"backpack"))?
+    let state = sv.state()
+    let _ = sv.restore(room("$WORLDSPAWN $FIRST $SECOND")?, state)?
+    assert sv.adopt_level(room(WORLDSPAWN)?)?.removed == 1
+    assert sv.of_class(b"backpack")?.len() == 1 && sv.of_class(b"count")?.is_empty()
+}
+
+test "a level without entities is refused, and nothing changes" provide { qcvm.Console.Null } {
+    let sv = live_game(FIRST)?
+    assert (try sv.adopt_level(room("")?)).is_err()
+    assert sv.of_class(b"count")?.len() == 1 && sv.run_frames(2)? == 0
+}

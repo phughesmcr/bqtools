@@ -1,0 +1,207 @@
+/// Live levels: another version of the level that runs, while its author is still making it.
+///
+/// What's the same in both stays as it is: a monster is where it has walked to, and dead if somebody has shot it. What
+/// the new one doesn't have any more goes. What is new in it or has changed comes as it does at the start of a level.
+namespace qcserver
+
+/// What has come of another version of the level.
+pub struct Changes {
+    /// Of the things that are new or that have changed.
+    pub loaded: Loaded
+    /// How many things have gone, of which some may have come back changed.
+    pub removed: u64 = 0
+    /// Who was in a wall, and is beside it now.
+    pub moved: Vec<qcvm.Entity> = []
+    /// Who still is, because there's no room near.
+    pub stuck: Vec<qcvm.Entity> = []
+}
+
+/// Goes on in `level`, a new version of the one that runs, from the next frame on. Call this between two frames. What
+/// doesn't change keeps its state, and so do the players.
+pub fn Server.adopt_level(mut sv: Server, move level: collide.Level) -> Changes
+    needs { qcvm.Console } fails { qcvm.Fault.Kind }
+{
+    let text = std.mem.take(mut level.entities)
+    let before = Cast.from_text(sv.terrain.origins.text, sv.level_sizes())?
+    let now = Cast.from_text(text, [model.bounds for model in level.models])?
+    let differences = before.compare(now)
+    let things = sv.terrain.origins.things()
+    let already = sv.stuck_ones()?
+
+    let changes = Changes { loaded: Loaded { unknown: [], failures: [] } }
+    let gone = sv.leavers(differences, things)?
+    changes.removed = gone.len()
+    for i in differences.gone {
+        sv.outbox.lasting.forget(sv.terrain.origins.left.remove(i) ?? [])
+    }
+    for e in gone { sv.dismiss(e)? }
+
+    let origins = Origins { text }
+    for (old, i) in differences.kept {
+        if things.get_cloned(old) is .Some(e) && sv.vm.entities.is_in_use(e) { origins.numbers.insert(e, i) }
+        if sv.terrain.origins.left.remove(old) is .Some(left) { origins.left.insert(i, left) }
+    }
+    // Where somebody could go before the walls changed.
+    let old_walls = Brush { file: sv.stock.trees.len(), ..sv.world_brush()? }
+    sv.stock.trees.push(sv.stock.trees[0].clone())
+    sv.change_walls(move level, move origins)?
+    // As at the start, the program may write to the world.
+    sv.vm.is_loading = true
+    let end = try sv.bring_fresh(before, now, differences, things, mut changes.loaded)
+    sv.vm.is_loading = false
+    end?
+    for e in sv.stuck_ones()? {
+        if already.contains(e) { continue }
+        if sv.free(e, old_walls)? { changes.moved.push(e) } else { changes.stuck.push(e) }
+    }
+    let _ = try sv.stock.trees.pop()
+    sv.drop_floating()?
+    changes
+}
+
+/// The box of each model that's part of the level, by its number.
+priv fn Server.level_sizes(sv: Server) -> Vec<vec.Bounds> {
+    let sizes: Vec<vec.Bounds> = [sv.stock.models[1].bounds]
+    while sv.stock.find_model("*${sizes.len()}") is .Some(i) { sizes.push(sv.stock.models[i].bounds) }
+    sizes
+}
+
+priv fn Server.world_brush(sv: Server) -> Brush fails { qcvm.Fault.Kind } {
+    let .Some(brush) = sv.stock.models[1].brush else { fail .BadTree }
+    brush
+}
+
+/// What goes with the old level, and what belongs to that: the field in front of a door that opens it, for example.
+priv fn Server.leavers(sv: Server, differences: Differences, things: Map<u64, qcvm.Entity>) -> Vec<qcvm.Entity>
+    fails { qcvm.Fault.Kind }
+{
+    let gone: Set<qcvm.Entity> = Set.new()
+    for i in differences.gone { if things.get_cloned(i) is .Some(e) { gone.insert(e) } }
+    let all = [e for e in gone.items_view()]
+    for e in sv.vm.entities.in_use() {
+        if sv.vm.entities.is_reserved(e) || sv.terrain.origins.numbers.contains(e) { continue }
+        // A lift's field has the lift as its enemy.
+        let is_field = sv.vm.solid(e)?.is_trigger() && gone.contains(sv.vm.entity(e, .Enemy)?)
+        if is_field || gone.contains(sv.vm.entity(e, .Owner)?) { all.push(e) }
+    }
+    all
+}
+
+/// Takes `e` out of the game, which counts neither a monster nor a secret that nobody can find any more.
+priv fn Server.dismiss(mut sv: Server, e: qcvm.Entity) fails { qcvm.Fault.Kind } {
+    let has_health = sv.vm.has_field(.Health)
+    if sv.vm.has_flag(e, qcvm.FL_MONSTER)? && has_health && sv.vm.float(e, .Health)? > 0.0 {
+        sv.count_less("total_monsters")
+    }
+    if sv.class_of(e)? == b"trigger_secret" { sv.count_less("total_secrets") }
+    // Whoever fights it takes it for dead.
+    if has_health { sv.vm.set_float(e, .Health, 0.0)? }
+    sv.remove(e)?
+}
+
+priv fn Server.count_less(mut sv: Server, global: str) {
+    let .Some(def) = sv.vm.program().find_global(global) else { return }
+    if def.kind != .Float { return }
+    sv.vm.globals.set_float(def.at, std.num.max(sv.vm.globals.float(def.at) - 1.0, 0.0))
+}
+
+/// Puts the walls of `level` around all that's here. What programs know a model by stays, and so does its handle.
+priv fn Server.change_walls(mut sv: Server, move level: collide.Level, move origins: Origins)
+    needs { qcvm.Console } fails { qcvm.Fault.Kind }
+{
+    for i in 0..sv.stock.models.len() {
+        if sv.stock.models[i].brush is .Some(brush) && brush.file == 0 {
+            sv.stock.models[i].bounds = vec.ZERO_BOUNDS
+            sv.stock.models[i].brush = .None
+        }
+    }
+    for i in 0..level.models.len() {
+        let at = if i == 0 { 1 } else { sv.stock.find_model("*$i") ?? sv.load_model("*$i")? }
+        let Model { name, handle, .. } = sv.stock.models[at].clone()
+        sv.stock.models[at] = Model.from_brushes(name, handle, 0, level.models[i])
+    }
+    let order = sv.terrain.areas.in_order()
+    let Lookout { player, checked_at, eyes, .. } = sv.terrain.lookout
+    let alphas = std.mem.take(mut sv.terrain.alphas)
+    sv.surround(move level)
+    sv.terrain.alphas = alphas
+    sv.terrain.origins = origins
+    if sv.vm.program().is_extended() { sv.size_world()? }
+    sv.restore_lookout(Watch { player, checked_at, eyes })?
+    // The lists are in the order in which things last moved, and traces and touches go by that.
+    for e in order { sv.terrain.areas.insert(e, sv.vm.abs_bounds(e)?) }
+    for e in sv.vm.entities.in_use() { sv.study_holders(e)? }
+    // Where things were a moment ago may be in a wall now.
+    sv.end_rewind()
+    sv.sights.clear()
+}
+
+/// Brings in what the new version has, and lets go of what the old one had.
+priv fn Server.bring_fresh(
+    mut sv: Server, before: Cast, now: Cast, differences: Differences, things: Map<u64, qcvm.Entity>, mut loaded: Loaded
+) needs { qcvm.Console } fails { qcvm.Fault.Kind } {
+    // A new level may take as long to start.
+    sv.vm.rest(std.u64.MAX)
+    sv.terrain.origins.numbers.insert(qcvm.WORLD, 0)
+    if known_keys(before.entities[0]) != known_keys(now.entities[0]) {
+        // The world's spawn function would set up the whole game again.
+        sv.fill_entity(qcvm.WORLD, now.entities[0])?
+        sv.vm.set_vector(qcvm.WORLD, .Angles, vec.ZERO)?
+    }
+    let how = sv.spawning()
+    let heirs: std.BTreeMap<Vec<u8>, qcvm.Entity> = std.BTreeMap.new()
+    for i in differences.fresh {
+        let e = sv.vm.spawn()?
+        sv.spawn_listed(e, i, now.entities[i], how, mut loaded)?
+        if sv.vm.entities.is_in_use(e) && name_to_others(now.entities[i]) is .Some(name) { heirs.insert(name, e) }
+    }
+    let successors: Map<qcvm.Entity, qcvm.Entity> = Map.new()
+    for i in differences.gone {
+        let .Some(e) = things.get_cloned(i) else { continue }
+        successors.insert(e, qcvm.WORLD)
+        let .Some(name) = name_to_others(before.entities[i]) else { continue }
+        if heirs.get_cloned(name) is .Some(heir) { successors.insert(e, heir) }
+    }
+    sv.point_at_successors(successors)?
+}
+
+/// What others know an entity by, if there's anything: its `targetname`, or else its model.
+priv fn name_to_others(e: bsp.Entity) -> Option<Vec<u8>> {
+    let name = e.get("targetname") ?? e.get("model")?
+    let class = std.text.from_utf8_lossy(e.get("classname") ?? [])
+    .Some(std.bytes.of_str("$class ${std.text.from_utf8_lossy(name)}"))
+}
+
+/// Has whatever knows something that's gone know the thing that has taken its place, or nobody. Something else gets the
+/// place of the old one soon.
+priv fn Server.point_at_successors(mut sv: Server, successors: Map<qcvm.Entity, qcvm.Entity>)
+    fails { qcvm.Fault.Kind }
+{
+    if successors.is_empty() { return }
+    let fields = [def.at for def in sv.vm.program().field_defs() if def.kind == .Entity]
+    for e in sv.vm.entities.in_use() {
+        for field in fields {
+            let at = sv.vm.entities.place(e, field, 1)?
+            let named = sv.vm.entities.fields().entity(at)
+            if successors.get_cloned(named) is .Some(heir) { sv.vm.entities.set_word(at, heir.index) }
+        }
+    }
+    for at in [def.at for def in sv.vm.program().global_defs() if def.kind == .Entity] {
+        if successors.get_cloned(sv.vm.globals.entity(at)) is .Some(heir) { sv.vm.globals.set_entity(at, heir) }
+    }
+}
+
+/// Has things fall again whose floor is gone.
+priv fn Server.drop_floating(mut sv: Server) fails { qcvm.Fault.Kind } {
+    for e in sv.vm.entities.in_use() {
+        if !sv.vm.has_flag(e, qcvm.FL_ONGROUND)? || sv.vm.solid(e)?.is_brush() { continue }
+        let origin = sv.vm.vector(e, .Origin)?
+        let below = origin.sub(vec.vec3(0.0, 0.0, FLOOR_GAP))
+        let against: Against = if sv.vm.solid(e)?.is_obstacle() { .Everything } else { .Brushes }
+        let path = sv.trace_from(e, origin, below, against)?.path
+        if path.fraction == 1.0 && !path.start_solid { sv.vm.remove_flag(e, qcvm.FL_ONGROUND)? }
+    }
+}
+
+/// How far something that stands can be above its floor.
+priv const FLOOR_GAP: f32 = 2.0
