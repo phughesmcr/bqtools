@@ -152,7 +152,7 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 |---|---|---|
 | `Q100` | on | What a `#warning` says |
 | `Q101`, `Q105` | on | A call with too many arguments, or too few. Most of these are errors |
-| `Q120` | on | An unknown `#pragma`, one that can't be read, or what only does something in `fteqcc`, such as `forcecrc` or `-F wasm` |
+| `Q120` | on | An unknown `#pragma`, one that can't be read, or what only does something in `fteqcc`, such as `framerate` or `-F wasm` |
 | `Q201` | on | `if (a = 1)`. `while (e = find(e, ...))` is fine |
 | `Q203` | on | A `return;` without a value in a function that returns something |
 | `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
