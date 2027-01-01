@@ -133,7 +133,14 @@ The other way takes a call, such as `ftoi(x)`, but for a number that's known, as
 
 ## Mistakes that fteqcc lets through
 
-`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a number where a vector is wanted, a ninth argument to `...`, or a constant that's declared again with another value. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = time`.
+`fteqcc` compiles much that's probably a mistake: `string s = 3;`, a number where a vector is wanted, a ninth argument to `...`, or a variable that's given a second value. Some large mods need it. With `-F lax` or `#pragma flag enable lax`, `bqcc` takes these too, and says where each one is. A number for a vector is then all three of its parts, as in `v = time`.
+
+Of two values, the last one counts: `float speed = 1; float speed = 2;` is 2 in the whole program, and a `const` is the second one from there on. So is an engine's function with two numbers. `fteqcc` needs a `#pragma noref 1` for this. It also mixes the two: `speed + 1` is 3 there, and `x = speed` is 1.
+
+These it takes without the flag, with a warning, as `fteqcc` does:
+
+- A body for `anglemod` or `crossproduct`, when the program has declared it as the engine's. The body counts.
+- Another type for `droptofloor`, `callfunction` or `trailparticles`, or for any function in a file whose name ends in `extensions.qc`. The function keeps its first type.
 
 ## A body after another
 

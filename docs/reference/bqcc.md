@@ -158,9 +158,10 @@ A warning is for code that's allowed but seldom meant: ``ai.qc:425:14: warning: 
 | `Q204` | on | A value that's returned from a function that returns nothing. With `--std=qcc`, any that isn't of the function's type: otherwise that's an error |
 | `Q205` | on | `self.speed == 1000;`, `a + 1;`, and `a = b && c;`, which is `(a = b) && c`. So does `if (a);`, with the `;` right behind it |
 | `Q206` | on | A function that can end without the value that it says it returns |
-| `Q207` | on | A global that gets another first value |
+| `Q207` | on | A global that gets another first value, or a body that takes the place of an engine's function |
 | `Q208` | on | The globals and fields before `end_sys_fields` fit no known engine. An engine refuses such a program |
 | `Q302` | off | A local that nothing uses |
+| `F129` | on | A function of the engine's that's declared again [with another type](quakec.md#mistakes-that-fteqcc-lets-through) |
 | `F302` | off | A local that may be read before anything sets it |
 | `F210` | off | A sound or a model that's used by its name, and never precached by it |
 | `F303` | on | An `#if` without an `#endif`, or a macro that's given one argument too many |

@@ -355,11 +355,39 @@ priv fn can_lack(more: [Param], than: Params) -> bool {
     than.varargs || more.all { param => param.is_optional || param.default is .Some(_) }
 }
 
+/// Whether it's the other function with a `...` after its parameters, which a later declaration can leave out.
+priv fn Type.adds_rest_to(ty: Type, other: Type) -> bool {
+    let .Function(result, params) = ty else { return false }
+    let .Function(other_result, others) = other else { return false }
+    let without = Type.Function(result.clone(), Params { list: params.list.clone(), count: params.count.clone() })
+    params.varargs && params.list.len() == others.list.len() && does_for(without, other)
+}
+
+/// The functions whose types differ between id's source and the engines' own lists of what they provide, or between
+/// such lists. `fteqcc` knows them by their names, and keeps the first.
+priv const OF_TWO_TYPES: [str; 3] = ["droptofloor", "callfunction", "trailparticles"]
+
+/// The type that a function keeps, as the first that it had, though this declares it with another. That goes for a few,
+/// and for all in a file with the name that engines give their lists. It needs what such a list has: no body.
+priv fn Checker.first_type(c: Checker, declarator: Declarator, ty: Type) -> Option<Type> {
+    if !c.dialect.takes_builtins_again() || !(ty is .Function(_, _)) || declarator.value is .Some(.Body(_)) {
+        return .None
+    }
+    if !OF_TWO_TYPES.any({ name => name == declarator.name })
+        && !std.text.ascii_lower_str(c.file.name).ends_with("extensions.qc")
+    {
+        return .None
+    }
+    let was = c.declared[c.scope.find_declared(declarator.name, c.dialect)?].ty.clone()
+    if was is .Function(_, _) && !same(was, ty) && !was.adds_rest_to(ty) { .Some(was) } else { .None }
+}
+
 /// Adds a name where there is none, or finds that it's already there with this type. It returns the name's place in
 /// `declared`. If `is_variable`, one that's a field's holds any field, and isn't one.
 priv fn Checker.declare(mut c: Checker, id: u64, name: str, ty: Type, is_variable: bool = false) -> u64 {
     if c.scope.find_declared(name, c.dialect) is .Some(i) {
-        if !same(c.declared[i].ty, ty) { c.report_again(id, name, i) }
+        let was = c.declared[i].ty
+        if !same(was, ty) && !(c.dialect.takes_builtins_again() && was.adds_rest_to(ty)) { c.report_again(id, name, i) }
         return i
     }
     let i = c.add(id, name, ty)
@@ -447,10 +475,12 @@ fn Checker.declaration(mut c: Checker, d: Declaration) {
 
 /// Checks one name of a declaration, and what it starts with.
 priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarator) {
-    match c.scope.declared_again(d, declarator, c.dialect) {
+    let again = c.scope.declared_again(d, declarator, c.dialect)
+    match again {
         .New => {}
         .Known => return
-        .Changed => c.warn(declarator.id, .InitializedTwice { name: declarator.name.clone() })
+        .Changed | .Replaced =>
+            c.warn(declarator.id, .LastCounts { name: declarator.name.clone(), is_everywhere: again is .Replaced })
     }
     let .Some(ty) = c.scope.type_of(d, declarator) else {
         c.report(declarator.id, .NoLength { name: declarator.name.clone() })
@@ -477,6 +507,10 @@ priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarato
         let most = if is_engines || !c.dialect.keeps_values() { ARGUMENT_PLACES } else { MAX_ARGUMENTS }
         c.parameters(declarator.id, params, most)
     }
+    if !c.scope.is_in_function() && c.first_type(declarator, ty) is .Some(was) {
+        c.warn(declarator.id, .FirstCounts { name: declarator.name.clone(), was: was.clone() })
+        ty = was
+    }
     let is_variable = d.has(.Var) || c.scope.is_in_function()
     let is_other_name = !is_variable && declarator.other_name(ty) is .Some(_)
     if is_other_name && c.scope.find_declared(declarator.name, c.dialect) is .Some(_) {
@@ -497,7 +531,8 @@ priv fn Checker.declarator(mut c: Checker, d: Declaration, declarator: Declarato
     c.declared[i].standing.note(d)
     match declarator.value {
         .Some(.Expr(_) | .List(_, _)) if d.has(.Strip) => {}
-        .Some(value) if value is .Expr(_) | .List(_, _) => c.variable_value(i, declarator, ty, value, is_other_name)
+        .Some(value) if value is .Expr(_) | .List(_, _) =>
+            c.variable_value(i, declarator, ty, value, is_other_name, again)
         .Some(value) => c.function_value(i, d, declarator, ty, value)
         .None => {}
     }
@@ -538,11 +573,11 @@ fn Checker.forbid_changes(mut c: Checker, i: u64, name: str, ty: Type) {
 
 /// Checks what `declared[i]` starts with, which isn't a function's body.
 priv fn Checker.variable_value(
-    mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value, is_other_name: bool
+    mut c: Checker, i: u64, declarator: Declarator, ty: Type, value: Value, is_other_name: bool, again: Again
 ) {
     let is_assigned = !c.scope.is_lasting() && c.dialect.keeps_values()
     // A value can be given again, if it's the same one.
-    let is_again = c.has_first_value(declarator.name, ty, value)
+    let is_again = again is .Replaced || c.has_first_value(declarator.name, ty, value)
     if c.declared[i].is_initialized && !is_assigned && !is_again {
         c.report(declarator.id, .InitializedTwice { name: declarator.name.clone() })
         return
@@ -664,7 +699,7 @@ priv fn Checker.function_value(mut c: Checker, i: u64, d: Declaration, declarato
         c.report(declarator.id, .WrongPlace { what: "a function", got: ty.clone() })
         return
     }
-    let change = c.declared[i].standing.change(d, value, c.dialect)
+    let change = c.declared[i].standing.change(declarator.name, d, value, c.dialect)
     match change {
         .Skip => return
         .Refuse => {
@@ -679,6 +714,7 @@ priv fn Checker.function_value(mut c: Checker, i: u64, d: Declaration, declarato
             c.declared[i].standing.is_excused = true
             return
         }
+        .Replace => c.warn(declarator.id, .LastCounts { name: declarator.name.clone(), is_everywhere: true })
         .Set | .Wrap | .Follow => {}
     }
     c.declared[i].standing.set(d, value)
