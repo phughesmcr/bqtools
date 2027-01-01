@@ -80,9 +80,9 @@ priv fn output_of(options: Options) -> std.path.OsPath fails { cli.Usage } {
 }
 
 /// Where to look for what the level is made from.
-priv fn material_for(options: Options) -> Material {
+priv fn material_for(options: Options) -> mapbuild.Material {
     let (wads, folders) = (options.wad.clone(), options.game_folder.clone())
-    Material { places: Places { map: options.map.path.clone(), wads, folders } }
+    mapbuild.Material { places: mapbuild.Places { map: options.map.path.clone(), wads, folders } }
 }
 
 /// What the light of a level needs of its surfaces: they can't be cut into parts of a single step.
@@ -90,117 +90,92 @@ priv fn check_cut(texels: Option<u32>) fails { cli.Usage } {
     if texels is .Some(n) && n > 0 && n < 32 { fail cli.refuse("error: --subdivide is 0 or at least 32") }
 }
 
+/// Prints a line about what's wrong. It can have names from a map in it, which mustn't tell a terminal what to do.
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(words.printable(line)) }
+
 /// Makes the level once, and says what's in the map and what's wrong with it. The answer is the exit status. It only
 /// fails if whoever read the output has stopped.
-priv fn make_level(options: Options, output: std.path.OsPath, mut m: Material) -> u8
+priv fn make_level(options: Options, output: std.path.OsPath, mut m: mapbuild.Material) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError }
 {
     let shown = m.places.map.display_safe()
-    let why = try { return make(options, output, mut m)? } catch {
+    let why = try {
+        let Report { text, status } = make(options, output, mut m)?
+        for warning in std.mem.take(mut m.warnings) { say(warning) }
+        std.sys.Stdio.write_out(words.printable(text))?
+        return status
+    } catch {
         mapfile.Fault { line, problem } => "$shown:$line: ${mapfile.Fault { line, problem }.message()}"
         tool.CliError { why } => why
         tool.Unfit { why } => "${output.display_safe()}: $why"
-        NoRoom { what } => "$shown: ${too_much(what)}"
+        mapbuild.NoRoom { what } => "$shown: ${mapbuild.NoRoom { what }.message()}"
         disk.Overwritten { path } => "bqbsp: ${path.display_safe()}: ${disk.Overwritten { path }.message()}"
         std.sys.IoError { kind, path } => {
             if kind is .BrokenPipe { fail std.sys.IoError { kind, path } }
             "bqbsp: $path: $kind"
         }
     }
+    for warning in m.warnings { say(warning) }
     say(why)
     1
 }
 
-/// Reads the map, and does with it what was asked for.
-priv fn make(options: Options, output: std.path.OsPath, mut m: Material) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
-    fails { std.sys.IoError, mapfile.Fault, tool.CliError, tool.Unfit, NoRoom, disk.Overwritten }
-{
-    let path = m.places.map.clone()
-    m.inputs.note(path)
-    let text = std.sys.Fs.read_os(path)?
-    m.sources.add(path.display_safe(), text)
-    let map = mapfile.Map.from_bytes(text)?
-    let game = options.game ?? mapfile.game_named(text) ?? .Quake
-    if options.game is .None && mapfile.strange_game(text) is .Some((name, line)) {
-        let place = "${path.display_safe()}:$line"
-        let taken = game.name()
-        say("$place: `$name` isn't a game known here, so this is for $taken: `--game` can say another one")
-    }
-    if options.convert is .Some(format) {
-        convert(mut map, format, game, output, mut m)?
-        return 0
-    }
-    m.gather(mut map, options, game)?
-    check_places(output, m.inputs)?
-    m.sources.tell(mapc.leave_out(mut map, options.omit, game))
-    m.sources.tell(mapc.slips_in(map, game))
-    if !options.only_entities { return compile(map, options, output, m)? }
-    save_entities(map, output, m)?
-    0
-}
+/// What came of a map, for whoever asked, and the exit status.
+priv struct Report { text: str, status: u8 = 0 }
 
-/// Finds the map's pictures, and brings in what it wants of other maps.
-priv fn Material.gather(mut m: Material, mut map: mapfile.Map, options: Options, game: bsp.Game)
-    needs { std.sys.Fs, std.sys.Stdio }
-    fails { tool.CliError }
+/// Reads the map, and does with it what was asked for.
+priv fn make(options: Options, output: std.path.OsPath, mut m: mapbuild.Material) -> Report
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, mapfile.Fault, tool.CliError, tool.Unfit, mapbuild.NoRoom, disk.Overwritten }
 {
-    let left_out = map.leave_out_layers()
-    if left_out > 0 {
-        let what = words.counted(left_out, "entity is", "entities are")
-        say("${m.places.map.display_safe()}: $what left out, in layers that aren't for export")
-    }
-    m.pictures = open_pictures(map, game, m.places, mut m.inputs)
-    m.pictures.meet(mut map, mut m.inputs)
-    m.add_maps(mut map, options.add)?
-    say_all(m.bring_in(mut map))
+    let (map, game) = m.open(options.game)?
+    if options.convert is .Some(format) { return convert(mut map, format, game, output, mut m)? }
+    m.gather(mut map, game, options.add)?
+    check_places(output, m.inputs)?
+    m.tidy(mut map, options.omit)
+    if options.only_entities { save_entities(map, output, mut m)? } else { compile(map, options, output, mut m)? }
 }
 
 /// Puts the map's entities into the level that's there.
-priv fn save_entities(map: mapfile.Map, output: std.path.OsPath, m: Material)
-    needs { std.sys.Fs, std.sys.Stdio }
+priv fn save_entities(map: mapfile.Map, output: std.path.OsPath, mut m: mapbuild.Material) -> Report
+    needs { std.sys.Fs }
     fails { std.sys.IoError, tool.Unfit, disk.Overwritten }
 {
     let entities = mapc.entities_alone(map, m.pictures.game)
-    m.sources.tell(entities.warnings)
+    m.warn(entities.warnings)
     let (bytes, level) = with_entities(std.sys.Fs.read_os(output)?, entities, m.pictures.game)?
-    m.sources.tell(mapc.stuck_in(map, level))
+    m.warn(mapc.stuck_in(map, level))
     disk.save(output, bytes, m.inputs.paths)?
     let many = words.counted(map.entities.len(), "entity", "entities")
-    let line = "${m.places.map.display_safe()}: $many put into ${output.display_safe()}\n"
-    std.sys.Stdio.write_out(words.printable(line))?
+    Report { text: "${m.places.map.display_safe()}: $many put into ${output.display_safe()}\n" }
 }
 
 /// Makes the level, and the files beside it.
-priv fn compile(map: mapfile.Map, options: Options, output: std.path.OsPath, m: Material) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
-    fails { std.sys.IoError, NoRoom, disk.Overwritten }
+priv fn compile(map: mapfile.Map, options: Options, output: std.path.OsPath, mut m: mapbuild.Material) -> Report
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, mapbuild.NoRoom, disk.Overwritten }
 {
-    let shown = m.places.map.display_safe()
-    let game = m.pictures.game
-    say_all(m.pictures.warnings)
-    say_all(m.pictures.missing(map, shown, m.sources))
-    let compiled = mapc.compile(map, game, mapc.Options {
+    let wishes = mapc.Options {
         max_texels: options.subdivide ?? 256,
         is_filled: !options.no_fill,
         has_lit_liquids: options.lit_liquids,
-    })
-    m.sources.tell(compiled.warnings)
-    let made = compiled.level(map)
-    m.sources.tell(mapc.stuck_in(map, made.level))
-    add_textures(mut made, m.pictures, if options.no_pictures { .Size } else { .Picture })
+    }
+    let game = m.pictures.game
+    let (compiled, made) = m.compile(map, wishes, if options.no_pictures { .Size } else { .Picture })
     // Quake II's levels have their brushes anyway.
     if options.brush_list && game != .Quake2 {
         let lists = bsp.brush_list_bytes(compiled.brush_list())
         made.level.extra_lumps.push(bsp.ExtraLump { name: b"BRUSHLIST", data: lists })
     }
-    let bytes = level_file(made.level, game, shown, options.original_format)?
+    let bytes = m.level_file(made.level, options.original_format)?
     disk.save(output, bytes, m.inputs.paths)?
     save_beside(output, compiled, if options.opaque_liquids { .Opaque } else { .Clear }, m.inputs)?
     save_extended_tex_info(output, made.extended_tex_infos, m.inputs)?
-    std.sys.Stdio.write_out(words.printable("$shown: ${summary(map, game)}\n${sizes(made.level, bytes.len())}\n"))?
-    if options.leaktest && compiled.leak is .Some(_) { 1 } else { 0 }
+    Report {
+        text: "${m.places.map.display_safe()}: ${summary(map, game)}\n${sizes(made.level, bytes.len())}\n",
+        status: if options.leaktest && compiled.leak is .Some(_) { 1 } else { 0 },
+    }
 }
 
 pub fn main() -> u8 {

@@ -1,0 +1,103 @@
+/// Takes a level from its map to one with light, in two steps: soon as one can play it, and then finished.
+///
+/// Nothing is written. The first step leaves out what takes long: the light that walls throw back, the darkness in
+/// corners, and the exact answer to what can be seen from where. `Build.finish` does those, and gives up as soon as
+/// nobody wants them any more, as the map has changed again by then.
+namespace mapbuild
+
+/// A level with all its walls, but without light and without what can be seen from where.
+pub struct Build {
+    priv level: bsp.Level
+    priv portals: bsp.Portals
+    priv light: light.Options
+}
+
+/// What keeps a map from becoming a level to play: a line for each mistake.
+pub struct Unplayable {
+    pub mistakes: Vec<str>
+    /// If it has a hole, the way from something in the level out through it.
+    pub way: Vec<vec.Vec3F64> = []
+}
+
+/// How much memory the exact answer may take, in bytes. A level that needs more keeps the rough one.
+priv const MAX_MEMORY: u64 = 4_000_000_000
+
+/// Reads the map, and makes its walls. `bqbsp` makes the best of a map with a hole or with a brush that makes no sense.
+/// This is for a game that goes on, where the last level is better than that one. Things keep the numbers that `numbers`
+/// has for them, which then has those of this level.
+pub fn Material.build(mut m: Material, mut numbers: Numbers) -> Build
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { Unplayable }
+{
+    let map = try {
+        let (map, game) = m.open()?
+        m.gather(mut map, game)?
+        map
+    } catch {
+        mapfile.Fault { line, problem } => {
+            let why = mapfile.Fault { line, problem }.message()
+            fail Unplayable { mistakes: ["${m.sources.place(line)}: $why"] }
+        }
+        tool.CliError { why } => fail Unplayable { mistakes: [why] }
+        std.sys.IoError { kind, .. } => {
+            fail Unplayable { mistakes: ["${m.places.map.display_safe()}: ${reason(kind)}"] }
+        }
+    }
+    m.tidy(mut map)
+    let (compiled, made) = m.compile(map)
+    let lost = [m.line_of(warning) for warning in compiled.warnings if warning.is_loss]
+    if !lost.is_empty() { fail Unplayable { mistakes: lost } }
+    if compiled.leak is .Some(leak) {
+        // The compiler says which thing finds its way out as one of its warnings.
+        let line = map.entities[leak.entity].line
+        let mistakes = [m.line_of(warning) for warning in compiled.warnings if warning.line == line]
+        fail Unplayable { mistakes, way: leak.way.clone() }
+    }
+    numbers.keep(mut made.level)
+    let Finds { pictures, palette, glows, warnings } = find_for_light(made.level, m.places.map, m.places.folders)
+    m.warnings.append_move(warnings)
+    Build {
+        level: made.level,
+        portals: compiled.portals(.Clear),
+        light: light.Options {
+            pictures, palette, glows, extended_tex_infos: made.extended_tex_infos,
+            // A file beside the level would be for the one on the disk.
+            has_colours: true,
+        },
+    }
+}
+
+/// The level with direct light and with a rough answer to what can be seen from where, which leaves nothing out.
+pub fn Build.sketch(b: Build) -> bsp.Level needs { std.tasks.Tasks } fails { bsp.TooBig } {
+    let without = [bsp.Pair { key: std.bytes.of_str(key), value: b"0" } for key in ["_bounce", "_dirt"]]
+    let light = light.Options { world: without, ..b.light.clone() }
+    b.lit(vis.find_roughly(b.portals), light)?
+}
+
+/// The finished level. `is_wanted` gets asked now and then, and there's nothing once it isn't.
+pub fn Build.finish(b: Build, is_wanted: () -> bool) -> Option<bsp.Level>
+    needs { std.tasks.Tasks } fails { bsp.TooBig }
+{
+    let visible = match try vis.Solver.new(b.portals, MAX_MEMORY) {
+        .Ok(solver) => {
+            while solver.step() { if !is_wanted() { return .None } }
+            solver.finish()
+        }
+        .Err(_) => vis.find_roughly(b.portals)
+    }
+    if !is_wanted() { return .None }
+    .Some(b.lit(visible, b.light)?)
+}
+
+priv fn Build.lit(b: Build, visible: vis.Visible, options: light.Options) -> bsp.Level
+    needs { std.tasks.Tasks } fails { bsp.TooBig }
+{
+    let level = b.level.clone()
+    visible.store(mut level)?
+    vis.set_ambient(mut level, [], options.extended_tex_infos)
+    let _ = light.light_level(mut level, options)?
+    level
+}
+
+/// A warning with its map and its line.
+priv fn Material.line_of(m: Material, warning: mapc.Warning) -> str { "${m.sources.place(warning.line)}: ${warning.text}" }
