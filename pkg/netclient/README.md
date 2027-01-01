@@ -18,7 +18,7 @@ loop {
         }
     }
     link.tick(now)
-    if link.is_due(now) { provide { netclient.Around(level, obstacles, box) } { link.act(input, now) } }
+    if link.is_due(now) { provide { Around(level) } { link.act(input, now) } }
     for datagram in link.take_datagrams() { socket.send(datagram.to, datagram.bytes) }
 }
 ```
@@ -29,7 +29,7 @@ It opens no socket and no file: packets and recordings go in as bytes, packets c
 - **`DemoPlayer` plays a recording**: a `.dem` of Quake, a `.qwd` of a player in QuakeWorld, or an `.mvd` of a whole game. It can jump, and go faster or slower.
 - **`Snapshot` is all that there is to see at one moment**, with what has happened since the last one. It's in the values of [qcserver](../qcserver/README.md), whatever the protocol, so a client shows it as it shows its own game.
 - **`Told.Effects` has the names of [a mod's effects](../qw/README.md#effects-of-a-mod)** that the server has told so far, so that their files are read before one shows.
-- **`Around` is what the player's own body runs into**: the level, doors and lifts where the server had them last, and other players.
+- **What the player's own body runs into** is up to the caller, who provides a `movement.Space`, as `Around` above: the level, doors and lifts where the server had them last, and other players.
 - **`Ending` says why it's over.** To put that in words is up to whoever shows it.
 - **A level can wait for its files.** After `wait_for`, `take_due` returns nothing until they've come or the server doesn't give them.
 
