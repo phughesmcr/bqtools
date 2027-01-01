@@ -77,6 +77,7 @@ while !search.is_done() {
 - **QuakeWorld's `status` gets no answer**, as a stranger could have the long list of players sent to a third person. Lists of servers can ask Quake's way.
 - **FTEQW gets QuakeWorld's protocol at once.** It asks both ways, and the server only answers that one.
 - **A password counts on the server's own machine too.** FTEQW lets everybody there in without it.
+- **A list of servers hears no address of this one**, only `0/0`. Quake and Ironwail can't read that, and then join at the address that the answer came from. Their own servers name one that they think is theirs, which is wrong behind a router.
 - **The search finds IPv4 only**, at home and through masters, as those list nothing else. `ask` works with both. A name that has both kinds of address is asked at the one of IPv4, since most servers only listen there.
 - **On the local network, each address of IPv6 counts by itself.** Otherwise a ban would be for everybody there.
 - **It asks each neighbour at home by itself.** Quake sends one packet to everybody on the network, but Wi-Fi often loses those. So it asks the 254 addresses that differ in the last number only, in some four seconds. On a larger network, name the server. A machine that is on the internet with no router in between asks nobody.
