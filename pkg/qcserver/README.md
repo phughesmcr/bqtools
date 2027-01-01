@@ -151,7 +151,7 @@ The version of 24 December 2026 has left FTEQW for an engine of its own. Its pro
 
 ## Another program while it runs
 
-`server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 1 ms on an M4 Pro for `e1m1`, and up to 7 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`.
+`server.adopt(program)` goes on with a program that was changed, between two frames of a level. It takes 5 ms on a Ryzen 9 9900X for `e1m1`, and 134 ms for the 4,600 entities of Arcane Dimensions' `ad_sepulcher`. Nearly all of that goes into the spawn functions, as said below.
 
 - **All that both programs have goes along**, by its name and its type: globals, fields, functions that wait to be called, texts, buffers, tables and open files. What's new starts as the source says.
 - **A global that the game never changed takes the new first value**, so a number that you change in the source counts at once. If the game has written just the old first value there, nobody can tell, and it takes the new one too.
@@ -173,7 +173,7 @@ FTEQW's `applycompile` writes the game out as text and reads it back, and a mons
 - **Whoever would be in a wall** is moved to the nearest place that could be reached before, and that has room.
 - **The world's spawn function doesn't run again**, as it would set up the whole game. Only the world's keys are new.
 
-[mapbuild](../mapbuild/README.md) makes such a level in memory, and keeps the numbers of its doors and lifts.
+On the same machine it takes 3 ms for `e1m1`, and 22 ms for a level from a map of 7 MB. [mapbuild](../mapbuild/README.md) makes such a level in memory, and keeps the numbers of its doors and lifts.
 
 ## Monsters that know the way
 

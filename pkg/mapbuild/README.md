@@ -20,3 +20,12 @@ material.inputs.have_changed()                  // whether the map or something 
 - **`Numbers` keeps who is `*1`, `*2` and so on** from one version to the next. A compiler counts them, so one more door at the start of a map would give all others another number, and a game that goes on knows its doors by those.
 - **`finish` looks between the steps of `vis`** whether anybody still wants it, and once more before the light. The light itself can't be given up.
 - **A level with more than 10,000 openings keeps the rough answer**, as the exact one can take minutes on every core, and the game needs those too. Quake's own levels have some 3,000. Such a level takes longer to draw, and [bqvis](../../docs/mapping/first-level.md#2-the-three-tools) gives the file the exact one when it's done.
+
+These are times on a Ryzen 9 9900X, in milliseconds. The two large maps are from Ter Shibboleth, and `e1m1` and `e3m4` are Quake's levels, turned back into maps with [bsp2map](../bsp2map/README.md).
+
+| Map | Size | Walls | `sketch` | `finish` |
+|---|--:|--:|--:|--:|
+| `e1m1` | 1 MB | 59 | 15 | 89 |
+| `e3m4` | 1 MB | 70 | 16 | 56 |
+| `shib2` | 7 MB | 591 | 535 | 554 |
+| `shib3` | 21 MB | 2070 | 6524 | 6544 |

@@ -15,6 +15,7 @@ Start the game with the map, and not with a level made from it:
 The game makes the level and puts you into it. Then change something in TrenchBroom and save. A moment later you stand in the new level, at the same spot. [Your first level](../mapping/first-level.md#5-change-something) tries this with a map that comes with the tools, and without Quake.
 
 - **It comes in two steps.** The first has the light that comes straight from the lamps. The finished one follows, with the light that walls throw back. If you save again before that, it begins with the newest map.
+- **It's quick.** On a Ryzen 9 9900X a level like `e1m1` shows a tenth of a second after the save, and is finished a tenth later. A map of 7 MB takes 1.2 seconds and then half a second, and one of 21 MB takes nine and then seven.
 - **What you haven't touched stays as it is.** A monster is where it has walked to, a door that's open stays open, and what you've shot is dead. What's new starts as in a new level, and so does a thing whose keys or whose brushes you've changed.
 - **Who would be in a wall is moved out of it**, to the nearest place with room. If there's none, the console says so, and `noclip` helps.
 - **A mistake changes nothing.** If the level has a hole, or a brush makes no sense, the game goes on in the last one that was whole. What's wrong is in a corner with its line until it's mended, and a line of dots leads through the hole.
