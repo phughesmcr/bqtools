@@ -19,9 +19,21 @@ How to look for faults on every level, play one by a script, check that a mod do
 ./bqserver check mymod/progs.dat id1/pak1.pak
 ```
 
-This runs every level in the PAK, each for 10 seconds, on all cores. It names the levels that had faults, and then ends with exit status 1. A number after the PAK is another length in seconds.
+This plays every level in the PAK, each for 90 seconds of the game, on all cores. The 29 levels of `pak1.pak` took half a second here. It names what went wrong in each, and ends with exit status 1 if anything did. This mod has no dogs, and its shotgun calls a function that isn't there:
 
-There's no player in these levels. So it finds what goes wrong when a level starts and while its monsters stand about, and nothing that takes a shot, a touch or a button. For those there are the next two ways, and [`compare`](#do-two-programs-play-the-same) with the same program twice, which has a player who roams and shoots.
+```text
+e1m1                2188 thinks, 614 faults
+  no spawn function for monster_dog
+  613 x called a function that doesn't exist
+```
+
+Each level has a player who roams, fires every weapon and starts over after dying. In `SECONDS`, which come after the PAK, less than 80 leave out some weapons. It looks for these faults:
+
+- **The program goes wrong**, as with that call, or a loop that doesn't end.
+- **A thing in the level has no spawn function.** The engine leaves it out, and only says so on the console. Each name is there once.
+- **The level can't start.**
+
+The player follows no plan, so what takes a key, a secret or a boss may never happen. All levels are played on hard, so things that are only there on easy aren't looked at. For what has to happen there are the next two ways. A file in `maps` without a place to start, such as a mod's model of glass, runs without a player.
 
 ## Check that it does what it should
 

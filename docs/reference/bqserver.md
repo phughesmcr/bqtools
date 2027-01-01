@@ -10,13 +10,13 @@ All commands and options of bqserver, which runs Quake's levels without a screen
 |---|---|
 | `bqserver serve MAP` | [Hosts a game](../playing/server.md#start-it) |
 | `bqserver find [SERVER]...` | [Lists the games](#who-else-plays) that can be joined |
-| `bqserver check FILE PAK [SECONDS]` | Runs every level in a PAK, and says which ones had faults |
+| `bqserver check FILE PAK [SECONDS]` | Plays every level in a PAK with a player who roams and fires, and says [which ones had faults](../modding/testing.md#look-for-faults-on-every-level) |
 | `bqserver compare A B MAP\|PAK [SECONDS [SCRIPT]]` | [Says whether two programs play the same](../modding/testing.md#do-two-programs-play-the-same), and if not, where they first differ |
 | `bqserver play FILE MAP [SCRIPT]` | Runs a level with a player that follows [a script](../modding/testing.md#play-a-level-by-a-script) |
 | `bqserver map FILE MAP [SECONDS]` | Runs a level without a player |
 | `bqserver demo DEMO\|PAK` | Says what's in recorded games, `.dem`, `.qwd` or `.mvd`, and whether all of it can be read |
 
-`FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`. `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. `map` and `check` run a level for 10 seconds by default. `map`, `play` and `check` exit with 1 if the program had faults.
+`FILE`, `A` and `B` are a `progs.dat` or a game's `.pak`. `MAP` is a `.bsp` or `pak0.pak:maps/e1m1.bsp`. `map` runs a level for 10 seconds by default, and `check` plays each for 90. `map`, `play` and `check` exit with 1 if the program had faults.
 
 ## Options of `serve`
 

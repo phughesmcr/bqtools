@@ -1,6 +1,7 @@
-/// `bqserver check`: runs every level in a PAK for a while, and says which ones go wrong.
+/// `bqserver check`: plays every level in a PAK for a while, and says which ones go wrong.
 ///
-/// No level needs to know about another, so they run in parallel, each with a VM of its own.
+/// Most of a game's code only runs when somebody is there, so the player of `bqserver compare` goes round in each. No
+/// level needs to know about another, so they run in parallel, each with a VM of its own.
 namespace bqserver
 
 /// How a level went.
@@ -9,13 +10,17 @@ priv struct Checked {
     thinks: u64 = 0
     /// What went wrong while it ran.
     failures: Vec<qcserver.Failure> = []
-    /// Why it couldn't run at all.
+    /// Classnames in it that the program has no spawn function for.
+    unknown: Set<str> = Set.new()
+    /// Why it couldn't start, or go on.
     refusal: Option<str> = .None
 }
 
-priv fn Checked.is_fine(c: Checked) -> bool { c.failures.is_empty() && c.refusal is .None }
+priv fn Checked.faults(c: Checked) -> u64 { c.failures.len() + c.unknown.len() }
 
-/// Runs each level of `pak` for so many seconds with the program in `file`. It fails if any had faults.
+priv fn Checked.is_fine(c: Checked) -> bool { c.faults() == 0 && c.refusal is .None }
+
+/// Plays each level of `pak` for so many seconds with the program in `file`. It fails if any had faults.
 priv fn check_levels(file: std.path.OsPath, pak: std.path.OsPath, seconds: f64)
     needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, tool.CliError }
 {
@@ -23,7 +28,7 @@ priv fn check_levels(file: std.path.OsPath, pak: std.path.OsPath, seconds: f64)
     let maps = levels_in(pak)?
 
     // What the programs print would come out all mixed up.
-    let results = provide { qcvm.Console.Null } {
+    let results = provide { qcvm.Console.Null, engine.ProgramFiles } {
         std.tasks.par_map_dynamic(maps, 1) { map => check_level(program, file, map, seconds) }
     }
 
@@ -52,19 +57,33 @@ priv fn is_level(name: std.path.OsPath) -> bool {
 }
 
 /// Plays one level. A level that can't start is a result too, so that the others go on.
+///
+/// Some mods keep models made of brushes among their levels. Nobody can start in those, so nobody's sent there.
 priv fn check_level(p: progs.Program, program_path: std.path.OsPath, map_path: std.path.OsPath, seconds: f64) -> Checked
     needs { std.sys.Fs, qcvm.Console }
 {
-    let checked = Checked { map: engine.level_name(map_path) }
-    try {
-        let (game, loaded) = start_map(p.clone(), program_path, map_path)?
-        checked.failures.append_move(move loaded.failures)
-        checked.failures.append_move(run_for_seconds(mut game, seconds)?)
-        checked.thinks = game.server.thinks
+    let has_start = (try engine.has_start(map_path)).ok() ?? false
+    let (company, script): (Company, Script) =
+        if takes_players(p) && has_start { (.WithPlayer, tour(seconds)) } else { (.Alone, wait(seconds)) }
+    let s = Session.new(p.clone(), program_path, map_path, move script)
+    let refusal = try {
+        s.stay(company)?
+        Option<str>.None
     } catch {
-        tool.CliError { why } => checked.refusal = .Some(words.printable(why))
+        tool.CliError { why } => .Some(why)
     }
-    checked
+    Checked { map: s.map, thinks: s.game.server.thinks, failures: s.failures, unknown: s.unspawned, refusal }
+}
+
+/// Plays the script to its last step on one level. Whoever finds the way out, or dies, starts there again.
+priv fn Session.stay(mut s: Session, company: Company) needs { std.sys.Fs, qcvm.Console } fails { tool.CliError } {
+    s.begin(company)?
+    while !s.is_over() {
+        s.advance()?
+        // Nobody is there to see or hear these.
+        let _ = s.game.server.take_events()
+        if s.game.wanted_level() is .Some(_) { s.enter(s.map.clone())? }
+    }
 }
 
 /// The name of a level, for the start of a line about it. It comes from a file or a PAK, which may be anyone's.
@@ -75,8 +94,11 @@ priv fn level_column(map: str) -> str {
 }
 
 priv fn Checked.print(c: Checked) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let line = level_column(c.map)
-    if c.refusal is .Some(why) { return std.sys.Stdio.write_out("$line$why\n")? }
-    std.sys.Stdio.write_out("$line${c.thinks} thinks, ${c.failures.len()} faults\n")?
+    let told = if c.refusal is .Some(why) { words.printable(why) } else { "${c.thinks} thinks, ${c.faults()} faults" }
+    std.sys.Stdio.write_out("${level_column(c.map)}$told\n")?
+    for class in c.unknown.items_view() {
+        let name = if class.is_empty() { "something without a classname" } else { words.printable(class) }
+        std.sys.Stdio.write_out("  no spawn function for $name\n")?
+    }
     print_failures(c.failures)?
 }
