@@ -55,6 +55,7 @@ What each version brings, for those who use it. The text of a version is also th
 - `bqlevel check` finds faces without their light also in levels that have it only in an extra lump.
 - The server and a player's prediction have [one copy](pkg/movement/README.md) of how a player speeds up, slows down and slides along walls.
 - For games in Blood, `qc.Attenuation.None` is `qc.Attenuation.Everywhere`, which is what it does.
+- `play` is smaller. Its menu is the package [`menu`](pkg/menu/README.md). Hosting, the search for games, passwords and `rcon` are [`lobby`](pkg/lobby/README.md), so an app hands `poll_network` a `lobby.Network`, and asks the session and not its round for `next_change`.
 
 ## 0.1.4
 

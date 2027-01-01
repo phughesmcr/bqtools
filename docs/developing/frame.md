@@ -6,7 +6,7 @@ What happens between a key and the picture that shows it, on one machine and ove
 
 ## Who knows what
 
-Each of these only calls those below it, but for `play`, which has `netserver` let guests into a player's own game:
+Each of these only calls those below it, but for `play`, which has `netserver` let guests into a player's own game, through [lobby](../../pkg/lobby/README.md):
 
 ```text
 bqplay   bqagent   bqweb             bqserver           the apps: a window, lines of text, a page, a server
