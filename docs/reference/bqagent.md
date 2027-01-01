@@ -61,7 +61,7 @@ tick 424, e1m1: health 84, armour 0, Shotgun 23, at 251 544 24, facing 182 and 6
 
 A control is `+` and its name in the console, such as `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump` or `+attack`. It's let go when the step ends. `do +forward` holds it until `do -forward`, or until `go to`, `explore` or an order for a fight takes over.
 
-A line that makes no sense changes nothing, and gets an answer that starts with `error:`. `do disconnect` leaves the level, and `do map` starts another. An empty line, or one that starts with `//`, gets no answer.
+A line that makes no sense changes nothing, and gets an answer that starts with `error:`. `do disconnect` leaves the level, and `do map` starts another. `do playdemo NAME` plays a recording: `step`, `wait`, `look` and `expect` are about whoever made it, and what would move the player gets an error. An empty line, or one that starts with `//`, gets no answer.
 
 ### Finding the way
 
@@ -599,7 +599,7 @@ With `--json` each answer is one line of JSON, with the same in it. Names of fie
 - A `fault` has a `place` if the program has names: `{"tick":865,"kind":"fault","text":"runaway loop","place":{"function":"begin_wave","file":"game.qc","line":4521}}`.
 - A player in `things` has a `name`, which they chose.
 - `comrades` has the `id`, `name` and `distance` of each, without a distance if they're dead.
-- `hash` stands for the state of the game's program: its variables, and what's in the level. If two games went the same way, it's the same, also after a `load`. With others there's none.
+- `hash` stands for the state of the game's program: its variables, and what's in the level. If two games went the same way, it's the same, also after a `load`. With others or in a recording there's none.
 - A way that ends in lava or slime has `into`, such as `"drop":64.0,"into":"lava"`.
 - `look` adds `things` and `ways`, `map` adds `plan`, and `inventory` and `picture` add a field of their own name.
 - `wait` adds `check`, such as `{"wanted":"x < 0 within 720 ticks","holds":true,"found":"x is -3.15"}`. `expect` gives only that and the tick.
