@@ -28,8 +28,8 @@ linear struct Easel {
 fn Easel.new(device: Held, width: u64, height: u64, samples: u64)
     -> Easel needs { System } fails { drawcalls.Error } {
     // How near each pixel is matters only while the card draws, so it takes no memory. So it is for samples.
-    let depth = new_texture(device, DEPTH, width, height, TO_DRAW_ON, NOWHERE, samples)?
-    let canvas = match try new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON, ONLY_ON_CARD) {
+    let depth = new_texture(device, DEPTH32_FLOAT, width, height, RENDER_TARGET, MEMORYLESS, samples)?
+    let canvas = match try new_texture(device, BGRA8_UNORM, width, height, SHADER_READ + RENDER_TARGET, PRIVATE) {
         .Ok(canvas) => canvas
         .Err(error) => {
             depth.release()
@@ -41,13 +41,15 @@ fn Easel.new(device: Held, width: u64, height: u64, samples: u64)
         shown: Vec.new(), turn: 0, has_picture: false
     }
     errdefer Easel.release(move e)
-    if samples > 1 { put(mut e.samples, new_texture(device, COLOUR, width, height, TO_DRAW_ON, NOWHERE, samples)?) }
+    if samples > 1 {
+        put(mut e.samples, new_texture(device, BGRA8_UNORM, width, height, RENDER_TARGET, MEMORYLESS, samples)?)
+    }
     for _ in 0..TURNS {
         e.pictures.push(
-            new_texture(device, COLOUR, width, height, TO_READ + TO_DRAW_ON + TO_READ_OTHERWISE, SHARED)?
+            new_texture(device, BGRA8_UNORM, width, height, SHADER_READ + RENDER_TARGET + PIXEL_FORMAT_VIEW, SHARED)?
         )
         e.shown.push(
-            held(System.new_view(e.pictures[e.pictures.len() - 1].object, SHOWN_COLOUR))?
+            held(System.new_view(e.pictures[e.pictures.len() - 1].object, BGRA8_UNORM_SRGB))?
         )
     }
     e
@@ -67,16 +69,16 @@ fn Easel.number(e: Easel) -> u64 {
     if e.has_picture { e.shown[(e.turn + TURNS - 1) % TURNS].object.number() } else { 0 }
 }
 
-/// The names of Metal for what happens to a texture before it's drawn on, and after that.
-priv const CLEAR: u64 = 2 // MTLLoadActionClear
-priv const LOAD: u64 = 1 // MTLLoadActionLoad
-priv const FORGET_FIRST: u64 = 0 // MTLLoadActionDontCare
-priv const FORGET: u64 = 0 // MTLStoreActionDontCare
-priv const KEEP: u64 = 1 // MTLStoreActionStore
-priv const BLEND: u64 = 2 // MTLStoreActionMultisampleResolve
+/// What happens to a texture before it's drawn on, and after that.
+priv const LOAD_ACTION_CLEAR: u64 = 2
+priv const LOAD_ACTION_LOAD: u64 = 1
+priv const LOAD_ACTION_DONT_CARE: u64 = 0
+priv const STORE_ACTION_DONT_CARE: u64 = 0
+priv const STORE_ACTION_STORE: u64 = 1
+priv const STORE_ACTION_MULTISAMPLE_RESOLVE: u64 = 2
 
-/// The number of Metal for work that has ended well.
-priv const DONE: u64 = 4 // MTLCommandBufferStatusCompleted
+/// The work has ended well.
+priv const COMMAND_BUFFER_STATUS_COMPLETED: u64 = 4
 
 /// A picture on its way. Somebody has to finish or to stop it.
 linear struct Work { priv commands: Held, priv encoder: Held }
@@ -86,9 +88,9 @@ priv fn plan_for(texture: Object, move first: Colour) -> (Object, Object) needs 
     let plan = System.pass_plan(System.pass_class())
     let colour = System.at(System.colours(plan), 0)
     System.set_texture(colour, texture)
-    System.set_load(colour, CLEAR)
+    System.set_load(colour, LOAD_ACTION_CLEAR)
     System.set_clear_colour(colour, move first)
-    System.set_store(colour, KEEP)
+    System.set_store(colour, STORE_ACTION_STORE)
     (plan, colour)
 }
 
@@ -99,12 +101,12 @@ fn Easel.begin(e: Easel, queue: Held) -> Work needs { System } fails { drawcalls
     let (plan, colour) = plan_for(on, Colour { alpha: 0.0 })
     if e.samples is .Some(_) {
         System.set_blend_of(colour, e.canvas.object)
-        System.set_store(colour, BLEND)
+        System.set_store(colour, STORE_ACTION_MULTISAMPLE_RESOLVE)
     }
     let depth = System.depth_of(plan)
     System.set_texture(depth, e.depth.object)
-    System.set_load(depth, CLEAR)
-    System.set_store(depth, FORGET)
+    System.set_load(depth, LOAD_ACTION_CLEAR)
+    System.set_store(depth, STORE_ACTION_DONT_CARE)
     System.set_clear_depth(depth, 0.0)
     let .Some(encoder) = System.encoder(commands, plan) else { fail .NoRoom }
     Work { commands: kept(commands), encoder: kept(encoder) }
@@ -136,7 +138,7 @@ fn Easel.finish(
     for i in 0..std.num.max(parts.len(), 1) {
         if i < parts.len() && parts[i].1.bloom > 0.0 { halos.spread(commands.object, e.canvas.object, parts[i].0)? }
         let (plan, colour) = plan_for(e.pictures[e.turn].object, Colour {})
-        if i > 0 { System.set_load(colour, LOAD) }
+        if i > 0 { System.set_load(colour, LOAD_ACTION_LOAD) }
         let .Some(encoder) = System.encoder(commands.object, plan) else { fail .NoRoom }
         System.use_fragment_texture(encoder, e.canvas.object, 0)
         // A shader may not lack a texture, even if it leaves it alone.
@@ -146,7 +148,9 @@ fn Easel.finish(
     }
     System.commit(commands.object)
     System.wait(commands.object)
-    if System.status(commands.object) != DONE { fail .GaveUp(reason(System.error_of(commands.object))) }
+    if System.status(commands.object) != COMMAND_BUFFER_STATUS_COMPLETED {
+        fail .GaveUp(reason(System.error_of(commands.object)))
+    }
     e.turn = (e.turn + 1) % TURNS
     e.has_picture = true
 }
@@ -155,9 +159,9 @@ fn Easel.finish(
 @derive(Copy)
 struct Brush { priv encoder: Object }
 
-/// The names of Metal for triangles, and for a list of `u32`.
-priv const TRIANGLES: u64 = 3 // MTLPrimitiveTypeTriangle
-priv const LONG: u64 = 1 // MTLIndexTypeUInt32
+/// Triangles, and a list of `u32`.
+priv const PRIMITIVE_TYPE_TRIANGLE: u64 = 3
+priv const INDEX_TYPE_UINT32: u64 = 1
 
 fn Brush.use(b: Brush, pipeline: Held, depth: Held) needs { System } {
     System.use_pipeline(b.encoder, pipeline.object)
@@ -213,10 +217,12 @@ fn Brush.put_pose(b: Brush, pose: drawcalls.Pose) needs { System } {
 
 /// Draws triangles whose corners have the numbers from `first` on in a list.
 fn Brush.draw_listed(b: Brush, list: Held, first: u32, count: u32) needs { System } {
-    System.draw_listed(b.encoder, TRIANGLES, count.to_u64(), LONG, list.object, first.to_u64() * 4)
+    System.draw_listed(
+        b.encoder, PRIMITIVE_TYPE_TRIANGLE, count.to_u64(), INDEX_TYPE_UINT32, list.object, first.to_u64() * 4
+    )
 }
 
 /// Draws triangles whose corners have the numbers from `first` on themselves.
 fn Brush.draw(b: Brush, first: u32, count: u32) needs { System } {
-    System.draw(b.encoder, TRIANGLES, first.to_u64(), count.to_u64())
+    System.draw(b.encoder, PRIMITIVE_TYPE_TRIANGLE, first.to_u64(), count.to_u64())
 }
