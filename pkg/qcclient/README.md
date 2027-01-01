@@ -14,6 +14,7 @@ A program draws a list of views of the level, `client.views`, and a page that li
 - **`game` is the server that has the settings**, since a program reads and changes the player's. If the game runs on another machine, `StartOptions.rules` has what its server says about itself, such as `deathmatch` and `skill`, and `client.receive_rules` tells of changes.
 - **A program that draws the view needs the level** in `StartOptions.level`. Without it, what asks for a level is refused.
 - **`client.receive_news`** gives the program what the game's things say about themselves. `client.takes_key` and `client.change_input` let it have its say before the game does.
+- **`client.page.writings`** says what can be read on the last page, and where.
 - **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
 - **`client.adopt(program, mut game)`** goes on with a program that was changed. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along. One from a server can't be changed.
 - **What a program wants from others** waits in `client.client_events`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
