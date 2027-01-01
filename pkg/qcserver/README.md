@@ -35,7 +35,7 @@ The caller provides a `qcvm.Console` for what programs print.
 
 What Quake, Ironwail and Quakespasm-Spiked (QSS) agree on is right, and [FTEQW](https://github.com/fte-team/fteqw) for what only it has.
 
-Mods of version 6 are made for Quake's oddities or work around them, so those stay. A program of version 7 is made for FTEQW, and gets FTEQW's better way in five things:
+Mods of version 6 are made for Quake's oddities or work around them, so those stay. A program of version 7 is made for FTEQW, and gets FTEQW's better way in seven things:
 
 | | Version 6 | Version 7 |
 |---|---|---|
@@ -44,6 +44,8 @@ Mods of version 6 are made for Quake's oddities or work around them, so those st
 | Doors that turn | In the way only [if the program asks](#differences-that-can-matter) | In the way as you see them |
 | What a player who steps up something stands on | For a frame, still the floor below | The step, at once |
 | `sv_maxvelocity`, unless somebody sets it | 2000 | 10000 |
+| The sky | Splashes, like a liquid | Is air |
+| The box of the world itself | 0 | That of the level |
 
 `vectoyaw` gives whole degrees in all of these engines, and so it does here. A frame of the game lasts a 72nd of a second however many pictures the screen shows, and a `think` hears the very time that it asked for. So in version 6 only what's due more than 72 times a second comes late.
 
@@ -69,8 +71,6 @@ A move that ends at a wall can end up to a 32nd of a unit sooner here, as in QSS
 - **Whoever rides on a lift stays on the ground**, as in QSS. In Quake an ogre on `e3m6` falls on its lift again in every frame, and a grenade would clatter there.
 - **What starts inside something still hits what's ahead of it.** On `e2m5` a box of health falls out of the level in Quake, and here it's there. Who gets touched is as in Quake: a rocket fired right in front of somebody hits them, and not the wall behind.
 - **The world faces nowhere.** Quake keeps the `angles` that `e3m3` gives it.
-
-The world's box isn't counted. Here it's that of the level, and in Quake it's 0.
 
 A player from a script, who runs, jumps and shoots at random, soon meets other random numbers than on id's server. With [the same walks](../answers/README.md) for both, a player, their rockets and a grenade stay within 0.02 units.
 
@@ -190,13 +190,23 @@ A program for Hexen II or its mission pack Portal of Praevus says so in its head
 
 Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Then scripts tried those and the 42 levels of the whole game with every class: all weapons and artifacts, all 92 ways out, and saving and loading. A player who stood before each kind of monster lost health to all of them but the rats, which don't bite, and two that wait for something to wake them: the snake, and Eidolon's helpers. Nobody has played them through.
 
-These things differ from the original:
+We ran those 57 levels on Hammer of Thyrion's server too, and on this one with the original's way to trace a line, as [for Quake](#held-against-ids-own-server). Both had the same random numbers and a player who made the same moves. After each of 400 frames, or until the level ended, we compared every field of every entity, bit for bit. In each of seven runs, with other moves and classes, 43 to 49 levels were exact. In the others no number was off by more than a ten-thousandth of its size, but for two levels: on `ravdm5` what rides on a pusher stays on the ground here, and on `meso5` rounding gave an entity another number.
 
+For that we made its server round, count and number things as this one does, and do these things like this one too:
+
+- Levels with more than 32,767 clip nodes are read right. In the original, golems fall through the floor there.
+- A door that turns somebody does that once, and not again with each try to push them out of its way.
+- A monster that takes a step is where it went for everybody at once. The original forgets that when a program asks for the step with `movestep`.
+- Only walls hold what isn't solid itself.
+- In the main game a fire imp comes up or down to you. Hammer of Thyrion takes a flag of the program's for one of the mission pack's, and leaves the imp at its height.
+
+These differ as well:
+
+- Who is caught in a corner gets out, as in Quake here.
 - What hovers does so at the same speed however long a frame is.
 - When a monster looks along a line, that's a line. In the original it's as thick as the monster. FTEQW has mended that too.
 - `restart` typed by hand does what the game does when a player dies: the level and what they have are as when they came.
 - An effect that fades by itself isn't saved.
-- `FL_HUNTFACE`, `FL_NOZ` and `FL_SET_TRACE` aren't there. No program of Raven's uses them.
 - Players on other machines join over QuakeWorld's protocol: see [netserver](../netserver/README.md#hexen-ii). The original's own protocols aren't here.
 
 ## Levels of Quake II and Half-Life
