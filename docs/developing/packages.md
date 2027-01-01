@@ -110,6 +110,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [words](../../pkg/words/README.md) | Splits text into words and numbers, as the engines do, and reads the marks that colour its letters |
 | [vec](../../pkg/vec/README.md) | Points, directions and angles, rounded as the engines do |
 | [checksum](../../pkg/checksum/README.md) | The checksums by which engines compare files |
+| [ear](../../pkg/ear/README.md) | Hears what's typed into a program that has other things to do |
 | [dynlib](../../pkg/dynlib/README.md) | Finds the system's libraries for the packages that call them |
 | [slot](../../pkg/slot/README.md) | Changes what lies in an `Option`, without a copy of it |
 | [corrupt](../../pkg/corrupt/README.md) | Damages files at random, for tests |

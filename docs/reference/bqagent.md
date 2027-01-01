@@ -327,7 +327,7 @@ in sight
 
 ## With others
 
-With `--with-others` it joins servers, or lets others join. [On Windows](../install.md#on-windows) that doesn't work well yet. Time then passes as on a wall clock, also while the agent thinks: `step 72` takes a second. So several commands at once are better than one at a time.
+With `--with-others` it joins servers, or lets others join. Time then passes as on a wall clock, also while the agent thinks: `step 72` takes a second. So several commands at once are better than one at a time.
 
 Nobody else is there at first. Whoever plays on without joining or hosting reads that in their first answer to anything but `do`: `nobody else is in this game, and nobody can join it`. It names the commands for both.
 

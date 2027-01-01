@@ -1,0 +1,181 @@
+/// The standard input of a program that goes on whether anybody types or not.
+///
+/// The system says when something has come in, but Windows only does so for the network. There a thread waits for each
+/// line, and nothing can wake that one before somebody types again. That's why `Ear.close` can end the program.
+namespace ear
+
+/// Hears what comes in, once `listen` was called.
+pub linear struct Ear {
+    priv way: Way = .Closed
+    priv token: std.sys.Token = std.sys.Token { raw: 0 }
+    /// The thread, if it has one.
+    priv readers: Vec<Reader> = Vec.new_linear()
+}
+
+/// How it knows that something came in.
+@derive(Copy, Eq)
+priv enum Way {
+    /// It doesn't listen, or nothing will come in any more.
+    Closed
+    /// The system says so.
+    Told
+    /// It looks each time. That's for a file, which never keeps anybody waiting.
+    Looking
+    /// The thread has it.
+    Helped
+}
+
+/// A thread that reads, and what it has read. An empty piece stands for the end.
+priv linear struct Reader {
+    thread: std.sys.Thread<()>
+    words: std.sync.Channel<std.bytes.Bytes>
+}
+
+/// What the thread takes along.
+pub linear struct Errand {
+    priv words: std.sync.Sink<std.bytes.Bytes>
+    priv waker: std.sys.Waker
+}
+
+/// Starts the thread. It's a service of its own because a thread can't use a standard input that only a test has.
+pub shareable service Helper {
+    /// Nothing comes back if there can't be one.
+    fn start(move errand: Errand) -> Option<std.sys.Thread<()>> {
+        errand.end()
+        .None
+    }
+}
+
+/// A thread for the program's own standard input.
+pub layer Helper.Live: Helper needs { std.sys.Stdio, std.sys.Threads } {
+    fn start(move errand: Errand) -> Option<std.sys.Thread<()>> {
+        thread_in(std.sys.Thread.spawn(move errand) { move errand => errand.run() })
+    }
+}
+
+/// The thread, or else the end of what it should have done.
+fn thread_in(
+    move started: Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<Errand>>
+) -> Option<std.sys.Thread<()>> {
+    match move started {
+        .Ok(thread) => .Some(move thread)
+        .Err(std.sys.Thread.SpawnError { arg, .. }) => {
+            arg.end()
+            .None
+        }
+    }
+}
+
+/// Nobody helps, which is enough wherever the system itself says when something came in.
+pub layer Helper.Nobody: Helper {}
+
+/// What somebody has heard.
+pub enum Sound {
+    Silence
+    Words(std.bytes.Bytes)
+    /// Nothing will come in any more. It says so once.
+    End
+}
+
+/// The standard input.
+priv const INPUT: i32 = 0
+
+/// How many lines wait for the program at most, before the thread waits too.
+priv const ROOM: u64 = 64
+
+/// It hears nothing before `listen`.
+pub fn Ear.new() -> Ear { Ear {} }
+
+/// Listens no more. This comes last, when all else is done and said: if the thread still waits for a line, which may
+/// never come, the program ends right here with `status`.
+pub fn Ear.close(move e: Ear, status: u8) needs { std.sys.Process } {
+    let Ear { readers, .. } = move e
+    (move readers).drain_with() { move reader =>
+        let Reader { thread, words } = move reader
+        words.close()
+        if !thread.is_finished() { std.sys.Process.exit(status) }
+        thread.join()
+        words.release()
+    }
+}
+
+/// From now on `poller` wakes up with `token` when there's something to hear.
+pub fn Ear.listen(mut e: Ear, mut poller: std.sys.Poller, token: std.sys.Token)
+    needs { std.sys.Poll, Helper }
+{
+    e.token = token
+    e.way = if (try std.sys.Poll.register(mut poller, INPUT, token, std.sys.Interest.of(.Readable))).is_ok() {
+        .Told
+    } else if std.os.target() is .Windows && e.get_help(mut poller) {
+        .Helped
+    } else {
+        .Looking
+    }
+}
+
+/// How long the poller may wait, if nothing else is due for so many nanoseconds.
+pub fn Ear.patience(e: Ear, nanoseconds: u64) -> u64 { if e.way == .Looking { 0 } else { nanoseconds } }
+
+/// What has come in, without waiting for more. `events` is what the poller said last.
+pub fn Ear.hear(mut e: Ear, mut poller: std.sys.Poller, events: [std.sys.PollEvent]) -> Sound
+    needs { std.sys.Poll, std.sys.Stdio }
+{
+    let heard: Option<std.bytes.Bytes> = match e.way {
+        .Closed => .None
+        .Told => if events.any({ event => event.token == e.token }) { .Some(read()) } else { .None }
+        .Looking => .Some(read())
+        .Helped => e.readers.view_linear()[0].words.try_recv().ok()
+    }
+    let .Some(words) = heard else { return .Silence }
+    if !words.is_empty() { return .Words(move words) }
+    if e.way == .Told { std.sys.Poll.deregister(mut poller, INPUT) ?? {} }
+    e.way = .Closed
+    .End
+}
+
+/// What's there, and waits if nothing is. It's empty at the end, and if nobody can read at all.
+priv fn read() -> std.bytes.Bytes needs { std.sys.Stdio } {
+    let words = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut words) ?? 0
+    words
+}
+
+/// Has a thread read, and returns whether there is one.
+fn Ear.get_help(mut e: Ear, mut poller: std.sys.Poller) -> bool needs { Helper } {
+    if !e.readers.is_empty_linear() { return true }
+    let .Ok(waker) = try poller.waker(e.token) else { return false }
+    let words: std.sync.Channel<std.bytes.Bytes> = std.sync.Channel.new(ROOM)
+    match move Helper.start(Errand { words: words.sink(), waker: move waker }) {
+        .Some(thread) => {
+            e.readers.push_linear(Reader { thread: move thread, words: move words })
+            true
+        }
+        .None => {
+            words.release()
+            false
+        }
+    }
+}
+
+fn Errand.end(move e: Errand) {
+    let Errand { words, waker } = move e
+    words.release()
+    waker.release()
+}
+
+/// Reads until nothing comes in any more, or until nobody wants it.
+priv fn Errand.run(move e: Errand) needs { std.sys.Stdio } {
+    loop {
+        let words = read()
+        let is_over = words.is_empty()
+        if !e.give(move words) || is_over { break }
+    }
+    e.end()
+}
+
+/// Hands something over, and returns whether anybody still wanted it.
+fn Errand.give(e: Errand, move words: std.bytes.Bytes) -> bool {
+    let is_wanted = e.words.send(move words).is_ok()
+    e.waker.wake()
+    is_wanted
+}

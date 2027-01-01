@@ -9,6 +9,7 @@ Not released yet.
 **The game and its server.**
 
 - **A log.** With `-condebug`, what the console says is also in [a file](docs/problems.md#a-log), `qconsole.log`. It begins with the version, the system and what draws the level, and has the error that ended the game.
+- **Commands on Windows.** `bqserver` reads what's typed while it runs, and `bqagent --with-others` goes on with the game while it waits for a line.
 
 **For those who make things.**
 

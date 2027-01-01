@@ -86,8 +86,6 @@ What doesn't work there yet:
 
 - **The graphics card.** The game draws with the processor there. If that's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
 - **`*` in the name of a file.** PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
-- **Typing in `bqserver`.** Give it commands with `--command` or `--config` when you start it.
-- **`bqagent --with-others`** waits for your next line before the game goes on.
 
 ## Check a download
 

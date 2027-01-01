@@ -5,10 +5,13 @@
 namespace bqagent
 
 /// What a game with others needs of the machine, besides what every game does.
-priv bundle Outside = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random }
+priv bundle Outside = { std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, ear.Helper }
 
 /// How long a frame lasts, in nanoseconds.
 priv const TICK: u64 = 1_000_000_000 / agent.TICKS
+
+/// Whom the poller names when something was typed.
+priv const KEYBOARD: std.sys.Token = std.sys.Token { raw: 0 }
 
 /// A game that's later than this lets the time go, or it would go on in fast motion until it has caught up.
 priv const TOO_LATE: u64 = 250_000_000
@@ -37,11 +40,12 @@ enum Wish {
 }
 
 /// Plays until the game is over, or until there are no more commands.
-fn play_on<C: Caller>(mut player: Player, mut caller: C) needs {
+fn play_on<C: Caller>(mut player: Player, mut caller: C, mut ear: ear.Ear) needs {
     Outside, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, qcvm.Console, play.Printed
 } fails { std.sys.IoError, GameFailed } {
-    let ear = Ear.open()?
-    defer ear.close()
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? {} }
+    ear.listen(mut poller, KEYBOARD)
     let helpers = play.Helpers.new()
     defer play.Helpers.close(move helpers)
     // A task can take each of these along, but not `helpers`.
@@ -62,18 +66,20 @@ fn play_on<C: Caller>(mut player: Player, mut caller: C) needs {
         let compiling = fork { live.work(watch, requests, builds) }
         defer std.tasks.Task.join_ok(move compiling)
         defer helpers.dismiss()
-        run(mut player, mut caller, mut ear, helpers, mut network)?
+        run(mut player, mut caller, mut ear, mut poller, helpers, mut network)?
     }
 }
 
 /// Has a tick pass whenever one is due, and hears what comes in until the next.
 priv fn run<C: Caller>(
-    mut player: Player, mut caller: C, mut ear: Ear, helpers: play.Helpers, mut network: lobby.Network
+    mut player: Player, mut caller: C, mut ear: ear.Ear, mut poller: std.sys.Poller, helpers: play.Helpers,
+    mut network: lobby.Network
 ) needs {
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.tasks.Tasks,
     qcvm.Console, play.Printed
 } fails { std.sys.IoError, GameFailed } {
     let due = std.sys.Clock.now()
+    let events: Vec<std.sys.PollEvent> = []
     let is_ended = false
     while !player.agent.is_over() {
         let now = std.sys.Clock.now()
@@ -101,7 +107,9 @@ priv fn run<C: Caller>(
         if !words.is_empty() && !std.sys.Stdio.write_out_or_broken_pipe(words.view_of())? { return }
         if is_ended && is_idle { return }
         let has_time = is_idle || player.agent.is_busy()
-        match ear.listen(if has_time { std.u64.saturating_sub(due, std.sys.Clock.now()) } else { 0 }) {
+        let rest = if has_time { std.u64.saturating_sub(due, std.sys.Clock.now()) } else { 0 }
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(ear.patience(rest)))?
+        match ear.hear(mut poller, events) {
             .Silence => {}
             .Words(words) => if caller.receive(words.view_of()) { player.agent.give_up() }
             .End => {
