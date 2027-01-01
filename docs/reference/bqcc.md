@@ -16,6 +16,7 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `bqcc a.blood b.blood` | Compiles the game in these Blood files, to `progs.dat` |
 | `bqcc --emit=qc a.blood b.blood` | Writes the game in these Blood files [as QuakeC](blood-to-quakec.md), to `game.qc` |
 | `bqcc --emit=blood progs.src -o FOLDER` | Writes QuakeC [as a game in Blood](translating.md) |
+| `bqcc --emit=fgd progs.src -o mymod.fgd` | Writes what a level can have for [TrenchBroom](../mapping/trenchbroom.md#your-own-mods-classes), from the comments in QuakeC or in Blood. Without `-o` it's `game.fgd` |
 | `bqcc lsp` | Tells [an editor](#in-an-editor) what's wrong, as you type. For a folder of that name, write `./lsp` |
 
 | Option | |
