@@ -76,6 +76,8 @@ The game and the tools are experimental there. All tests pass on Windows Server 
 
 **The game.** Unpack the ZIP, and open `bqplay.exe`. Keep the folder `horde` beside it, which has the game of ours. On that PC the mouse, the sound and a PlayStation 5 controller worked, by cable and by Bluetooth. Nobody has tried the controller of an Xbox or of a PlayStation 4.
 
+If something goes wrong, `.\bqplay.exe -condebug` in PowerShell has the game write [a log](problems.md#a-log).
+
 **The tools.** Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
 
 None of them is signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.

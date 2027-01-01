@@ -24,6 +24,7 @@ What launchers write for other engines works too: `-basedir`, `-game`, `-hipnoti
 | `-nosound`, `-nomusic`, `-nomouse` | Do without it this time. `-nocdaudio` and `-noextmusic` are the same as `-nomusic` |
 | `-listen 4`, `-port 26005` | Make room for so many players, and say where they join. `-maxplayers` and `-udpport` are the same |
 | `-nolan`, `-noudp` | Let nobody join |
+| `-condebug` | Write [a log](../problems.md#a-log), `qconsole.log` |
 
 Options about memory and the size of the window, such as `-heapsize`, do nothing. For `-dedicated` there's [bqserver](bqserver.md).
 

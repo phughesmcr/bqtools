@@ -90,8 +90,21 @@ bqtools is written for Blood 0.0.29. [Build from source](building.md#blood) says
 
 Blood keeps what it has worked out in `~/.cache/blood`. [CONTRIBUTING.md](../CONTRIBUTING.md) says what can go.
 
+## A log
+
+Start the game with `-condebug`, and all that the console says is also in a file, `qconsole.log`. It begins with the version, the system and how many processors it has for the game. Then it says what draws the level, names each level that you play, and ends with the error if the game couldn't go on. Each start begins it anew.
+
+| | |
+|---|---|
+| Linux, macOS | `~/.local/share/bqtools/qconsole.log` |
+| Windows | `%LOCALAPPDATA%\bqtools\qconsole.log` |
+
+With `--saves DIR` it's in that folder. What others say in a game is in it too, so read it before you give it to anybody.
+
+Without `-condebug`, `condump` in the console writes what it still has into a file.
+
 ## Tell us
 
-If it's none of these, [open an issue](https://github.com/phughesmcr/bqtools/issues/new/choose). The command, what it printed and the version help most. In the game, `condump` writes what the console has said into a file. Please don't attach Quake's own files.
+If it's none of these, [open an issue](https://github.com/phughesmcr/bqtools/issues/new/choose). The command, what it printed and the version help most. In the game, [a log](#a-log) has all that, and what the computer is. Please don't attach Quake's own files.
 
 If a file or a player can crash a program or do harm, [report that in private](../SECURITY.md).

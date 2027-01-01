@@ -6,6 +6,10 @@ What each version brings, for those who use it. The text of a version is also th
 
 Not released yet.
 
+**The game and its server.**
+
+- **A log.** With `-condebug`, what the console says is also in [a file](docs/problems.md#a-log), `qconsole.log`. It begins with the version, the system and what draws the level, and has the error that ended the game.
+
 **For those who make things.**
 
 - [Test a mod on GitHub](docs/modding/testing-on-github.md): each time you push, GitHub compiles your mod, builds its level and plays a script in it. It needs no files of Quake's.

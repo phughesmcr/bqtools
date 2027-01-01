@@ -541,7 +541,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | &c / ^&XX / ^xRGB colours | Yes | Partial | No | Partial | Partial | FTEQW `&cRGB` via `ezcompat_markup` 1. bqtools: `^xRGB`, `^&` front only; no `&cRGB`. QSS skips the codes. DarkPlaces `^xRGB` only |
 | UTF-8 / Unicode (^U, ^{}) text | Yes | Partial | Partial | Off | Yes | QSS reads `^U` and `^{}`. Ironwail converts UTF-8 to and from the Quake character set; DarkPlaces `utf8_enable` 0 |
 | condump | Yes | Yes | Yes | Yes | Yes |  |
-| Log console to file | Off | Off | Off | Off | No | `-condebug`; FTEQW also `log_enable` 0. `-condebug`; DarkPlaces also `log_file`, empty by default |
+| Log console to file | Off | Off | Off | Off | Off | `-condebug`; FTEQW also `log_enable` 0. `-condebug`; DarkPlaces also `log_file`, empty by default |
 
 ### Keys and binds
 

@@ -47,6 +47,8 @@ A `SaveFolder` writes only in its own folder: `NAME.sav`, `NAME.cfg`, `NAME.txt`
 
 `saves.for_server(address)` is a folder in it for one server alone, and `keep_download("maps/NAME.bsp", bytes)` puts a file from that server there. `saves.room_of_downloads()` says how much the files from all servers take on the disk. After `game.use_downloads(.Some(folder))`, the game finds in this folder what it has nowhere else, and after `game.use_downloads(.None)` nothing from any server.
 
+`saves.start_log()` begins a file, `qconsole.log`, and `log.add(text)` adds to it. All of that is in the file whatever becomes of the program.
+
 After `game.keep_files_in(saves)`:
 
 - `game.read_save` and `game.read_config` look into the `SaveFolder` first, and then into the game's folders.
