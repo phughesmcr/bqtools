@@ -1,4 +1,4 @@
-/// The functions of EGL and OpenGL ES that this package needs, found by their names while the program runs.
+/// The functions of EGL, WGL and OpenGL ES that this package needs, found by their names while the program runs.
 namespace gles
 
 /// Calls a function at an address. There is one of these for each kind that is needed: how many numbers it takes, and
@@ -71,8 +71,10 @@ priv extern service Caller {
         at: u64, left: i32, top: i32, width: i32, height: i32, format: u32, part: u32, @ptr mut to: [u8]
     )
 
-    // These are EGL's.
+    /// Where a function is, for EGL and WGL alike.
     @indirect priv fn address(at: u64, @ptr name: [u8]) -> u64
+
+    // These are EGL's.
     @indirect priv fn system(at: u64, kind: u32, native: u64, attributes: u64) -> u64
     @indirect priv fn first_system(at: u64, native: u64) -> u64
     @indirect priv fn start(at: u64, display: u64, major: u64, minor: u64) -> u32
@@ -82,16 +84,23 @@ priv extern service Caller {
     @indirect priv fn context(at: u64, display: u64, config: u64, other: u64, @ptr attributes: [i32]) -> u64
     @indirect priv fn enter(at: u64, display: u64, on: u64, from: u64, context: u64) -> u32
     @indirect priv fn leave(at: u64, display: u64, context: u64) -> u32
+
+    // These are WGL's.
+    @indirect priv fn first_context(at: u64, device: u64) -> u64
+    @indirect priv fn context_like(at: u64, device: u64, other: u64, @ptr attributes: [i32]) -> u64
+    @indirect priv fn enter_context(at: u64, device: u64, context: u64) -> i32
+    @indirect priv fn drop_context(at: u64, context: u64) -> i32
 }
 
 /// What works inside of `System`.
-priv bundle Inside = { dynlib.System, Caller }
+priv bundle Inside = { dynlib.System, Caller, Desktop }
 
 /// All functions that it calls. Their names in C start with a small letter.
 @derive(Copy, Eq, Show, std.arena.Ordinal)
 priv enum Call {
     EglGetProcAddress, EglGetPlatformDisplay, EglGetDisplay, EglInitialize,
     EglBindAPI, EglChooseConfig, EglCreateContext, EglMakeCurrent, EglDestroyContext
+    WglGetProcAddress, WglCreateContext, WglMakeCurrent, WglDeleteContext
     GlActiveTexture, GlAttachShader, GlBindBuffer, GlBindFramebuffer, GlBindRenderbuffer,
     GlBindTexture, GlBlendColor, GlBlendFuncSeparate, GlBlitFramebuffer, GlBufferData
     GlCheckFramebufferStatus, GlClear, GlClearColor, GlClearDepthf,
@@ -109,29 +118,55 @@ priv enum Call {
 
 /// Where each of them is.
 @repr(C)
-struct Calls { priv addresses: [u64; 67] = [0; 67] }
+struct Calls { priv addresses: [u64; 71] = [0; 71] }
 
-/// How many of the functions are EGL's.
+/// How many of the functions are EGL's, and how many are WGL's, which follow.
 priv const OF_EGL: u64 = 9
+priv const OF_WGL: u64 = 4
 
-/// Looks for all of them. If one is missing, that's no card for us.
+/// The library that leads to the card.
+priv fn library() -> dynlib.Library needs { Inside } fails { drawcalls.Error } {
+    let name = if std.os.target() is .Windows { "opengl32.dll" } else { "libEGL.so.1" }
+    dynlib.open(name) catch { dynlib.Missing {} => fail .NoCard }
+}
+
+/// Looks for the functions that make a context: EGL's, or WGL's on Windows.
 fn Calls.find() -> Calls needs { Inside } fails { drawcalls.Error } {
-    let library = dynlib.open("libEGL.so.1") catch { dynlib.Missing {} => fail .NoCard }
-    let c = Calls {}
-    for i in 0..c.addresses.len() {
-        let call: Call = std.arena.Ordinal.of(i)
-        // That's `Call.` and the name.
-        let name = std.text.show(call)
-        let own = "${if i < OF_EGL { "e" } else { "g" }}${name[6..]}"
-        // EGL knows where the functions of OpenGL ES are, those that not every card has as well.
-        c.addresses[i] = if i < OF_EGL {
-            library.find(own) catch { dynlib.Missing {} => fail .NoCard }
-        } else {
-            Caller.address(c.at(.EglGetProcAddress), in_c(own))
-        }
-        if c.addresses[i] == 0 { fail .NoCard }
+    let (library, is_windows, c) = (library()?, std.os.target() is .Windows, Calls {})
+    for i in if is_windows { OF_EGL..OF_EGL + OF_WGL } else { 0..OF_EGL } {
+        c.addresses[i] = library.find(name_in_c(i)) catch { dynlib.Missing {} => fail .NoCard }
     }
     c
+}
+
+/// Looks for those of OpenGL ES. That takes a context which this thread is in, as Windows asks the driver of its card.
+/// If one is missing, that's no card for us.
+fn Calls.find_drawing(mut c: Calls) needs { Inside } fails { drawcalls.Error } {
+    for i in OF_EGL + OF_WGL..c.addresses.len() { c.addresses[i] = c.looked_up(name_in_c(i))? }
+}
+
+/// What C calls the function with that number.
+priv fn name_in_c(i: u64) -> str {
+    let call: Call = std.arena.Ordinal.of(i)
+    // That's `Call.` and the name.
+    let name = std.text.show(call)
+    let first = if i < OF_EGL { "e" } else if i < OF_EGL + OF_WGL { "w" } else { "g" }
+    "$first${name[6..]}"
+}
+
+/// Where the function with that name is, as the driver says. EGL knows them all. WGL leaves out those of OpenGL 1.1,
+/// which its own library has.
+fn Calls.looked_up(c: Calls, name: str) -> u64 needs { Inside } fails { drawcalls.Error } {
+    if !(std.os.target() is .Windows) {
+        let address = Caller.address(c.at(.EglGetProcAddress), in_c(name))
+        if address == 0 { fail .NoCard }
+        return address
+    }
+    let address = Caller.address(c.at(.WglGetProcAddress), in_c(name))
+    // Some drivers say 1, 2, 3 or -1 for none.
+    if address > 3 && address != std.u64.MAX { return address }
+    let library = library()?
+    library.find(name) catch { dynlib.Missing {} => fail .NoCard }
 }
 
 fn Calls.at(c: Calls, call: Call) -> u64 { c.addresses[std.arena.Ordinal.index(call)] }

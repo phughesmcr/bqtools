@@ -82,10 +82,9 @@ If something goes wrong, `.\bqplay.exe -condebug` in PowerShell has the game wri
 
 None of them is signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
 
-What doesn't work there yet:
+**The graphics card** draws the level if you set `vid_renderer gl` in the console. Otherwise the processor does. If that's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
 
-- **The graphics card.** The game draws with the processor there. If that's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
-- **`*` in the name of a file.** PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
+**`*` in the name of a file** doesn't work there. PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
 
 ## Check a download
 

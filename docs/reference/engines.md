@@ -38,7 +38,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| OpenGL / GLES renderer | Yes | Yes | Yes | Yes | Partial | bqtools: OpenGL ES 3 on Linux only (needs libEGL.so.1); Macs use Metal. FTEQW and QSS: desktop OpenGL. Ironwail needs desktop OpenGL 4.3; DarkPlaces uses OpenGL 3.2, or ES on some targets |
+| OpenGL / GLES renderer | Yes | Yes | Yes | Yes | Partial | bqtools: OpenGL ES 3 on Linux and Windows, if you ask for it with `vid_renderer gl`; Macs use Metal. FTEQW and QSS: desktop OpenGL. Ironwail needs desktop OpenGL 4.3; DarkPlaces uses OpenGL 3.2, or ES on some targets |
 | Vulkan renderer | Yes | No | No | No | No | FTEQW: `vid_renderer` vk |
 | Direct3D 9 / 11 renderer | Yes | No | No | No | No | FTEQW: Windows builds only. D3D8 only for Xbox |
 | Metal renderer | No | No | No | No | Yes | bqtools: default on Apple silicon (`vid_renderer`) |
@@ -728,7 +728,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Dedicated server | Yes | Yes | Yes | Yes | Yes | bqtools separate `bqserver` |
 | -window/-fullscreen/-nosound/-nomouse | Yes | Yes | Yes | Partial | Yes | DarkPlaces has no `-nomouse` |
 | Start a level/demo from command line (+cmd) | Yes | Yes | Yes | Yes | Yes |  |
-| Windows build | Yes | Yes | Yes | Yes | Partial | bqtools: as an experiment, and without the graphics card |
+| Windows build | Yes | Yes | Yes | Yes | Partial | bqtools: as an experiment |
 | macOS build | Yes | Yes | No | Yes | Yes | bqtools release: macOS 15+, arm64. Ironwail does not support macOS (needs OpenGL 4.3) |
 | Linux build | Yes | Yes | Yes | Yes | Yes | bqtools `x86_64` (AVX2), arm64 |
 | Android build | Yes | No | No | No | No | DarkPlaces has Android code but no build target |

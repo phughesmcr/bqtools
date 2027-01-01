@@ -1,6 +1,6 @@
 # glcommon
 
-Says what a graphics card has to do for a picture that [render](../render/README.md) has listed: a list of steps, and the numbers that go with them. It calls no card itself. [gles](../gles/README.md) carries the steps out on Linux with OpenGL ES 3, and [card.js](../../apps/bqweb/card.js) in a web page with WebGL 2. Both use the shaders that are here.
+Says what a graphics card has to do for a picture that [render](../render/README.md) has listed: a list of steps, and the numbers that go with them. It calls no card itself. [gles](../gles/README.md) carries the steps out on Linux and Windows with OpenGL ES 3, and [card.js](../../apps/bqweb/card.js) in a web page with WebGL 2. Both use the shaders that are here.
 
 ```text
 let commands = glcommon.CommandList.new()                              // one for all pictures

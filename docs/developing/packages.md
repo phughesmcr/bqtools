@@ -55,7 +55,7 @@ What each package is for. They're in [pkg/](../../pkg/), and each has a README w
 | [drawcalls](../../pkg/drawcalls/README.md) | Prepares the same picture for any graphics card |
 | [metal](../../pkg/metal/README.md) | Draws with the graphics card of a Mac, with Metal |
 | [glcommon](../../pkg/glcommon/README.md) | Has the steps and the shaders for OpenGL ES 3 and WebGL 2 |
-| [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux, with OpenGL ES 3 |
+| [gles](../../pkg/gles/README.md) | Draws with a graphics card on Linux and Windows, with OpenGL ES 3 |
 | [automap](../../pkg/automap/README.md) | Has the plan of a level, seen from above |
 | [sheets](../../pkg/sheets/README.md) | Puts a game's own pictures and letters over the view, as in its bar and its menus |
 | [lettering](../../pkg/lettering/README.md) | Keeps the letters of a game's font in text, and the messages that show for a while |

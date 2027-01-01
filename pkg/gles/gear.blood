@@ -6,6 +6,9 @@ namespace gles
 pub extern service System {
     /// These return 0, or a number that `checked` knows, and then `why` may have a reason, which ends with a 0.
     priv fn open(mut gear: Gear, mut why: [u8]) -> Outcome = "bq_gles_open"
+    /// Goes on with the programs for a moment. `gear.is_done` then says whether that was all.
+    priv fn go_on(mut gear: Gear, mut why: [u8]) -> Outcome = "bq_gles_go_on"
+    priv fn complete(mut gear: Gear, mut why: [u8]) -> Outcome = "bq_gles_complete"
     priv fn look(mut why: [u8]) -> Outcome = "bq_gles_look"
     priv fn start(
         mut gear: Gear, size: Size, shadows: Size, world: [u32], fresh: [u32], corners: [u32], mut why: [u8]
@@ -21,7 +24,7 @@ pub extern service System {
     priv fn close(gear: Gear) = "bq_gles_close"
 }
 
-/// What a program provides so that this package can reach the card. Where there's no EGL, `Card.open` fails.
+/// What a program provides so that this package can reach the card. Where there's neither EGL nor WGL, `Card.open` fails.
 pub bundle Live = { System }
 
 /// All that the card has made for us belongs to the context, and goes with that.
@@ -31,6 +34,9 @@ priv struct Gear {
     priv context: Context = Context {}
     /// By their `glcommon.Shader`.
     priv programs: [Program; 16] = [Program {}; 16]
+    /// How many of them the driver has begun to make, and whether it's done with all.
+    priv begun: u64 = 0
+    priv is_done: bool = false
     /// The two textures with numbers, and how many lines the second has.
     priv world: u32 = 0
     priv fresh: u32 = 0
@@ -55,7 +61,7 @@ priv struct Gear {
 
 /// Two shaders that work together, and where they take their numbers.
 @derive(Copy) @repr(C)
-priv struct Program { number: u32 = 0, frame: i32 = -1, eye: i32 = -1, pose: i32 = -1 }
+priv struct Program { number: u32 = 0, halves: [u32; 2] = [0; 2], frame: i32 = -1, eye: i32 = -1, pose: i32 = -1 }
 
 /// How large a picture is, and how many samples each of its pixels has.
 @derive(Copy, Eq) @repr(C)
@@ -70,8 +76,8 @@ priv struct Board { number: u32 = 0, colours: u32 = 0, store: u32 = 0, depths: u
 /// Numbers of OpenGL, each with its name there.
 priv const PIXELS: u32 = 0x8b30 // GL_FRAGMENT_SHADER
 priv const CORNERS: u32 = 0x8b31 // GL_VERTEX_SHADER
-priv const WORKS: u32 = 0x8b81 // GL_COMPILE_STATUS
 priv const LINKED: u32 = 0x8b82 // GL_LINK_STATUS
+priv const DONE: u32 = 0x91b1 // GL_COMPLETION_STATUS_KHR
 priv const LOWER_LEFT_ZERO_TO_ONE: (u32, u32) = (0x8ca1, 0x935f) // GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT
 priv const DEPTH_MODE: u32 = 0x935d // GL_CLIP_DEPTH_MODE_EXT
 priv const ITS_NAME: u32 = 0x1f01 // GL_RENDERER
@@ -117,44 +123,35 @@ priv const ITS_GLOW: u32 = 0x8003 // GL_CONSTANT_ALPHA
 /// By their `drawcalls.Depth`: nearer, as near, nearer and anywhere.
 priv const TESTS: [u32; 4] = [0x0204, 0x0206, 0x0204, 0x0207] // GL_GREATER, GL_GEQUAL, GL_GREATER, GL_ALWAYS
 
-/// Makes all that it needs for every picture.
+/// Makes all that it needs for every picture, but for the programs.
 priv fn Gear.prepare(mut c: Gear) needs { Inside } fails { drawcalls.Error } {
     let g = c.calls
     // Depth goes from 0 to 1, as big levels flicker far away with any other. Only a card that can do that will do.
     g.do2(.GlClipControlEXT, LOWER_LEFT_ZERO_TO_ONE.0, LOWER_LEFT_ZERO_TO_ONE.1)
     if g.number(DEPTH_MODE) != LOWER_LEFT_ZERO_TO_ONE.1 { fail .NoCard }
-    for i in 0..c.programs.len() {
-        let shader: glcommon.Shader = std.arena.Ordinal.of(i)
-        let source = shader.source()
-        let program = Caller.ask0(g.at(.GlCreateProgram))
-        for (kind, text) in [(CORNERS, source.corners.clone()), (PIXELS, source.pixels.clone())] {
-            let half = compile(g, kind, text)?
-            g.do2(.GlAttachShader, program, half)
-            g.do1(.GlDeleteShader, half)
-        }
-        g.do1(.GlLinkProgram, program)
-        let works: i32 = 0
-        Caller.tell_of(g.at(.GlGetProgramiv), program, LINKED, mut works)
-        if works == 0 { fail .Refused("${std.text.show(shader)}: ${log_of(g, .GlGetProgramInfoLog, program)}") }
-        g.do1(.GlUseProgram, program)
-        for (name, unit) in [
-            ("world", 0i32), ("fresh", 1), ("canvas", 2), ("paint", 3), ("shadows", 4), ("halo", 5)
-        ] {
-            Caller.set(g.at(.GlUniform1i), place_in(g, program, name), unit)
-        }
-        c.programs[i] = Program {
-            number: program,
-            frame: place_in(g, program, "frame"),
-            eye: place_in(g, program, "eye"),
-            pose: place_in(g, program, "pose"),
-        }
-    }
     c.world = new_texture(g)
     c.fresh = new_texture(g)
     c.corners = g.obtain(.GlGenBuffers)
 }
 
-priv fn compile(g: Calls, kind: u32, source: str) -> u32 needs { Inside } fails { drawcalls.Error } {
+/// Hands the next program to the driver, and doesn't ask what came of it, as that waits until the driver is done.
+priv fn Gear.begin_program(mut c: Gear) needs { Inside } fails { drawcalls.Error } {
+    let g = c.calls
+    let shader: glcommon.Shader = std.arena.Ordinal.of(c.begun)
+    let source = shader.source()
+    let number = Caller.ask0(g.at(.GlCreateProgram))
+    let halves = [begin_shader(g, CORNERS, source.corners)?, begin_shader(g, PIXELS, source.pixels)?]
+    for half in halves {
+        g.do2(.GlAttachShader, number, half)
+        // It stays as long as the program.
+        g.do1(.GlDeleteShader, half)
+    }
+    g.do1(.GlLinkProgram, number)
+    c.programs[c.begun] = Program { number, halves }
+    c.begun += 1
+}
+
+priv fn begin_shader(g: Calls, kind: u32, source: str) -> u32 needs { Inside } fails { drawcalls.Error } {
     let shader = Caller.ask1(g.at(.GlCreateShader), kind)
     let text = in_c(source)
     provide { std.mem.Arena } {
@@ -164,10 +161,47 @@ priv fn compile(g: Calls, kind: u32, source: str) -> u32 needs { Inside } fails 
         Caller.text(g.at(.GlShaderSource), shader, 1, [own.as_ptr()], 0)
         g.do1(.GlCompileShader, shader)
     }
-    let works: i32 = 0
-    Caller.tell_of(g.at(.GlGetShaderiv), shader, WORKS, mut works)
-    if works == 0 { fail .Refused(log_of(g, .GlGetShaderInfoLog, shader)) }
     shader
+}
+
+/// Begins one more program. Once it has begun them all, it asks whether they're made, so that `complete` needn't wait.
+/// To begin one can take a tenth of a second, as the driver may read it before it goes on by itself.
+priv fn Gear.go_on(mut c: Gear) needs { Inside } fails { drawcalls.Error } {
+    if c.begun < c.programs.len() { return c.begin_program()? }
+    let g = c.calls
+    // A driver that can't say leaves the number as it is, and an error that nobody should find later.
+    defer { let _ = Caller.ask0(g.at(.GlGetError)) }
+    c.is_done = c.programs.all { program =>
+        let is_done: i32 = 1
+        Caller.tell_of(g.at(.GlGetProgramiv), program.number, DONE, mut is_done)
+        is_done != 0
+    }
+}
+
+/// Begins those programs that are left, looks at what came of all, and tells them where their textures are.
+priv fn Gear.complete(mut c: Gear) needs { Inside } fails { drawcalls.Error } {
+    let g = c.calls
+    while c.begun < c.programs.len() { c.begin_program()? }
+    for i in 0..c.programs.len() {
+        let Program { number, halves, .. } = c.programs[i]
+        let works: i32 = 0
+        Caller.tell_of(g.at(.GlGetProgramiv), number, LINKED, mut works)
+        if works == 0 {
+            let logs = [log_of(g, .GlGetShaderInfoLog, half) for half in halves]
+            logs.push(log_of(g, .GlGetProgramInfoLog, number))
+            let shader: glcommon.Shader = std.arena.Ordinal.of(i)
+            fail .Refused("${std.text.show(shader)}: ${std.text.join(logs, " ").trim()}")
+        }
+        g.do1(.GlUseProgram, number)
+        for (name, unit) in [
+            ("world", 0i32), ("fresh", 1), ("canvas", 2), ("paint", 3), ("shadows", 4), ("halo", 5)
+        ] {
+            Caller.set(g.at(.GlUniform1i), place_in(g, number, name), unit)
+        }
+        c.programs[i].frame = place_in(g, number, "frame")
+        c.programs[i].eye = place_in(g, number, "eye")
+        c.programs[i].pose = place_in(g, number, "pose")
+    }
 }
 
 /// What the card says about a shader or a program.
@@ -542,7 +576,30 @@ priv fn gles_open(mut gear: Gear, mut why: [u8]) -> Outcome {
             errdefer gear.context.release(gear.calls)
             gear.context.enter(gear.calls)?
             defer gear.context.leave(gear.calls)
+            gear.calls.find_drawing()?
             gear.prepare()?
+        }, mut why)
+    }
+}
+
+@c_fn("bq_gles_go_on")
+priv fn gles_go_on(mut gear: Gear, mut why: [u8]) -> Outcome {
+    provide { std.Unsafe, Inside } {
+        told(try {
+            gear.context.enter(gear.calls)?
+            defer gear.context.leave(gear.calls)
+            gear.go_on()?
+        }, mut why)
+    }
+}
+
+@c_fn("bq_gles_complete")
+priv fn gles_complete(mut gear: Gear, mut why: [u8]) -> Outcome {
+    provide { std.Unsafe, Inside } {
+        told(try {
+            gear.context.enter(gear.calls)?
+            defer gear.context.leave(gear.calls)
+            gear.complete()?
         }, mut why)
     }
 }
@@ -552,7 +609,11 @@ priv fn gles_look(mut why: [u8]) -> Outcome {
     provide { std.Unsafe, Inside } {
         told(try {
             let calls = Calls.find()?
-            Context.new(calls)?.release(calls)
+            let context = Context.new(calls)?
+            defer context.release(calls)
+            context.enter(calls)?
+            defer context.leave(calls)
+            calls.find_drawing()?
         }, mut why)
     }
 }

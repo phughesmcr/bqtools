@@ -1,6 +1,6 @@
 # gles
 
-Draws with the graphics card of a Linux system what [render](../render/README.md) draws in software, with OpenGL ES 3. It takes the same `World` and the same listing as [metal](../metal/README.md), which does this on a Mac.
+Draws with the graphics card, on Linux and Windows, what [render](../render/README.md) draws in software, with OpenGL ES 3. It takes the same `World` and the same listing as [metal](../metal/README.md), which does this on a Mac.
 
 **It has drawn with llvmpipe, Mesa's software driver, and through WSL with an RTX 4090 and the graphics of a Ryzen 9900X.** Nobody has tried it on a Linux desktop with a card, so if you have one, please tell us how it does. On the 4090 it's faster than `render` with smooth textures and at 4K. Without a card, `render` is the faster of the two. With Mesa's driver for WSL most tests of this package hang, though the game didn't.
 
@@ -23,9 +23,10 @@ card.finish([(tone, whole)], mut bytes)?                    // red, green, blue 
 
 `card.begin`, `card.add`, `card.next_texel`, `card.take_texels`, `card.finish` and `card.set_quality` work as in `metal`. Everything that can go wrong is an `Error` with a `message`, and then `renderer.draw` still works.
 
-- **Nothing is linked.** It looks for `libEGL.so.1` while the program runs. Where that's missing, `Card.open` fails with `NoCard`.
-- **It has no window.** It draws in memory of the card and copies the picture from there, as Blood's `ui` takes no texture from OpenGL.
+- **The first start takes time.** Drivers turn the shaders into machine code, which took one for an RTX 4090 nine seconds, and keep it for the next start. `Card.open` waits for that. `gles.Opening.start()` doesn't: call its `go_on` once for each frame, and draw with `render` until it returns true.
+- **No library of a card is linked.** It looks for `libEGL.so.1` while the program runs, or for `opengl32.dll` on Windows. Where that's missing, or has no OpenGL ES 3, `Card.open` fails with `NoCard`.
+- **Nobody sees a window.** Windows wants one for OpenGL, so there it has one that never shows. It draws in memory of the card and copies the picture from there, as Blood's `ui` takes no texture from OpenGL.
 - **Only `gear.blood` uses `std.Unsafe`**, to call the functions that it has looked up.
-- **The tests compare it with the renderer.** Without EGL they do nothing, but with `BQTOOLS_NEEDS_CARD=1` one of them fails then.
+- **The tests compare it with the renderer.** Without a card they do nothing, but with `BQTOOLS_NEEDS_CARD=1` one of them fails then.
 
 A package that depends on it needs `allow_ffi: true` on its `Dep`.

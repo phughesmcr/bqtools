@@ -1,6 +1,7 @@
 # Plays horde in the window on Windows with a made-up mouse and made-up keys, and keeps what the screen shows. It fails
 # if the view doesn't turn with the mouse or move with the keys, if the pointer isn't held, if the game doesn't fill
-# the screen when it's asked to, or if it doesn't end when its window is closed.
+# the screen when it's asked to, or if it doesn't end when its window is closed. It asks for a graphics card, and where
+# there's none, the processor has to draw.
 #
 #     pwsh .github/play.ps1 FOLDER PICTURES
 #
@@ -81,7 +82,7 @@ function Expect([bool] $is, [string] $what) {
 
 $wrong = @()
 $said = Join-Path $Pictures "said.txt"
-$game = Start-Process (Join-Path $Folder "bqplay.exe") (Join-Path $Folder "horde/maps/start.bsp") -PassThru `
+$game = Start-Process (Join-Path $Folder "bqplay.exe") (Join-Path $Folder "horde/maps/start.bsp"), "+vid_renderer", "gl" -PassThru `
     -RedirectStandardError $said
 foreach ($i in 1..60) {
     Start-Sleep 1
@@ -142,5 +143,7 @@ if ($game) {
     Stop-Process $game
 }
 
-Get-Content $said
+$words = Get-Content $said
+$words
+Expect ([bool] ($words -match "draws the level")) "it says what draws the level"
 if ($wrong) { throw "It isn't so that $($wrong -join ', or that ')" }
