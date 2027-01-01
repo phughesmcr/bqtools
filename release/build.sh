@@ -28,6 +28,10 @@ if [ "$system" = windows-x86_64 ]; then
     export LINK="libcmt.lib libvcruntime.lib -nodefaultlib:libucrt.lib"
     [ $# -gt 0 ] || set -- cli game
 fi
+# Here the programs run as fast with either kind, and `thin` builds sooner. Nobody has timed it on ARM, where `full` can
+# halve what a picture takes.
+case $system in *-x86_64) lto=thin ;; *) lto=full ;; esac
+export LTO="${LTO:-$lto}"
 # Not everybody has Perl's.
 command -v shasum > /dev/null || shasum() { shift 2 && sha256sum "$@"; }
 
@@ -62,7 +66,7 @@ build_cli() {
     [ "$system" != windows-x86_64 ] || ending=.exe
     mkdir "$work/$name"
     for app in bqagent bqbsp bqcc bqcvm bqlevel bqlight bqpack bqserver bqvis; do
-        (cd "$root" && blood build $app.main --lto "${LTO:-full}" -o "$work/$name/$app$ending")
+        (cd "$root" && blood build $app.main --lto "$LTO" -o "$work/$name/$app$ending")
     done
     cp "$work/$name"/b* "$HORDE_TOOLS/"
     if [ "$system" = windows-x86_64 ]; then

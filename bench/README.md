@@ -7,7 +7,7 @@ blood build bqbench.main --lto full
 blood build bqcc.main --lto full
 ```
 
-The programs to download are built with `--lto full` too, and so was all that we timed for the figures in these docs.
+The programs to download for a Mac and for Linux on ARM are built with `--lto full` too, and so was all that we timed for the figures in these docs. Those for x86-64 are built with `--lto thin`, which on a Ryzen was as fast to within a few hundredths in most of what `blood bench` times.
 
 | Command | What it does |
 |---|---|
