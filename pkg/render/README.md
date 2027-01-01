@@ -29,13 +29,13 @@ Eight pixels side by side are worked out together, with the vectors of `std.simd
 
 | | One core | All twelve |
 |---|---|---|
-| Start of `e1m1`, 1280 by 720 | 3.8 ms | 0.53 ms |
-| The same, 3456 by 2160: the whole screen of a MacBook Pro | 29 ms | 3.6 ms |
-| Start of the far larger `shib3`, 1280 by 720 | 5.8 ms | 0.99 ms |
+| Start of `e1m1`, 1280 by 720 | 3.4 ms | 0.52 ms |
+| The same, 3456 by 2160: the whole screen of a MacBook Pro | 27 ms | 3.3 ms |
+| Start of the far larger `shib3`, 1280 by 720 | 5.8 ms | 1.1 ms |
 | The same, 3456 by 2160 | 41 ms | 5.4 ms |
 | The foundry of [horde](../../examples/horde/README.md) in a fight, 1920 by 1080 | 31 ms | 4.9 ms |
 
-These are from an M4 Pro on 27 December 2026, in a program built with `--lto full`. The first four are the fastest of 100 frames or more, without monsters and things. In the foundry the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [metal](../metal/README.md).
+These are from an M4 Pro, in a program built with `--lto full`. The first four are from 1 January 2027, and each is the fastest of 100 frames or more, with the level's doors but without monsters and items. The foundry is from 27 December 2026, when the renderer was a little slower. There the player turns and shoots while a wave comes in, and it's the middle one of 600 frames. The graphics card takes 1.1 ms for that, with [metal](../metal/README.md).
 
 In `bqplay`, `host_speeds 1` shows how long each picture takes your computer, and `vid_renderer sw` has the processor draw it. [`blood bench -k draw`](../../bench/README.md) times a hall that needs no game, in an ordinary build.
 
@@ -125,10 +125,10 @@ It takes longer. This is the start of `e1m1` at 1280 by 720 again, on the same M
 
 | Mode | One core | All cores |
 |---|---|---|
-| `nn` | 3.8 ms | 0.53 ms |
-| `nll` | 7.9 ms | 1.1 ms |
-| `ln` | 9.4 ms | 1.2 ms |
-| `ll` | 9.8 ms | 1.3 ms |
+| `nn` | 3.4 ms | 0.52 ms |
+| `nll` | 5.5 ms | 0.75 ms |
+| `ln` | 7.3 ms | 0.95 ms |
+| `ll` | 7.8 ms | 0.99 ms |
 
 ### Names
 
