@@ -29,7 +29,7 @@ These work with `--std=qcc` too:
 | `+=`, `-=`, `*=`, `/=`, `&=`, `\|=`, `^=`, `&~=` | `f().x += 1` calls `f` once. `(+)` is another way to write `\|=`, and `(-)` to write `&~=` |
 | `++` and `--`, on either side | |
 | `%`, `^`, `~`, `-x`, `v / 2` | `~` reaches as far as `!` does: `~a & b` is `~(a & b)` |
-| `a ? b : c` | It binds like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
+| `a ? b : c` | It [binds](#how-operators-bind) like `=`, so `a && b ? c : d` is `a && (b ? c : d)` |
 | `v[i]`, `v.x` | Part `i` of a vector, from 0 to 2, and the same as `v_x` |
 | `self->health` | The same as `self.health` |
 | `float *p = &self.health; *p = 5;` | Any engine can set a field through a pointer. Only [FTEQW](quakec-fteqw.md) can read one that way, or point at anything else |
@@ -95,6 +95,35 @@ These work with `--std=qcc` too:
 A function that nothing uses needs no body, except with `--std=qcc`.
 
 None of these words is reserved: each is a name wherever it couldn't mean anything else, and Quake's own `break ()` is still a call. Each can have `__` before it, as in `__static`, for a program that uses the word itself as a macro.
+
+## How operators bind
+
+QuakeC's operators don't bind as C's do. From the tightest to the loosest:
+
+| | By default | With `-F cpriority` |
+|---|---|---|
+| 1 | | `!`, `~` |
+| 2 | `*`, `/`, `%`, `><`, `<<`, `>>`, `&`, `^`, `\|` | `*`, `/`, `%`, `><` |
+| 3 | `+`, `-` | `+`, `-` |
+| 4 | `==`, `!=`, `<`, `>`, `<=`, `>=`, and what a `!` or a `~` is for ends here | `<<`, `>>` |
+| 5 | `=`, `+=` and the like, `? :` | `<`, `>`, `<=`, `>=` |
+| 6 | `&&`, `\|\|` | `==`, `!=` |
+| 7 to 11 | | `&`, then `^`, `\|`, `&&`, and `\|\|` |
+| 12 | | `? :` |
+| 13 | | `=`, `+=` and the like |
+
+So these mean something else with it:
+
+| | By default | With `-F cpriority` |
+|---|---|---|
+| `!a & b` | `!(a & b)` | `(!a) & b` |
+| `!a == b` | `!(a == b)` | `(!a) == b` |
+| `a & b == c` | `(a & b) == c` | `a & (b == c)` |
+| `a \|\| b && c` | `(a \|\| b) && c` | `a \|\| (b && c)` |
+| `a \|\| b ? c : d` | `a \|\| (b ? c : d)` | `(a \|\| b) ? c : d` |
+| `a = b && c` | `(a = b) && c` | `a = (b && c)` |
+
+`!a && b` is `(!a) && b` in both, and `a ? b : c || d` is `a ? b : (c || d)`. `#pragma flag enable cpriority` has the rest of the program read that way, in the files that follow too, up to a `disable`.
 
 ## Whole numbers
 

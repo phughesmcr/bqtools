@@ -14,7 +14,7 @@ let problems = quakec.check(files, quakec.QCC)  // the same, as strictly as id's
 let text = file.to_source()                     // parses to the same tree again
 ```
 
-It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is `(a = b) && c`, and a call with no arguments isn't counted. It also takes [most of what `fteqcc` added](../../docs/reference/quakec.md), and [HexenC](../../docs/reference/quakec-hexen-ii.md).
+It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is `(a = b) && c`, and a call with no arguments isn't counted. A `Dialect` with `cpriority` has operators bind as in C. It also takes [most of what `fteqcc` added](../../docs/reference/quakec.md), and [HexenC](../../docs/reference/quakec-hexen-ii.md).
 
 It never reads a file itself: the caller hands them to a `Project`. For a program of many files, `look_ahead`, `open` and `parse_in_parallel` do on every core what `add` does on one, and the trees are the same.
 

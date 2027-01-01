@@ -33,6 +33,7 @@ priv struct Printer {
     out: std.bytes.Bytes
     depth: u64 = 0
     last: Last = .Other
+    levels: Levels = QUAKEC_LEVELS
 }
 
 /// The file as QuakeC, with those that it includes in their place. A tree that no source gives, with an `else` that
@@ -50,8 +51,10 @@ priv fn Printer.definitions(mut p: Printer, definitions: [Definition]) {
                 p.definitions(file.definitions)
                 continue
             }
-            .Flags(_, names, is_on) =>
+            .Flags(_, names, is_on) => {
                 p.names(if is_on { "#pragma flag enable" } else { "#pragma flag disable" }, names)
+                p.levels = p.levels.after(names, is_on)
+            }
             .Noref(is_on) => p.text(if is_on { "#pragma noref 1" } else { "#pragma noref 0" })
             .Target(target) => p.text("#pragma target ${target.name()}")
             .Frames(names) => p.names("$$frame", names)
@@ -431,7 +434,7 @@ priv fn Printer.body(mut p: Printer, body: Statement) {
 }
 
 /// An expression that can be left out, along with what's before it.
-priv fn Printer.optional(mut p: Printer, before: str, e: Option<Expr>, level: u64 = SEQUENCE) {
+priv fn Printer.optional(mut p: Printer, before: str, e: Option<Expr>, level: u8 = SEQUENCE) {
     if e is .Some(value) {
         p.text(before)
         p.expr(value, level, .None)
@@ -562,7 +565,7 @@ priv fn takes_else(s: Statement) -> bool {
 
 /// Writes `e` where operators up to `level` belong to it, and where an operator of level `follower` comes next. It puts
 /// parentheses round whatever would be read otherwise.
-priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>) {
+priv fn Printer.expr(mut p: Printer, e: Expr, level: u8, follower: Option<u8>) {
     if p.needs_parentheses(e, level, follower) { return p.enclosed("(", e, ")") }
     match e.kind {
         .Literal(literal) => p.literal(literal)
@@ -628,12 +631,12 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
         }
         .Binary(op, left, right) => {
             // Operators group to the left, and assignment to the right.
-            p.expr(left, op.level(), .Some(op.level()))
+            p.expr(left, op.level(p.levels), .Some(op.level(p.levels)))
             p.text(" ${op.name()} ")
-            p.expr(right, op.level() - 1, follower)
+            p.expr(right, op.level(p.levels) - 1, follower)
         }
-        .Assign(target, value) => p.assignment(target, "=", value, ASSIGN_LEVEL, follower)
-        .Compound(op, target, value) => p.assignment(target, "${op.name()}=", value, ASSIGN_LEVEL, follower)
+        .Assign(target, value) => p.assignment(target, "=", value, follower)
+        .Compound(op, target, value) => p.assignment(target, "${op.name()}=", value, follower)
         .Sequence(first, second) => {
             p.expr(first, SEQUENCE, .None)
             p.text(", ")
@@ -641,9 +644,13 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
             p.last = .Start
             p.expr(second, LOOSEST, .None)
         }
-        .Otherwise(value, other) => p.assignment(value, "?:", other, LOOSEST, .None)
+        .Otherwise(value, other) => {
+            p.expr(value, p.levels.choice - 1, .Some(p.levels.choice))
+            p.text(" ?: ")
+            p.expr(other, LOOSEST, .None)
+        }
         .Ternary(condition, yes, no) => {
-            p.expr(condition, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
+            p.expr(condition, p.levels.choice - 1, .Some(p.levels.choice))
             p.text(" ? ")
             p.expr(yes, SEQUENCE, .None)
             p.text(" : ")
@@ -653,16 +660,16 @@ priv fn Printer.expr(mut p: Printer, e: Expr, level: u64, follower: Option<u64>)
 }
 
 /// Writes an operator with one operand, which comes after it.
-priv fn Printer.sign(mut p: Printer, e: Expr, follower: Option<u64>) {
+priv fn Printer.sign(mut p: Printer, e: Expr, follower: Option<u8>) {
     match e.kind {
         .Not(operand) => {
             p.text("!")
             // `!a & b` is `!(a & b)` in QuakeC, but looks like something else.
-            p.expr(operand, if operand.kind is .Binary(_, _, _) { 0 } else { NOT_REACH }, follower)
+            p.expr(operand, if operand.kind is .Binary(_, _, _) { 0 } else { p.levels.not }, follower)
         }
         .Complement(operand) => {
             p.text("~")
-            p.expr(operand, NOT_REACH, follower)
+            p.expr(operand, p.levels.not, follower)
         }
         .Negate(operand) => {
             p.text("-")
@@ -687,15 +694,15 @@ priv fn Printer.sign(mut p: Printer, e: Expr, follower: Option<u64>) {
 }
 
 /// Whether `e` means something else without brackets, where nothing looser than `level` can be.
-priv fn Printer.needs_parentheses(p: Printer, e: Expr, level: u64, follower: Option<u64>) -> bool {
+priv fn Printer.needs_parentheses(p: Printer, e: Expr, level: u8, follower: Option<u8>) -> bool {
     match e.kind {
-        .Binary(op, left, right) => op.level() > level || op is .Mul && p.last is .Start && declares(left, right)
-        .Assign(_, _) | .Compound(_, _, _) => ASSIGN_LEVEL > level
+        .Binary(op, left, right) => op.level(p.levels) > level || op is .Mul && p.last is .Start && declares(left, right)
+        .Assign(_, _) | .Compound(_, _, _) => p.levels.assign > level
         .Sequence(_, _) => SEQUENCE > level
         // The last part of `?:` would take in whatever follows.
-        .Ternary(_, _, _) | .Otherwise(_, _) => ASSIGN_LEVEL > level || follower is .Some(_)
+        .Ternary(_, _, _) | .Otherwise(_, _) => p.levels.choice > level || follower is .Some(_)
         // So would the operand of `!`, within its reach, and that of `-` if it's a field, a call or the like.
-        .Not(_) | .Complement(_) => follower is .Some(next) && next <= NOT_REACH
+        .Not(_) | .Complement(_) => follower is .Some(next) && next <= p.levels.not
         .Negate(_) | .Address(_) | .Follow(_) | .Prefix(_, _) | .Cast(_, _) | .Function(_) | .Made(_) =>
             follower is .Some(0)
         .Literal(_) | .SizeOf(_) | .SizeOfType(_) | .Name(_) | .Member(_, _) | .Index(_, _) | .Vector(_) | .Call(_, _)
@@ -733,11 +740,10 @@ priv fn Printer.list(mut p: Printer, expressions: [Expr]) {
     }
 }
 
-/// Writes an operator that binds as `=` does, with a value after it that's no looser than `level`.
-priv fn Printer.assignment(mut p: Printer, target: Expr, symbol: str, value: Expr, level: u64, follower: Option<u64>) {
-    p.expr(target, ASSIGN_LEVEL - 1, .Some(ASSIGN_LEVEL))
+priv fn Printer.assignment(mut p: Printer, target: Expr, symbol: str, value: Expr, follower: Option<u8>) {
+    p.expr(target, p.levels.assign - 1, .Some(p.levels.assign))
     p.text(" $symbol ")
-    p.expr(value, level, follower)
+    p.expr(value, p.levels.assign, follower)
 }
 
 /// Writes what follows a `.`, which is a single value.

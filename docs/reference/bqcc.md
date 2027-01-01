@@ -135,6 +135,7 @@ These flags change what the code means. `--std=qcc` starts with all of them off:
 | `iffloat` | off | `if (x)` is false for -0, as it always is in a program for FTEQW |
 | `lo` | off | `&&` and `\|\|` leave out their right side when the left one settles the answer |
 | `subscope` | off | A local belongs to the block that it's declared in. Otherwise it's there from then on |
+| `cpriority` | off | [Operators bind as in C](quakec.md#how-operators-bind): `!a == b` is `(!a) == b`, and `a \|\| b ? c : d` is `(a \|\| b) ? c : d` |
 | `autoproto` | on | A global can be used before it's declared, unless it's an array. `fteqcc` has this off |
 | `lax` | off | A value of one type does where another is wanted, as in `string s = 3;`, [with a warning](quakec.md#mistakes-that-fteqcc-lets-through) |
 
