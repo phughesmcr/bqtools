@@ -9,3 +9,4 @@ A small mod for Quake that has all the parts of a large one: pictures, a map, a 
 | [pictures/](pictures) | Four textures, 64 by 64 pixels each |
 | [hop.map](hop.map) | The room, for [TrenchBroom](https://trenchbroom.github.io) or another editor |
 | [hop.qc](hop.qc) | What the pad does, in QuakeC |
+| [hop.txt](hop.txt) | [A test](../../docs/modding/testing-on-github.md) that walks onto the pad |
