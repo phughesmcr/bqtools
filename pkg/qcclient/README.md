@@ -65,6 +65,7 @@ What programs may do:
 - **A menu only draws while it's open**, and its `m_drawloading` isn't called.
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
+- **Places and angles come in full**, a place as a float and an angle in 65,536ths of a circle. FTEQW does the same on most of its servers. On the others, and on servers of bqtools before 0.1.6, a place has steps of an eighth and ends at 4096.
 - **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
 
 What the page looks like:
