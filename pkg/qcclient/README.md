@@ -80,6 +80,7 @@ What the page looks like:
 - **The page lies over all of the views.** In FTEQW a picture that is drawn between two views is between them. What a later view would hide is left out here.
 - **A font is a TrueType file, or a picture with 16 rows of 16 letters.** One with outlines of the PostScript kind, as most `.otf` files have, is refused, and so is one above 32 MiB. What a font lacks comes from the game's letters. Letters are drawn at the size that they show, so the sizes that `loadfont` is given mean nothing here.
 - **`findfont` returns -1 if no font has that name**, as in DarkPlaces. In FTEQW it's 0, and the number of a font that it finds is one too high for `drawfont`.
+- **A game without letters gets ours**, such as a level on its own.
 - **Letters that are red in Quake's font get a tint** in another one. The tint is FTEQW's.
 - **A line break begins a new line at the left edge of the text.** FTEQW goes on at the same distance from it.
 - **The page of a menu has at least 640 x 480 units.** In FTEQW that's up to the player's settings, and a menu for a larger page hangs over the edge.
