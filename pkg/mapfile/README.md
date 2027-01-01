@@ -1,6 +1,6 @@
 # mapfile
 
-Reads and writes the `.map` files of Quake's level editors, such as TrenchBroom. It takes the text and gives the entities, their brushes, and the line that each is on.
+Reads and writes the `.map` files of Quake's level editors, such as TrenchBroom. It takes the text and gives the entities, their brushes, and where in the text each of them is.
 
 ```text
 let map = mapfile.Map.from_bytes(text)?     // fails with a line and what's wrong there
@@ -32,7 +32,14 @@ It reads these formats:
 
 `convert` puts all sides into one format: `.Standard`, `.Valve` or `.Primitives`. It returns the lines of the sides whose textures can't lie there as they did. That only happens in Quake's own format, where rows and columns always have a right angle between them.
 
-`Map` and its parts will also get the places in the text that they were read from. Code that lists all fields of one has to change then, so make them with the package's functions where there is one, such as `from_bytes`.
+An entity, a brush and a side each know their `place` in the text that they were read from, and `key_places` has that of each key with its value. So a tool can show one in an editor, or change a key and leave the rest of the file as its author wrote it:
+
+```text
+let place = map.entities[1].key_places[0]
+place.of(text)                              // "classname" "light"
+```
+
+The places are those of the file that was read. They don't move with what you change in the map.
 
 Only text that isn't a map is refused. Nothing says whether a brush makes sense. Two things to look out for:
 
