@@ -14,6 +14,8 @@ for why in ears.take_failures() { .. }  // such as "There's no sound/misc/none.w
 ```
 
 - **Nothing here can stop a game.** A file that's missing or damaged is silent, and `take_failures` says why, once.
+- **A sound can be an MP3, Ogg Vorbis, Opus or FLAC file**, and what's in it counts, not how its name ends. If `talk.wav` is missing, `talk.opus`, `talk.ogg`, `talk.mp3` or `talk.flac` plays. FTEQW looks for the first two of those, and DarkPlaces for the second.
+- **A compressed sound is decoded while it plays**, a little ahead of what's heard, so no frame waits for it. It may take 300 seconds. The decoded ones can have 128 MiB together, and those that don't play make room for others. On an M4 Pro, 60 that begin at once take 0.3 to 3.3 ms of a 60th of a second while they're decoded, and 6 ms in the worst one, all with Opus. If each is 3 seconds long, they then have 6 MB at the low rates of our tests, or 35 MB in stereo at 48,000 frames a second.
 - **Water, wind and the other sounds of a place** get louder and quieter bit by bit, as in Quake.
 - **Music** is a file with the number of the CD's track, such as `music/track02.ogg`, or with a name. One fades out before the next one starts.
 - **Hexen II** has its music in notes. An app that can play those provides a `Synthesiser`, and any other one `NoSynthesiser`. A recording comes first, unless `bgmtype` is `midi`, and `music.has_choice()` says whether there are both.

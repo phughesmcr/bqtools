@@ -667,7 +667,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | WAV effects with loop cues | Yes | Yes | Yes | Yes | Yes | 8/16-bit |
-| Ogg/Opus/FLAC sound effects | Yes | No | No | Partial | No | FTEQW by extension .opus/.ogg. DarkPlaces Ogg Vorbis only (and tracker files); no Opus or FLAC |
+| Ogg/Opus/FLAC sound effects | Yes | No | No | Partial | Yes | FTEQW by extension .opus/.ogg. DarkPlaces Ogg Vorbis only (and tracker files); no Opus or FLAC. bqtools also MP3 |
 | 3D spatialisation | Yes | Yes | Yes | Yes | Yes |  |
 | Speaker count / surround (`s_numspeakers`) | Yes | No | No | Yes | No | DarkPlaces `snd_channels`, up to 8 |
 | Stereo swap (`s_swapstereo`) | Yes | No | No | Yes | No | DarkPlaces `snd_swapstereo` |

@@ -106,7 +106,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 
 - **Points and corners of a surface are where its door is now**, as in DarkPlaces. In FTEQW they are where the level's file has them.
 - **The nearest point of a surface is exact.** In FTEQW it lies twice as far off.
-- **`soundlength` and `getlight` work without speakers and without a screen.** FTEQW's dedicated server says 0, and the same grey everywhere.
+- **`soundlength` and `getlight` work without speakers and without a screen.** FTEQW's dedicated server says 0, and the same grey everywhere. A compressed sound that's too long to play, with more than 300 seconds, takes 0.
 - **What hangs on something that is pitched and turned stays in its place there.** FTEQW and DarkPlaces do the two turns in the wrong order.
 - **`rotatevectorsbytag` turns the program's directions as the bone has turned.** FTEQW turns them the other way round.
 - **Bones go from any skeleton to any other.** FTEQW's `skel_copybones` leaves one of the two ways out.

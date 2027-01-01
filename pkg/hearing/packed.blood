@@ -1,0 +1,92 @@
+/// Sounds whose files are compressed: MP3, Ogg Vorbis, Opus and FLAC.
+///
+/// Decoding one takes longer than a frame may. So a sound is only decoded once it plays, a little ahead of what's
+/// heard, and no frame waits for all of it. What nobody plays stays as small as its file.
+namespace hearing
+
+/// How much is decoded for one piece at most, as many times as long as the piece is, for all sounds together. And how
+/// much of each sound beyond what the piece needs.
+priv const MOST_AT_ONCE: f64 = 120.0
+priv const AHEAD: f64 = 3.0
+
+/// How many bytes the decoded sounds may have. When there are more, those that don't play now have to go. If that isn't
+/// enough, a sound is silent until others are over.
+priv const MAX_UNPACKED: u64 = 128 * 1024 * 1024
+
+/// A sound in a compressed file, and the clip that gets its samples.
+priv struct Packed {
+    clip: sound.ClipId
+    track: music.Track
+}
+
+/// The compressed sounds of a game.
+priv struct Pack {
+    sounds: Vec<Packed> = []
+    /// Those with samples by now, the oldest first, and how many bytes all of those have or will have.
+    unpacked: Vec<u64> = []
+    byte_count: u64 = 0
+    max_bytes: u64 = MAX_UNPACKED
+}
+
+/// What a file has: samples, or what has to be decoded first.
+enum Found {
+    Plain(sound.Clip)
+    Packed(music.Track)
+}
+
+/// Looks into a file. What's in it counts, and not how its name ends.
+fn Found.from_bytes(bytes: [u8]) -> Found fails { CantPlay } {
+    if bytes.starts_with("RIFF") {
+        return .Plain(sound.Clip.from_wav(bytes) catch { error => fail CantPlay { why: error.message() } })
+    }
+    let track = music.Track.from_bytes(bytes.to_vec()) catch { error => fail CantPlay { why: error.message() } }
+    if track.seconds() > sound.LONGEST {
+        fail CantPlay { why: "it takes more than ${sound.LONGEST.to_u64()} seconds" }
+    }
+    .Packed(move track)
+}
+
+/// Keeps a sound, and has the mixer wait for its samples.
+fn Pack.add(mut p: Pack, move track: music.Track, mut mixer: sound.Mixer) -> sound.ClipId {
+    let clip = mixer.add(sound.Clip.to_come(track.rate().to_u32(), track.frames()))
+    p.sounds.push(Packed { clip, track })
+    clip
+}
+
+/// Decodes what the sounds that play lack for the next `frames`, and then a little of what comes after that.
+fn Pack.unpack(mut p: Pack, frames: u64, mut mixer: sound.Mixer) {
+    let seconds = frames.to_f64() / sound.RATE.to_f64()
+    let left = MOST_AT_ONCE * seconds
+    for ahead in [0.0f64, AHEAD * seconds] {
+        for i in 0..p.sounds.len() {
+            let .Some(lacks) = mixer.lacks(p.sounds[i].clip, frames) else { continue }
+            let rate = p.sounds[i].track.rate().to_f64()
+            let count = std.num.min(lacks + (ahead * rate).to_u64(), (left * rate).to_u64())
+            if count == 0 || !p.has_room(i, mut mixer) { continue }
+            left -= count.to_f64() / rate
+            let channels = p.sounds[i].track.channels()
+            let piece: Vec<f32> = Vec.filled(count * channels, 0.0)
+            let done = p.sounds[i].track.read(mut piece)
+            mixer.append(p.sounds[i].clip, piece[..done * channels], channels)
+        }
+    }
+}
+
+/// Whether the samples of this sound have room, once others that don't play have gone.
+priv fn Pack.has_room(mut p: Pack, sound: u64, mut mixer: sound.Mixer) -> bool {
+    if p.unpacked.contains(sound) { return true }
+    let size = p.sounds[sound].size()
+    while p.byte_count + size > p.max_bytes {
+        let .Some(gone) = p.unpacked.find { i => !mixer.plays(p.sounds[i].clip) } else { return false }
+        p.unpacked.retain { i => i != gone }
+        p.byte_count -= p.sounds[gone].size()
+        p.sounds[gone].track.rewind()
+        mixer.empty(p.sounds[gone].clip)
+    }
+    p.byte_count += size
+    p.unpacked.push(sound)
+    true
+}
+
+/// How many bytes its samples have: 16 bits each, and as much again for what the left and the right don't share.
+fn Packed.size(s: Packed) -> u64 { s.track.frames() * if s.track.channels() == 2 { 4 } else { 2 } }

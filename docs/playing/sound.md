@@ -21,6 +21,10 @@ It's in `id1/music`, as `track02.ogg` and so on, which is how the re-release has
 
 Hexen II has its music on the CD and as MIDI files. The tracks of the CD go into `data1/music`, and play if they're there. The MIDI files only play on a Mac. If you have both there, **Options**, **Sound**, **Music from** chooses.
 
+## Sounds of a mod
+
+They can be WAV, Ogg Vorbis, Opus, MP3 or FLAC files, of up to 5 minutes if they're compressed. If a mod asks for `talk.wav` and only has `talk.ogg`, that plays.
+
 ## Commands
 
 | Command | |

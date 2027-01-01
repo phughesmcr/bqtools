@@ -17,6 +17,7 @@ Not released yet.
 
 **For those who make things.**
 
+- **Compressed sounds.** What a mod plays with `sound` can be [an MP3, Ogg Vorbis, Opus or FLAC file](docs/playing/sound.md#sounds-of-a-mod), and `soundlength` knows how long it is. Until now only music could.
 - **Fonts of your own.** A program on the player's side, or a menu, can [bring a TrueType font along](pkg/qcclient/README.md#differences) with `loadfont`, as in FTEQW and DarkPlaces, and write and measure its text with it. A picture of letters works too.
 - **Live levels.** Save a map in TrenchBroom, and the running game [goes on in the new level](docs/modding/live.md#a-level), with you at the same spot and the same monsters and doors around you. Start it with `bqplay --live mymap.map`. A map with a hole or a mistake changes nothing, and the game shows what's wrong. Others who play with you can get the new level from you.
 - **Live code goes further.** What a [spawn function sets](docs/modding/live.md#with-your-own-mod) counts at once, so an ogre that's there gets the health that you've just given it. Others who allow it get your new `csprogs.dat`.
