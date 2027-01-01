@@ -10,6 +10,10 @@
 # of your clone, which all its worktrees share:
 #
 #     git config bqtools.private 'a name|an address'
+#
+# If another computer runs your tests, this keeps the command for it in the same place:
+#
+#     git config bqtools.test 'ssh ...'
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -66,6 +70,6 @@ if [ "${1:-}" != --text ]; then
     lint=$(blood lint) || fail "blood lint: $lint"
     advice=$(printf '%s\n' "$lint" | grep -E '^[^ ]+\.blood:[0-9]+' | grep -v '^vendor/' || true)
     [ -z "$advice" ] || fail "blood lint: $advice"
-    blood test --all-reaching
+    sh -c "$(git config bqtools.test || echo 'blood test --all-reaching')"
 fi
 echo "Ready to push: $(git rev-list --count $new) new commits"
