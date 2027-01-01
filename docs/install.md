@@ -82,7 +82,7 @@ If something goes wrong, `.\bqplay.exe -condebug` in PowerShell has the game wri
 
 None of them is signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
 
-**The graphics card** draws the level if you set `vid_renderer gl` in the console. Otherwise the processor does. If that's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
+**The graphics card** draws the level if you set `vid_renderer gl` in the console. Otherwise the processor does. It worked with an RTX 4090 and with the graphics inside a Ryzen 9900X, which were slower than that processor's cores. Windows decides which card a program gets, and [the log](problems.md#a-log) says which one it was. If it's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
 
 **`*` in the name of a file** doesn't work there. PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
 
