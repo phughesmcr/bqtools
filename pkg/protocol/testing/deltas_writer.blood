@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_ents.c in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Writes `Deltas` as FTEQW's server does, for the tests of this package and others. Nothing else here sends them.
+namespace protocol
+
+/// Says what's in sight `now`, as what has changed since `before`. Without that, the server starts over. Whatever is
+/// new is told as what differs from how it is at `first`.
+///
+/// The byte that says what it is isn't there yet, and in Quake's own protocol the number of a step can follow that.
+pub fn Writer.deltas(mut w: Writer, time: f32, before: Option<Vec<Seen>>, now: [Seen], first: [Seen] = []) fails {
+    Unfit
+} {
+    w.float(time)
+    let old = before ?? []
+    if before is .None { w.short(0x8000)? }
+    for one in old { if body_in(now, one.entity) is .None { w.delta_number(one.entity, 0x8000)? } }
+    for one in now {
+        if body_in(old, one.entity) is .Some(known) {
+            if known == one.body { continue }
+            w.delta_number(one.entity, 0)?
+            w.body_changes(known, one.body, 0)?
+        } else {
+            w.delta_number(one.entity, 0)?
+            w.body_changes(body_in(first, one.entity) ?? Body {}, one.body, 1 << 8)?
+        }
+    }
+    w.short(0)?
+}
+
+/// Says how a thing is at first.
+pub fn Writer.push_first_body(mut w: Writer, seen: Seen) fails { Unfit } {
+    w.byte(66)
+    w.large_entity(seen.entity)?
+    w.body_changes(Body {}, seen.body, 0)?
+}
+
+priv fn body_in(list: [Seen], entity: u32) -> Option<Body> {
+    .Some(list.find({ one => one.entity == entity })?.body.clone())
+}
+
+priv fn Writer.delta_number(mut w: Writer, entity: u32, gone: u32) fails { Unfit } {
+    if entity < 0x4000 { return w.short(entity | gone)? }
+    w.short(entity & 0x3fff | 0x4000 | gone)?
+    w.byte((entity >> 14).to_u8())
+}
+
+/// The number of an entity anywhere else.
+pub fn Writer.large_entity(mut w: Writer, entity: u32) fails { Unfit } {
+    if entity < 0x8000 { return w.short(entity)? }
+    w.short(entity >> 8 | 0x8000)?
+    w.byte((entity & 0xff).to_u8())
+}
+
+/// Whether this is about a player, who moves, looks around and has a weapon.
+priv fn Body.is_player(b: Body) -> bool { b.stance != Stance {} || b.motion != Motion {} }
+
+priv fn Writer.body_changes(mut w: Writer, old: Body, new: Body, more: u32) fails { Unfit } {
+    let (a, b) = (old.looks, new.looks)
+    let has_more_motion = w.protocol.extras.has_more_motion()
+    let is_player = new.is_player() || old.is_player()
+    let turns = a.angles.x != b.angles.x || a.angles.z != b.angles.z
+    let has_effects = a.effects != b.effects
+    let bits = more
+    for (is_new, bit) in [
+        (a.frame != b.frame, 0u32), (a.origin.x != b.origin.x || a.origin.y != b.origin.y, 1),
+        (a.origin.z != b.origin.z, 2), (turns, 3), (a.angles.y != b.angles.y, 4),
+        (has_effects && (b.effects < 256 || b.effects > 0xffff), 5), (is_player, 6), (a.model != b.model, 10),
+        (a.skin != b.skin, 11), (a.colormap != b.colormap, 12), (old.is_solid != new.is_solid, 13),
+        (old.is_stepping != new.is_stepping || old.has_own_colours != new.has_own_colours, 14),
+        (a.alpha != b.alpha, 16), (a.scale != b.scale, 17),
+        (a.drawflags != b.drawflags || a.abslight != b.abslight, 19),
+        (old.trail != new.trail || old.outflow != new.outflow, 22), (has_effects && b.effects > 255, 29),
+        // Two bytes for the frame, the model and the skin.
+        (b.frame > 255 || b.model > 255 || b.skin > 255, 9),
+    ] { if is_new { bits |= 1 << bit } }
+    if bits >> 24 != 0 { bits |= 1 << 23 }
+    if bits >> 16 != 0 { bits |= 1 << 15 }
+    if bits >> 8 != 0 { bits |= 1 << 7 }
+    w.byte((bits & 0xff).to_u8())
+    for (at, bit) in [(8u32, 7u32), (16, 15), (24, 23)] { if has(bits, bit) { w.byte((bits >> at & 0xff).to_u8()) } }
+    if has(bits, 0) { w.either(bits, b.frame)? }
+    if has(bits, 1) { for x in [b.origin.x, b.origin.y] { w.body_coordinate(x) } }
+    if has(bits, 2) { w.body_coordinate(b.origin.z) }
+    let angles: Angles = if is_player && !has_more_motion { .Shorts } else { w.protocol.angles }
+    if has(bits, 3) { for x in [b.angles.x, b.angles.z] { w.angle(angles, x) } }
+    if has(bits, 4) { w.angle(angles, b.angles.y) }
+    match (has(bits, 5), has(bits, 29)) {
+        (true, true) => w.bytes.push_u32_le(b.effects)
+        (false, true) => w.short(b.effects)?
+        (true, false) => w.byte(b.effects.to_u8())
+        (false, false) => {}
+    }
+    if is_player { w.motion(old, new, bits) }
+    if has(bits, 10) { w.either(bits, b.model)? }
+    if has(bits, 11) { w.either(bits, b.skin)? }
+    if has(bits, 12) { w.byte((b.colormap & 0xff).to_u8()) }
+    if has(bits, 13) {
+        // The size of a player, in the two forms that it can have.
+        let size: [u8] = if !new.is_solid { [0, 0] } else { [0x10, 0xa2] }
+        if w.protocol.extras.has_free_sizes() {
+            if new.is_solid { w.pair(16, size[0]) }
+            w.byte(size[1])
+        } else { w.bytes.push_bytes(size) }
+    }
+    if has(bits, 14) { w.byte((if new.is_stepping { 1 } else { 0 }) | if new.has_own_colours { 32 } else { 0 }) }
+    if has(bits, 16) { w.byte(((b.alpha.to_u32() + 255) & 0xff).to_u8()) }
+    if has(bits, 17) { w.byte(b.scale) }
+    if has(bits, 19) {
+        w.byte(b.drawflags)
+        if b.drawflags & 7 >= 6 { w.byte(b.abslight) }
+    }
+    if has(bits, 22) {
+        w.short(new.trail | if new.outflow != 0 { 0x8000 } else { 0 })?
+        if new.outflow != 0 { w.short(new.outflow)? }
+    }
+}
+
+priv fn has(bits: u32, bit: u32) -> bool { bits >> bit & 1 != 0 }
+
+priv fn Writer.either(mut w: Writer, bits: u32, number: u32) fails { Unfit } {
+    if has(bits, 9) { w.short(number)? } else { w.byte(number.to_u8()) }
+}
+
+priv fn Writer.body_coordinate(mut w: Writer, x: f32) {
+    if w.protocol.extras.has_float_bodies { w.float(x) } else { w.coordinate(x) }
+}
+
+/// What a player does, after the byte that says which parts of it follow.
+priv fn Writer.motion(mut w: Writer, old: Body, new: Body, bits: u32) {
+    let (wish, velocity) = (new.motion.wish, new.motion.velocity)
+    let has_more_motion = w.protocol.extras.has_more_motion()
+    let has_new_frame = old.weapon_frame != new.weapon_frame && !has_more_motion
+    let parts = 0u32
+    for (is_there, bit) in [
+        (wish.x != 0.0, 0u32), (wish.y != 0.0, 1), (wish.z != 0.0, 2), (old.stance != new.stance, 3),
+        (velocity.x != 0.0 || velocity.y != 0.0, 4), (velocity.z != 0.0, 5), (new.motion.milliseconds != 0, 6),
+        (has_new_frame || has_more_motion, 7),
+    ] { if is_there { parts |= 1 << bit } }
+    w.byte(parts.to_u8())
+    for x in [wish.x, wish.y, wish.z] { if x != 0.0 { w.signed_short(x) } }
+    if has(parts, 3) { w.byte(new.stance.movetype | if new.stance.is_on_ground { 128 } else { 0 }) }
+    if has(parts, 4) { for x in [velocity.x, velocity.y] { w.signed_short(x * 8.0) } }
+    if has(parts, 5) { w.signed_short(velocity.z * 8.0) }
+    if has(parts, 6) { w.byte(new.motion.milliseconds) }
+    if has_more_motion {
+        if has(bits, 3) { for x in [new.gaze.x, new.gaze.z] { w.angle(.Shorts, x) } }
+        if has(bits, 4) { w.angle(.Shorts, new.gaze.y) }
+    } else if has_new_frame {
+        if new.weapon_frame < 128 { return w.byte(new.weapon_frame.to_u8()) }
+        w.pair((new.weapon_frame & 127).to_u8() | 128, (new.weapon_frame >> 7).to_u8())
+    }
+}

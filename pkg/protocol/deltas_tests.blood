@@ -1,0 +1,212 @@
+namespace protocol
+
+/// Every set of additions that changes how deltas look.
+priv fn any_extras(mut random: std.Tape) -> Extras {
+    let flags = DELTAS_FOR_BODIES
+    for more in [MORE_MOTION, FREE_SIZES, MORE_PLAYERS] { if random.bool() { flags |= more } }
+    Extras { has_float_bodies: random.bool(), ..Extras.from_flags(flags) ?? Extras {} }
+}
+
+/// Deltas as a server of Quake's kind sends them.
+priv fn Writer.push_quakes_deltas(
+    mut w: Writer, time: f32, before: Option<Vec<Seen>>, now: [Seen], first: [Seen] = []
+) fails { Unfit } {
+    w.byte(DELTAS)
+    if w.protocol.extras.has_more_motion() { w.short(500)? }
+    w.deltas(time, before, now, first)?
+}
+
+test "the bytes of deltas are those of FTEQW's server" {
+    let protocol = Protocol { extras: Extras { flags: DELTAS_FOR_BODIES | FREE_SIZES }, ..NETQUAKE }
+    let bytes: Vec<u8> = [86, 0, 0, 128, 63, 0, 0x80]
+    // Entity 5 is new, has model 3, and is 8 up and as large as a player.
+    bytes.push_bytes([5, 0, 0x84, 0x25, 64, 0, 3, 16, 0x10, 0xa2])
+    // Entity 20,000 is gone. The number's upper part comes last.
+    bytes.push_bytes([0x20, 0xce, 1, 0, 0])
+    let looks = Changes { model: .Some(3), origin: [.None, .None, .Some(8.0)] }
+    let r = Reader.new(protocol, bytes)
+    let list: Vec<Delta> = [
+        .AllGone
+        .Changed {
+            entity: 5,
+            changes: BodyChanges { is_new: true, looks, is_solid: .Some(true) }
+        }
+        .Gone { entity: 20_000 }
+    ]
+    assert r.next()? == .Some(.Deltas(Deltas { time: 1.0, list })) && r.next()? is .None
+}
+
+test "deltas bring what's in sight, whatever gets lost on the way" (seed: u64, mut random: std.Tape) {
+    let extras = any_extras(mut random)
+    let w = Writer.new(Protocol { extras, ..NETQUAKE })
+    let scene = Scene.new()
+    let first = any_sight(mut random, extras)
+    for one in first {
+        w.push_first_body(one)?
+        let r = Reader.new(w.protocol, w.bytes)
+        if r.next()? is .Some(.FirstBody { entity, body }) {
+            assert Seen { entity, body: Body { motion: one.body.motion, ..body } } == one
+            scene.start_with(entity, body)
+        }
+        w.bytes.clear()
+    }
+    let known: Option<Vec<Seen>> = .None
+    let number = 1u32
+    for _ in 0..30 {
+        let now = any_sight(mut random, extras)
+        w.bytes.clear()
+        w.push_quakes_deltas(number.to_f32(), known, now, first)?
+        // Most of the time a few packets get lost, and seldom more than a server can remember.
+        number += if random.pick(8) == 0 { 70 } else { 1 + random.pick(3).to_u32() }
+        let r = Reader.new(w.protocol, w.bytes)
+        let .Some(.Deltas(deltas)) = r.next()? else { fail Error.Unfinished }
+        assert r.next()? is .None
+        let is_lost = scene.last_whole() is .Some(last) && number - last >= 63
+        assert scene.take(number, deltas.list) == (known is .None || !is_lost)
+        if scene.last_whole() is .None {
+            known = .None
+            continue
+        }
+        assert scene.last_whole() == .Some(number) && scene.now() == now
+        known = .Some(now)
+    }
+}
+
+test "deltas that build on nothing show nothing" {
+    let w = Writer.new(Protocol { extras: Extras { flags: WANTED_EXTRAS }, ..NETQUAKE })
+    w.push_quakes_deltas(1.0, .Some([]), [Seen.plain(3, EntityState { model: 1 })])?
+    let r = Reader.new(w.protocol, w.bytes)
+    let .Some(.Deltas(deltas)) = r.next()? else { fail Error.Unfinished }
+    let scene = Scene.new()
+    assert !scene.take(5, deltas.list) && scene.now().is_empty() && scene.last_whole() is .None
+}
+
+test "FTEQW's unfinished additions are refused" {
+    for flag in [1u32 << 7, 1 << 8, 1 << 9, 1 << 10, 1 << 31] { assert Extras.from_flags(flag) is .None }
+}
+
+test "a sound among deltas can have more parts" {
+    let protocol = Protocol { extras: Extras { flags: WANTED_EXTRAS }, ..NETQUAKE }
+    // Flags for a speed, in the second number, then pitches and a start, and a large entity.
+    let bytes: Vec<u8> = [6, 128 | 64 | 32 | 8 | 4, 1, 100, 9, 9, 1, 2, 3, 4, 5, 6, 7, 7, 0x38, 0x81, 0x80, 2, 9]
+    bytes.push_bytes([8, 0, 16, 0, 232, 255])
+    let place = vec.vec3(1.0, 2.0, -3.0)
+    let r = Reader.new(protocol, bytes)
+    assert r.next()? == .Some(.Sound(Sound { entity: 80_000, channel: 2, sound: 9, origin: place }))
+    assert r.next()? is .None
+    // The second number in nine bytes, which is nothing but zeros.
+    let long: Vec<u8> = [6, 4, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 42, 0, 9]
+    long.push_bytes([8, 0, 16, 0, 232, 255])
+    let r = Reader.new(protocol, long)
+    assert r.next()? == .Some(.Sound(Sound { entity: 5, channel: 2, sound: 9, origin: place })) && r.next()? is .None
+}
+
+test "damaged deltas are read or refused, and keep no more than there's room for" (seed: u64, mut random: std.Tape) {
+    let extras = any_extras(mut random)
+    let w = Writer.new(Protocol { extras, ..NETQUAKE })
+    let old = any_sight(mut random, extras)
+    for one in old { w.push_first_body(one)? }
+    w.push_quakes_deltas(1.0, .None, old)?
+    w.push_quakes_deltas(2.0, .Some(old), any_sight(mut random, extras))?
+    let scene = Scene.new()
+    for number in 1u32..40 {
+        let bytes = words.damaged(w.bytes) { below => random.pick(below) }
+        let r = Reader.new(w.protocol, bytes)
+        while (try r.next()) is .Ok(.Some(message)) {
+            match message {
+                .FirstBody { entity, body } => scene.start_with(entity, body)
+                .Deltas(deltas) => {
+                    let _ = scene.take(number, deltas.list)
+                }
+                _ => {}
+            }
+        }
+        assert scene.now().len() <= w.bytes.len() * number.to_u64()
+    }
+}
+
+/// What a server of Quake's kind with these sets of FTEQW's says first. All of its files come later.
+priv fn start_with_sets(first: u32, second: u32) -> Vec<u8> {
+    let bytes: Vec<u8> = [SERVER_INFO]
+    for x in [FIRST_SET, first, SECOND_SET, second, 666] { bytes.push_u32_le(x) }
+    if second & MORE_MOTION != 0 { bytes.push_bytes(b"id1\0") }
+    bytes.push_bytes(b"\x08\x01The Hall\0maps/start.bsp\0\0\0")
+    bytes
+}
+
+test "a server can have additions to any of Quake's protocols" {
+    let r = Reader.new(NETQUAKE, start_with_sets(1 << 30 | 1 << 15 | 1 << 10, MORE_MOTION | WANTED_EXTRAS))
+    let .Some(.ServerInfo(info)) = r.next()? else { fail Error.Unfinished }
+    assert r.next()? is .None
+    assert info.max_players == 8 && info.is_deathmatch && info.models == ["maps/start.bsp"] && info.sounds.is_empty()
+    let Protocol { version, places, angles, extras, .. } = info.protocol
+    assert version == .Fitzquake && places == .Floats && angles == .Shorts
+    assert extras.has_deltas() && extras.has_more_motion() && extras.has_more_effects && !extras.has_more_players()
+    // Chunks of files, which QuakeWorld alone has, and times for a smoother look.
+    for (first, second) in [(1u32 << 29, 0u32), (0, 1 << 10)] {
+        let r = Reader.new(NETQUAKE, start_with_sets(first, second))
+        assert (try r.next()) == .Err(.UnknownProtocol(666))
+    }
+}
+
+test "what FTEQW adds to Quake's messages has its bytes" {
+    let protocol = Protocol {
+        extras: Extras { flags: KNOWN_EXTRAS, has_more_effects: true }, ..NETQUAKE
+    }
+    let here: [u8] = [8, 0, 16, 0, 232, 255]
+    let place = vec.vec3(1.0, 2.0, -3.0)
+    let cases: [([u8], u64, Message); 20] = [
+        ([51, 5, 200], 0, .UpdateStat { stat: 5, value: 200 })
+        ([79, 26, 0, 0, 0, 192], 0, .FloatStat { stat: 26, value: -2.0 })
+        ([78, 40, 'h', 'i', 0], 0, .TextStat { stat: 40, text: b"hi".to_vec() })
+        ([54, 2, 0, 'a', 0], 0, .LateModel { number: 2, name: "a" })
+        ([54, 3, 0x80, 'b', 0], 0, .LateSound { number: 3, name: "b" })
+        ([54, 1, 0x40, 'c', 0], 0, .LateEffect { number: 1, name: "c" })
+        ([60, 7, 0, 1, 0], 2, .Trail { entity: 7, number: 1, start: place, end: place })
+        ([62, 1, 0], 1, .Effect { number: 1, origin: place, velocity: vec.ZERO, count: 1 })
+        ([84, 3, 0, 0, 2, 0, 9, 9], 0, .Nop)
+        ([85, 1, 2, 3, 4, 5, 6], 0, .Nop)
+        ([91, 8, 0, 3], 1, .TempEntity { kind: .Explosion, origin: place })
+        ([23, 14], 1, .TempEntity { kind: .Gunshot, origin: place })
+        ([23, 15], 1, .TempEntity { kind: .Gunshot, origin: place })
+        ([23, 18, 5, 0], 2, .Beam { kind: .Rope, entity: 5, start: place, end: place })
+        ([23, 20], 1, .TempEntity { kind: .Explosion, origin: place })
+        ([23, 5, 0x38, 0x81, 0x80], 2, .Beam { kind: .Lightning1, entity: 80_000, start: place, end: place })
+        ([5, 0x38, 0x81, 0x80], 0, .SetView { entity: 80_000 })
+        ([7, 0, 0, 128, 63, 9, 9], 0, .Time(1.0))
+        ([21, 0x80, 4, 3], 0, .SpawnStatic(EntityState { model: 3 }))
+        ([66, 9, 0, 0x80, 4, 3], 0, .FirstBody { entity: 9, body: Body { looks: EntityState { model: 3 } } })
+    ]
+    for (start, places, message) in cases {
+        let bytes = start.to_vec()
+        for _ in 0..places { bytes.push_bytes(here) }
+        let r = Reader.new(protocol, bytes)
+        assert r.next()? is .Some(read) && read == message && r.next()? is .None
+        // With any part missing, there's nothing.
+        for len in 1..bytes.len() {
+            let broken = Reader.new(protocol, bytes[..len])
+            assert (try broken.next()) is .Err(_)
+        }
+    }
+    // Without the additions, nobody says any of it.
+    for code in [51u8, 54, 60, 61, 62, 66, 78, 79, 84, 85, 86, 91] {
+        let r = Reader.new(NETQUAKE, [code, 0, 0, 0, 0])
+        assert (try r.next()) == .Err(.Unknown(code))
+    }
+}
+
+test "damaged messages of a server with additions are read or refused" (seed: u64, mut random: std.Tape) {
+    let extras = Extras { has_more_effects: random.bool(), ..any_extras(mut random) }
+    let protocol = Protocol { extras, ..NETQUAKE }
+    for code in [5u8, 6, 7, 21, 23, 51, 54, 60, 61, 62, 66, 78, 79, 84, 85, 86, 91] {
+        let bytes: Vec<u8> = []
+        for _ in 0..3 {
+            bytes.push(code)
+            bytes.push_bytes(random.bytes(30))
+        }
+        let r = Reader.new(protocol, bytes)
+        let count: u64 = 0
+        while (try r.next()) is .Ok(.Some(_)) { count += 1 }
+        assert count <= bytes.len()
+    }
+}

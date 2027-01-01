@@ -29,6 +29,7 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 - **A level starts with `ServerInfo`**, which names the protocol. From there on, both `Reader` and `Writer` use that.
 - **An `Update` is what differs** from how the entity was at first, and not from the update before, as that one may have got lost. `EntityState.changes` makes one, and `EntityState.with` applies it.
 - **`Writer.push` adds a whole message or nothing.** It fails with `Unfit` if the protocol has no number for a model, a sound or an entity.
+- **`Deltas` are FTEQW's other way to say what's in sight**, its replacement deltas. They name only what has changed since the message before, and a server that hears of a lost packet says again what was in it. A `Scene` takes them in, and has all the `Seen` things after each. It also knows when something is missing, so that nothing is built on it. This package reads them and doesn't write them.
 - **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
 Some values are here because all the packages of the network share them: `ServerAddress` is where a server is, as somebody types it, `Datagram` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
@@ -37,7 +38,7 @@ Some values are here because all the packages of the network share them: `Server
 
 Whatever the bytes are, the answer is a message or an `Error`:
 
-- A message takes at most some 24 bytes of memory for each of its own, as no length is taken from the bytes unchecked.
+- A message takes at most some 24 bytes of memory for each of its own, as no length is taken from the bytes unchecked. In `Deltas` it's up to 96, as a thing that's gone takes two bytes there and 192 here. A `Scene` keeps 8,192 things at most.
 - A place, an angle or a time that is infinite, or no number, is an `Error`.
 - After an `Error` the rest is lost, as nothing says where the next message starts.
 - A `Command` is what one side wants to run on the other's console. Here it's only text, and the caller has to decide what a stranger may do.
@@ -47,4 +48,5 @@ Whatever the bytes are, the answer is a message or an `Error`:
 - **Numbers that are too large become the largest.** Quake cuts off the upper bits, so that 260 rockets are 4, and a place past 4096 is at the other end of the level.
 - **An update has every change.** Quake leaves out a move of less than a tenth of a unit, so slow things lag behind a little.
 - **Protocol 999 with an unknown flag is refused.** QuakeSpasm warns and goes on, but any message could have another form then.
-- **DarkPlaces' protocols and FTEQW's additions are missing.** Both engines speak 666 or 999 with those who don't ask for more.
+- **DarkPlaces' protocols are missing.** It speaks 666 or 999 with those who don't ask for more.
+- **Of FTEQW's additions, a `Reader` knows those that its servers use by default.** A `ServerInfo` names them in its `Extras`. What FTEQW calls unfinished is refused: times for a smoother look, controls for virtual reality, and long texts about players. So are effects that a mod describes itself (`TE_CUSTOM`, message 67).

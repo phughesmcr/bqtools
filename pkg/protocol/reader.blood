@@ -4,7 +4,7 @@
 /// Reading messages, one after another.
 ///
 /// The bytes come from strangers. What can't be a message ends in an `Error`, and nothing in them makes this take more
-/// memory than some 24 bytes for each of theirs.
+/// memory than some 100 bytes for each of theirs.
 namespace protocol
 
 /// Goes through the messages in some bytes, which it doesn't copy.
@@ -35,9 +35,13 @@ priv fn Reader.message(mut r: Reader, code: u8) -> Message fails { Error } {
         NOP => .Nop
         DISCONNECT => .Disconnect
         UPDATE_STAT => .UpdateStat { stat: r.byte()?, value: r.long()? }
-        SET_VIEW => .SetView { entity: r.short()? }
+        SET_VIEW => .SetView { entity: r.entity()? }
         SOUND => .Sound(r.sound()?)
-        TIME => .Time(r.float()?)
+        TIME => {
+            let time = r.float()?
+            if r.protocol.extras.has_more_motion() { r.skip_step()? }
+            .Time(time)
+        }
         PRINT => .Print { text: r.text()? }
         STUFF_TEXT => .StuffText { text: r.text()? }
         SET_ANGLE => .SetAngle { angles: r.angles(r.protocol.angles)? }
@@ -55,8 +59,8 @@ priv fn Reader.message(mut r: Reader, code: u8) -> Message fails { Error } {
         DAMAGE => .Damage { saved: r.byte()?, taken: r.byte()?, from: r.place()? }
         SPAWN_STATIC => .SpawnStatic(r.entity_state(.Small)?)
         LARGE_SPAWN_STATIC => .SpawnStatic(r.entity_state(.Large)?)
-        BASELINE => .Baseline { entity: r.short()?, state: r.entity_state(.Small)? }
-        LARGE_BASELINE => .Baseline { entity: r.short()?, state: r.entity_state(.Large)? }
+        BASELINE => .Baseline { entity: r.entity()?, state: r.entity_state(.Small)? }
+        LARGE_BASELINE => .Baseline { entity: r.entity()?, state: r.entity_state(.Large)? }
         TEMP_ENTITY => r.effect()?
         PAUSE => .Pause { is_paused: r.byte()? != 0 }
         SIGNON => .Signon(r.byte()?)
@@ -80,18 +84,127 @@ priv fn Reader.message(mut r: Reader, code: u8) -> Message fails { Error } {
         ACHIEVEMENT => .Achievement { name: r.text()? }
         LOCAL_SOUND => .LocalSound { sound: r.numbered(Numbers.large_if(r.byte()? & LARGE_SOUND != 0))? }
         _ if code >= UPDATE => r.update(code)?
+        _ if r.protocol.extras.is_any() => r.extra_message(code)?
         _ => fail .Unknown(code)
     }
 }
 
+/// A message that only servers with `Extras` have.
+priv fn Reader.extra_message(mut r: Reader, code: u8) -> Message fails { Error } {
+    match code {
+        SHORT_STATIC if r.protocol.extras.has_deltas() => .SpawnStatic(r.body()?.looks)
+        SHORT_BASELINE if r.protocol.extras.has_deltas() => r.first_body()?
+        DELTAS if r.protocol.extras.has_deltas() => {
+            if r.protocol.extras.has_more_motion() { r.skip_step()? }
+            .Deltas(r.deltas()?)
+        }
+        BYTE_STAT => .UpdateStat { stat: r.byte()?, value: r.byte()?.to_i32() }
+        FLOAT_STAT => r.float_stat()?
+        TEXT_STAT => r.text_stat()?
+        LATE_NAME => r.late_name()?
+        TRAIL => r.trail()?
+        MANY_PARTICLES => r.named_effect(.Many)?
+        FEW_PARTICLES => r.named_effect(.Few)?
+        VOICE => r.skip_voice()?
+        TURN_BY => r.skip_turn()?
+        SIZED_EFFECT => {
+            let _ = r.short()?
+            r.effect()?
+        }
+        _ => fail .Unknown(code)
+    }
+}
+
+/// The last of the player's steps that the server knew of. Recordings have no use for it.
+priv fn Reader.skip_step(mut r: Reader) fails { Error } {
+    let _ = r.short()?
+}
+
+/// What follows the byte of a `Message.FloatStat`, and the same for the next ones.
+pub fn Reader.float_stat(mut r: Reader) -> Message fails { Error } {
+    .FloatStat { stat: r.byte()?, value: r.float()? }
+}
+
+pub fn Reader.text_stat(mut r: Reader) -> Message fails { Error } { .TextStat { stat: r.byte()?, text: r.text()? } }
+
+/// The name of a model, a sound or an effect that the game asks for late.
+pub fn Reader.late_name(mut r: Reader) -> Message fails { Error } {
+    let bits = r.short()?
+    let (number, name) = (bits & (1 << NAME_BITS) - 1, std.text.from_utf8_lossy(r.text()?))
+    match bits >> NAME_BITS {
+        NAME_OF_MODEL => .LateModel { number, name }
+        NAME_OF_SOUND => .LateSound { number, name }
+        NAME_OF_EFFECT => .LateEffect { number, name }
+        _ => .Nop
+    }
+}
+
+pub fn Reader.trail(mut r: Reader) -> Message fails { Error } {
+    .Trail { entity: r.entity()?, number: r.short()?, start: r.place()?, end: r.place()? }
+}
+
+/// How much a message says about an effect with a name.
+@derive(Copy)
+pub enum HowMuch {
+    /// Also how much of it there is, and where it goes.
+    Many
+    Few
+}
+
+pub fn Reader.named_effect(mut r: Reader, how_much: HowMuch) -> Message fails { Error } {
+    let (number, origin) = (r.short()?, r.place()?)
+    match how_much {
+        .Many => .Effect { number, origin, velocity: r.place()?, count: r.short()? }
+        .Few => .Effect { number, origin, velocity: vec.ZERO, count: 1 }
+    }
+}
+
+/// Passes over somebody's voice: who speaks, two bytes for the order, and the sound.
+pub fn Reader.skip_voice(mut r: Reader) -> Message fails { Error } {
+    let _ = r.take(3)?
+    let _ = r.take(r.short()?.to_u64())?
+    .Nop
+}
+
+/// Passes over how far a player gets turned. Recordings also say where the player looks then, and nobody asks a server
+/// for it.
+pub fn Reader.skip_turn(mut r: Reader) -> Message fails { Error } {
+    let _ = r.angles(.Shorts)?
+    .Nop
+}
+
+// What FTEQW calls its two sets of additions: the letters of FTEX and FTE2. Each comes before the protocol's number, and
+// before its own flags.
+pub const FIRST_SET: u32 = 0x5845_5446
+pub const SECOND_SET: u32 = 0x3245_5446
+
+// The first set has most of its flags only for QuakeWorld. These change nothing here: levels of other games, and words
+// for a game's program for players, which end in an error if there are any.
+priv const HARMLESS: u32 = 1 << 9 | 1 << 17 | 1 << 18 | 1 << 30
+priv const MORE_EFFECTS: u32 = 1 << 10
+priv const FINE_NUMBERS: u32 = 1 << 15
+
 /// The numbers of the protocol come first, and say how to read all that follows.
 priv fn Reader.server_info(mut r: Reader) -> ServerInfo fails { Error } {
-    r.protocol = match r.unsigned()? {
+    let (first, second, number) = (0u32, 0u32, r.unsigned()?)
+    while number == FIRST_SET || number == SECOND_SET {
+        if number == FIRST_SET { first = r.unsigned()? } else { second = r.unsigned()? }
+        number = r.unsigned()?
+    }
+    r.protocol = match number {
         15 => NETQUAKE
         666 => FITZQUAKE
         999 => Protocol.from_flags(r.unsigned()?)?
         other => fail .UnknownProtocol(other)
     }
+    if first & ~(HARMLESS | MORE_EFFECTS | FINE_NUMBERS) != 0 { fail .UnknownProtocol(number) }
+    if first & FINE_NUMBERS != 0 { r.protocol = Protocol { places: .Floats, angles: .Shorts, ..r.protocol } }
+    r.protocol.extras = Extras {
+        has_more_effects: first & MORE_EFFECTS != 0,
+        ..Extras.from_flags(second) ?? fail .UnknownProtocol(number)
+    }
+    // The folder of the mod, which whoever plays a recording has to know anyway.
+    if r.protocol.extras.has_more_motion() { let _ = r.text()? }
     let max_players = r.byte()?
     if max_players == 0 { fail .Nonsense }
     let is_deathmatch = r.byte()? != 0
@@ -115,16 +228,41 @@ priv const HAS_VOLUME: u8 = 1
 priv const HAS_ATTENUATION: u8 = 2
 priv const LARGE_ENTITY: u8 = 8
 priv const LARGE_SOUND: u8 = 16
+// What else it says where there are `Deltas`. Another number follows with more about how to play the sound. Then it can
+// have a pitch in one byte, a part to leave out, a speed and a pitch in two bytes, which nobody hears here.
+priv const MORE_ABOUT_SOUND: u8 = 4
+priv const SKIPPED_IN_SOUND: [(u8, u64); 3] = [(128, 1), (64, 2), (32, 2)]
+priv const MOVING_SOUND: u64 = 1
 
 /// What follows the byte of a `Message.Sound`.
 pub fn Reader.sound(mut r: Reader) -> Sound fails { Error } {
     let flags = r.byte()?
+    let more = if flags & MORE_ABOUT_SOUND != 0 && r.protocol.extras.has_deltas() { r.long_number()? } else { 0 }
     let volume = if flags & HAS_VOLUME != 0 { r.byte()? } else { 255 }
     let attenuation = if flags & HAS_ATTENUATION != 0 { r.byte()?.to_f32() / 64.0 } else { 1.0 }
-    let both = r.short()?
-    let (entity, channel) = if flags & LARGE_ENTITY != 0 { (both, r.byte()?.to_u32()) } else { (both >> 3, both & 7) }
+    if r.protocol.extras.has_deltas() {
+        let skipped = if more & MOVING_SOUND != 0 { 6 } else { 0 }
+        for (flag, size) in SKIPPED_IN_SOUND { if flags & flag != 0 { skipped += size } }
+        let _ = r.take(skipped)?
+    }
+    let (entity, channel) = if flags & LARGE_ENTITY != 0 {
+        (r.entity()?, r.byte()?.to_u32())
+    } else {
+        let both = r.short()?
+        (both >> 3, both & 7)
+    }
     let sound = r.numbered(Numbers.large_if(flags & LARGE_SOUND != 0))?
     Sound { entity, channel, sound, origin: r.place()?, volume, attenuation }
+}
+
+/// A number of up to eight bytes. The bits at the front of the first byte say how many follow, and the first of those
+/// is the highest.
+priv fn Reader.long_number(mut r: Reader) -> u64 fails { Error } {
+    let first = r.byte()?
+    let more = std.num.min((~first).leading_zeros().to_u64(), 8)
+    let number = first.to_u64() & (127u64 >> more.to_u32())
+    for byte in r.take(more)? { number = number << 8 | byte.to_u64() }
+    number
 }
 
 /// What follows the byte of a `Message.Ambient`. A large one has two bytes for the sound.
@@ -143,10 +281,25 @@ pub fn Reader.effect(mut r: Reader) -> Message fails { Error } {
         return .TempEntity { kind, origin: r.place()? }
     }
     if Beam.values().find({ kind => kind.code() == code }) is .Some(kind) {
-        return .Beam { kind, entity: r.short()?, start: r.place()?, end: r.place()? }
+        return .Beam { kind, entity: r.entity()?, start: r.place()?, end: r.place()? }
     }
-    fail .UnknownEffect(code)
+    if !r.protocol.extras.has_more_effects { fail .UnknownEffect(code) }
+    match code {
+        BULLET | SUPER_BULLET => .TempEntity { kind: .Gunshot, origin: r.place()? }
+        ROPE_IN_QUAKEWORLD => .Beam { kind: .Rope, entity: r.entity()?, start: r.place()?, end: r.place()? }
+        BURST_IN_QUAKEWORLD => .ColouredExplosion { origin: r.place()?, first: r.byte()?, count: r.byte()? }
+        PLAIN_EXPLOSION => .TempEntity { kind: .Explosion, origin: r.place()? }
+        _ => fail .UnknownEffect(code)
+    }
 }
+
+// Effects that FTEQW sends with `Extras.has_more_effects`. Quake has most of them too, under numbers that QuakeWorld
+// uses for something else.
+priv const BULLET: u8 = 14
+priv const SUPER_BULLET: u8 = 15
+priv const ROPE_IN_QUAKEWORLD: u8 = 18
+priv const BURST_IN_QUAKEWORLD: u8 = 19
+priv const PLAIN_EXPLOSION: u8 = 20
 
 pub fn Reader.byte(mut r: Reader) -> u8 fails { Error } { r.bytes.u8() ?? fail .Unfinished }
 

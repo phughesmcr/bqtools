@@ -43,7 +43,8 @@ struct Report {
     models: Vec<str> = []
     sounds: Vec<str> = []
     /// The names of the effects that the game asks for, from number 1 on.
-    effects: Vec<str> = []
+    priv effects: Vec<str> = []
+    priv has_new_effects: bool = false
     status: protocol.Status = protocol.Status {}
     progress: seen.Progress = seen.Progress { killed: 0, monsters: 0, found: 0, secrets: 0 }
     scores: Vec<seen.Score> = []
@@ -184,11 +185,30 @@ fn Report.take(mut r: Report, message: protocol.Message) {
                 r.note_stat(stat, .Whole(value))
             }
         }
+        .FloatStat { stat, value } => {
+            qw.note_number(mut r.status, stat, value)
+            r.note_stat(stat, .Number(value))
+        }
+        .TextStat { stat, text } => r.note_stat(stat, .Text(text.clone()))
+        .LateSound { number, name } => r.add_sound(number, name.clone())
+        .LateEffect { number, name } => r.add_effect(number, name.clone())
+        .Effect { number, origin, velocity, count } => if r.effect(number) is .Some(name) {
+            r.say(.Effect { name, origin: spot_in(origin), velocity: spot_in(velocity), count: count.to_f32() })
+        }
+        .Trail { number, entity, start, end } => if r.effect(number) is .Some(name) {
+            r.say(.Trail { name, entity: qcvm.Entity { index: entity }, start: spot_in(start), end: spot_in(end) })
+        }
+        // A game shows only models that were there when it began, so things with this one stay unseen.
+        .LateModel => {}
         .MonsterKilled => r.progress.killed = std.i32.saturating_add(r.progress.killed, 1)
         .SecretFound => r.progress.found = std.i32.saturating_add(r.progress.found, 1)
         .CdTrack { track, next } => r.say(.CdTrack { to: .All, track, next })
         .Intermission => r.finish(.Intermission { to: .All })
-        .Finale { text } => r.finish(.Finale { to: .All, text: text.clone() })
+        .Finale { text } => r.finish(if shows_scores(text) {
+            .Intermission { to: .All }
+        } else {
+            .Finale { to: .All, text: text.clone() }
+        })
         .Cutscene { text } => r.finish(.Cutscene { to: .All, text: text.clone() })
         .SellScreen => r.say(.SellScreen { to: .All })
         .BonusFlash => r.say(.BonusFlash { to: .All })
@@ -199,7 +219,7 @@ fn Report.take(mut r: Report, message: protocol.Message) {
             r.say(.Print { client: .None, text: .Plain(std.bytes.of_str(text)) })
         }
         .Nop | .Disconnect | .ServerInfo(_) | .Signon(_) | .Time(_) | .Status(_) | .Baseline | .Update => {}
-        .SetView | .StuffText | .Sky | .Fog | .Achievement => {}
+        .FirstBody | .Deltas(_) | .SetView | .StuffText | .Sky | .Fog | .Achievement => {}
     }
 }
 
@@ -218,14 +238,41 @@ priv fn Report.sound(r: Report, number: u32) -> Option<str> {
     if number == 0 { .None } else { r.sounds.get_cloned(number.to_u64() - 1) }
 }
 
+/// Files a sound that the game asked for after the level had begun. The numbers between have no sound yet.
+priv fn Report.add_sound(mut r: Report, number: u32, move name: str) {
+    let count = number.to_u64()
+    if count == 0 || count > MAX_SOUNDS { return }
+    r.sounds.append_move(Vec.filled(std.u64.saturating_sub(count, r.sounds.len()), ""))
+    r.sounds[count - 1] = name
+}
+
+/// FTEQW has room for so many.
+priv const MAX_SOUNDS: u64 = 4096
+
+/// Files an effect that the game asks for by name. Servers tell them in order, and start
+/// over for somebody who comes late, so nothing is lost with one that's out of order.
+priv fn Report.add_effect(mut r: Report, number: u32, move name: str) {
+    if number.to_u64() != r.effects.len() + 1 || number > MAX_EFFECTS { return }
+    r.effects.push(name)
+    r.has_new_effects = true
+}
+
+/// FTEQW has room for so many.
+priv const MAX_EFFECTS: u32 = 1023
+
+/// The names of all effects, if there's a new one among them.
+fn Report.take_new_effects(mut r: Report) -> Option<Vec<str>> {
+    if std.mem.take(mut r.has_new_effects) { .Some(r.effects.clone()) } else { .None }
+}
+
 /// The name of an effect, if the server has told it.
-fn Report.effect(r: Report, number: u32) -> Option<str> {
+priv fn Report.effect(r: Report, number: u32) -> Option<str> {
     if number == 0 { .None } else { r.effects.get_cloned(number.to_u64() - 1) }
 }
 
 /// The same number as `qcserver` has it.
-fn Report.effect_id(r: Report, number: Option<u32>) -> Option<seen.EffectId> {
-    if r.effect(number?) is .Some(_) { .Some(seen.EffectId { index: number? }) } else { .None }
+fn Report.effect_id(r: Report, number: u32) -> Option<seen.EffectId> {
+    if r.effect(number) is .Some(_) { .Some(seen.EffectId { index: number }) } else { .None }
 }
 
 /// The same for a model.
@@ -233,15 +280,22 @@ priv fn Report.model_id(r: Report, number: u32) -> Option<seen.ModelId> {
     if number == 0 || number.to_u64() > r.models.len() { .None } else { .Some(seen.ModelId { index: number }) }
 }
 
-/// An entity as the client shows it. No protocol says whether anybody can bump into it.
-fn Report.thing(r: Report, entity: u32, state: protocol.EntityState) -> seen.Thing {
+/// An entity as the client shows it.
+fn Report.thing(r: Report, entity: u32, body: protocol.Body) -> seen.Thing {
+    let state = body.looks
     seen.Thing {
         entity: qcvm.Entity { index: entity }
         model: r.model_id(state.model)
         frame: state.frame.to_i32()
         skin: state.skin.to_i32()
-        colormap: state.colormap.to_i32()
-        colours: if r.is_hexen { .None } else { r.colours_of(state.colormap) }
+        colormap: if body.has_own_colours { 0 } else { state.colormap.to_i32() }
+        colours: if r.is_hexen {
+            .None
+        } else if body.has_own_colours {
+            .Some(state.colormap.to_i32())
+        } else {
+            r.colours_of(state.colormap)
+        }
         effects: if r.is_hexen {
             seen.effects_from_hexen((state.effects & 255).to_i32())
         } else {
@@ -249,9 +303,10 @@ fn Report.thing(r: Report, entity: u32, state: protocol.EntityState) -> seen.Thi
         }
         origin: spot_in(state.origin)
         angles: angles_in(state.angles)
-        // Only Quake's protocol says so: see `QuakeListener`.
-        is_stepping: false
-        is_solid: true
+        is_stepping: body.is_stepping
+        is_solid: body.is_solid
+        trail: r.effect_id(body.trail)
+        emits: r.effect_id(body.outflow)
         placing: if entity == r.player.index { .OnPlayer } else { .InLevel }
         appearance: r.appearance_in(state)
     }
@@ -309,6 +364,12 @@ priv fn Report.status_now(r: Report) -> seen.Status {
 }
 
 priv fn count_in(x: u32) -> i32 { std.num.min(x, 65_535).to_i32() }
+
+/// Whether the text at the end of a level stands for the scores. FTEQW says it like that to those who take
+/// `protocol.Deltas`, as the camera is a thing among them then.
+priv fn shows_scores(text: [u8]) -> bool {
+    std.bytes.starts_with(text, b"/FI") || std.bytes.starts_with(text, b"/FS")
+}
 
 /// The bit of the weapon in hand. That of the axe is too high for a byte, so nothing at all stands for it.
 priv fn weapon_in(code: u8, codes: WeaponCodes) -> i32 {

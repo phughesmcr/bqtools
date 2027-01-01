@@ -10,13 +10,17 @@ struct QuakeListener {
     protocol: protocol.Protocol = protocol.NETQUAKE
     /// What each entity is like where a message says nothing else.
     priv baselines: Map<u32, protocol.EntityState> = Map.new()
+    /// The same where the server has `protocol.Deltas`, and what's in sight then.
+    priv scene: protocol.Scene
+    /// A level whose files the server is still naming.
+    priv coming: Option<FarLevel> = .None
     /// What it has said about its game.
     rules: words.Info = words.Info {}
 }
 
 /// Nobody has said anything yet.
 fn QuakeListener.new(weapons: WeaponCodes) -> QuakeListener {
-    QuakeListener { report: Report { weapon_codes: weapons } }
+    QuakeListener { report: Report { weapon_codes: weapons }, scene: protocol.Scene.new() }
 }
 
 /// No game lasts longer than this, in seconds.
@@ -30,21 +34,34 @@ fn QuakeListener.receive(mut l: QuakeListener, bytes: [u8]) -> Vec<Told> fails {
     let reader = protocol.Reader.new(l.protocol, bytes)
     let told: Vec<Told> = []
     let things: Vec<seen.Thing> = []
+    let has_bodies = false
     while reader.next()? is .Some(message) {
         match move message {
             .ServerInfo(info) => {
                 things.clear()
                 l.protocol = info.protocol
                 l.baselines.clear()
+                l.scene = protocol.Scene.new()
                 let .Some(level) = l.report.enter(info.title, info.models, info.sounds) else { fail .Nonsense }
                 l.report.list_player(std.num.max(info.max_players, 1) - 1)
                 // Many of these servers say no more about their game.
                 level.rules.set(b"maxclients", std.bytes.of_str("${info.max_players}"))
                 level.rules.set(b"deathmatch", if info.is_deathmatch { b"1" } else { b"0" })
                 l.rules = level.rules.clone()
-                told.push(.Level(level))
+                l.coming = .Some(level)
+                // FTEQW names only the level itself here, and the other files one by one before the first `Signon`.
+                if !l.protocol.extras.is_any() { l.begin(mut told) }
             }
-            .Signon(step) => told.push(.Signon(step))
+            .Signon(step) => {
+                l.begin(mut told)
+                told.push(.Signon(step))
+            }
+            .LateModel { number, name } => l.add_model(number, name)
+            .FirstBody { entity, body } => l.scene.start_with(entity, body)
+            .Deltas(deltas) => {
+                l.report.time = time_in(deltas.time)
+                has_bodies = l.scene.take_next(deltas.list)
+            }
             .Time(time) => l.report.time = time_in(time)
             .Status(status) => {
                 l.report.status = protocol.Status { view_zoom: l.report.status.view_zoom, ..status }
@@ -52,7 +69,9 @@ fn QuakeListener.receive(mut l: QuakeListener, bytes: [u8]) -> Vec<Told> fails {
             .Baseline { entity, state: state } => { let _ = l.baselines.insert(entity, state) }
             .Update { entity, changes } => {
                 let state = (l.baselines.get_cloned(entity) ?? protocol.EntityState {}).with(changes)
-                things.push(seen.Thing { is_stepping: changes.is_stepping, ..l.report.thing(entity, state) })
+                // This says nothing about whether anybody can bump into it.
+                let body = protocol.Body { looks: state, is_solid: true, is_stepping: changes.is_stepping }
+                things.push(l.report.thing(entity, body))
             }
             .SetView { entity } => {
                 // The first one in a level says who the player is. The world is nobody.
@@ -67,13 +86,39 @@ fn QuakeListener.receive(mut l: QuakeListener, bytes: [u8]) -> Vec<Told> fails {
             other => l.report.take(other)
         }
     }
+    if l.report.take_new_effects() is .Some(names) { told.push(.Effects(names)) }
+    if has_bodies { things = l.bodies() }
     if things.is_empty() { return told }
+    l.begin(mut told)
     let camera = l.report.camera ?? l.report.player
     if things.find({ thing => thing.entity == camera }) is .Some(thing) {
         l.report.eye = vec.Vec3 { z: thing.origin.z + l.report.status.view_height, ..thing.origin }
     }
     told.push(.Snapshot(l.report.snapshot(move things)))
     told
+}
+
+/// Goes on to the level that's coming, if there's one. All of its files have names now.
+priv fn QuakeListener.begin(mut l: QuakeListener, mut told: Vec<Told>) {
+    let .Some(level) = l.coming.take() else { return }
+    let (models, sounds) = (l.report.models.clone(), l.report.sounds.clone())
+    told.push(.Level(FarLevel { models, sounds, rules: l.rules.clone(), ..level }))
+}
+
+/// Takes the name of another model. Servers tell them in order. A game shows only those that were there when the level
+/// began.
+priv fn QuakeListener.add_model(mut l: QuakeListener, number: u32, move name: str) {
+    if l.coming is .Some(_) && number.to_u64() == l.report.models.len() + 1 { l.report.models.push(name) }
+}
+
+/// The things in sight, after `Deltas`. How the player moves may be only there.
+priv fn QuakeListener.bodies(mut l: QuakeListener) -> Vec<seen.Thing> {
+    let all = l.scene.now()
+    if l.protocol.extras.has_more_motion() && all.find({ one => one.entity == l.report.player.index }) is .Some(own) {
+        l.report.status.velocity = own.body.motion.velocity
+        l.report.status.is_on_ground = own.body.stance.is_on_ground
+    }
+    [l.report.thing(one.entity, one.body) for one in all]
 }
 
 /// Takes in what a server's commands say about its game, and returns whether they say anything about it. Our own

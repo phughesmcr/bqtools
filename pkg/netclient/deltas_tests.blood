@@ -1,0 +1,194 @@
+namespace netclient
+
+/// What FTEQW's server uses in a recording of the whole game, in its two sets.
+priv const IN_WHOLE_GAMES: (u32, u32) = (0xe8e8_799f, 1 << 1 | 1 << 2 | 1 << 3 | 1 << 5 | 1 << 6)
+
+/// What's only in the second set.
+priv const ONLY_DELTAS: u32 = 1 << 3 | 1 << 6
+
+/// A player who stands at `x`, turns to the left and looks up.
+priv fn player_at(entity: u32, x: f32) -> protocol.Seen {
+    let looks = protocol.EntityState {
+        model: 2, colormap: entity, origin: vec.vec3(x, 0.0, 24.0), angles: vec.vec3(7.5, 90.0, 0.0)
+    }
+    let stance = protocol.Stance { movetype: 3, is_on_ground: true }
+    let motion = protocol.Motion { velocity: vec.vec3(100.0, 0.0, 0.0) }
+    let gaze = vec.vec3(-22.5, 90.0, 0.0)
+    protocol.Seen { entity, body: protocol.Body { looks, is_solid: true, stance, motion, gaze } }
+}
+
+/// A box with colours of its own, which leaves the first trail that the server named.
+priv fn box_at(x: f32) -> protocol.Seen {
+    let looks = protocol.EntityState { model: 2, colormap: 0x4d, origin: vec.vec3(x, 64.0, 0.0) }
+    protocol.Seen { entity: 300, body: protocol.Body { looks, is_solid: true, has_own_colours: true, trail: 1 } }
+}
+
+/// What's in sight after `i` tenths of a second. Ann and Bob go towards each other, and the box is there half the time.
+priv fn sight_after(i: u32) -> Vec<protocol.Seen> {
+    let x = i.to_f32() * 10.0
+    let all = [player_at(1, x), player_at(3, 600.0 - x)]
+    if i / 10 % 2 == 0 { all.push(box_at(x)) }
+    all
+}
+
+/// Five seconds that FTEQW's server recorded, in which players are entities like all others.
+fn whole_game_with_deltas() -> Vec<u8> fails { protocol.Error, protocol.Unfit } {
+    let (first, second) = IN_WHOLE_GAMES
+    let extensions = qw.Extensions.from_sets(first, second)?
+    let file: Vec<u8> = []
+    let w = qw.Writer.for_whole_game()
+    qw_opening(mut w, .None, .Some(extensions))
+    w.push(.Common(.LateEffect { number: 1, name: "TR_BLOOD" }))?
+    push_record(mut file, 0, 6, w.bytes())
+    let before: Option<Vec<protocol.Seen>> = .None
+    for i in 1u32..=50 {
+        let now = sight_after(i)
+        push_record(mut file, 100, 6, extensions.deltas(i.to_f32() / 10.0, before, now)?)
+        // The health is a number with a fraction now.
+        let health: Vec<u8> = [79, 0]
+        health.push_u32_le((100.0 - i.to_f32()).to_bits())
+        push_record(mut file, 0, 2 << 3 | 4, health)
+        before = .Some(now)
+    }
+    file
+}
+
+/// Five seconds that Ann recorded on FTEQW's server. Each tenth packet never came, and the server builds on the last
+/// that did.
+fn anns_recording_with_deltas() -> Vec<u8> fails { protocol.Error, protocol.Unfit } {
+    let extensions = qw.WANTED.with_extras(ONLY_DELTAS)?
+    let file: Vec<u8> = []
+    let w = qw.Writer.new()
+    qw_opening(mut w, .Some(0), .Some(extensions))
+    w.push(.Common(.LateEffect { number: 1, name: "TR_BLOOD" }))?
+    push_packet(mut file, 500.0, 20, w.bytes())
+    let before: Option<Vec<protocol.Seen>> = .None
+    for i in 1u32..=50 {
+        if i % 10 == 9 { continue }
+        let now = sight_after(i)
+        push_packet(mut file, 500.0 + i.to_f32() * 0.1, 20 + i, extensions.deltas(i.to_f32() / 10.0, before, now)?)
+        before = .Some(now)
+    }
+    file
+}
+
+/// Ten seconds from a server of Quake's kind that names most of its files one by one.
+fn ten_seconds_with_deltas() -> Vec<u8> fails { protocol.Unfit } {
+    let start: Vec<u8> = [11]
+    for x in [protocol.SECOND_SET, IN_WHOLE_GAMES.1, 15] { start.push_u32_le(x) }
+    start.push_bytes(b"id1\0\x02\0The Hall\0maps/start.bsp\0\0\0")
+    for (kind, name) in [(0u8, "progs/player.mdl"), (0x80, "misc/talk.wav"), (0x40, "TR_BLOOD")] {
+        start.push_bytes([54, if kind == 0 { 2 } else { 1 }, kind])
+        start.push_bytes(std.bytes.of_str(name))
+        start.push(0)
+    }
+    let extras = protocol.Extras.from_flags(IN_WHOLE_GAMES.1) ?? protocol.NETQUAKE.extras
+    let w = protocol.Writer.new(protocol.Protocol { extras, ..protocol.NETQUAKE })
+    w.push_first_body(box_at(0.0))?
+    for step in 1u8..=3 {
+        w.push(.Signon(step))?
+        if step == 1 { w.push(.SetView { entity: 1 })? }
+    }
+    start.push_bytes(w.bytes)
+    let file = demo.start(.None)
+    demo.push_frame(mut file, demo.Frame { angles: vec.ZERO, messages: start })
+    let before: Option<Vec<protocol.Seen>> = .None
+    for i in 1u32..=100 {
+        let now = sight_after(i)
+        let w = protocol.Writer.new(protocol.Protocol { extras, ..protocol.NETQUAKE })
+        w.deltas(i.to_f32() * 0.1, before, now, [box_at(0.0)])?
+        // The eyes are 22 above the body.
+        let messages: Vec<u8> = [79, 16, 0, 0, 0xb0, 0x41, protocol.DELTAS, 1, 0]
+        messages.push_bytes(w.bytes)
+        demo.push_frame(mut file, demo.Frame { angles: vec.ZERO, messages })
+        before = .Some(now)
+    }
+    file
+}
+
+/// Checks what's in sight at some moment, and returns how many tenths of a second have passed there.
+priv fn tenths_in(snapshot: seen.Snapshot) -> u32 {
+    let things = snapshot.view.things
+    let x = things[0].origin.x
+    let i = (x / 10.0 + 0.5).to_u32()
+    let has_box = i / 10 % 2 == 0
+    assert things.len() == (if has_box { 3 } else { 2 })
+    for thing in things {
+        match thing.entity.index {
+            3 => assert thing.origin.x == 600.0 - x && thing.model is .Some(model) && model.index == 2
+            300 => assert thing.trail is .Some(trail) && trail.index == 1 && thing.colours == .Some(0x4d)
+            _ => assert thing.entity == FIRST_PLAYER && thing.angles.y == 90.0
+        }
+    }
+    i
+}
+
+test "a recording of FTEQW's server shows through anybody's eyes" {
+    let p = DemoPlayer.new("game", .Mvd, whole_game_with_deltas()?, .Bits, 0.0)?
+    p.jump(1.2)
+    let (_, first) = play_to(mut p, 0.0)
+    let .Some(ann) = first else { fail std.NotFound {} }
+    let i = tenths_in(ann)
+    assert ann.player == FIRST_PLAYER && ann.view.camera.eye == vec.vec3(i.to_f32() * 10.0, 0.0, 46.0)
+    assert ann.gaze is .Some(gaze) && gaze == vec.vec3(-22.5, 90.0, 0.0)
+    assert p.look_through("") is .Some(name) && name == "Bob"
+    p.jump(3.5)
+    let (_, second) = play_to(mut p, 0.0)
+    let .Some(bob) = second else { fail std.NotFound {} }
+    let i = tenths_in(bob)
+    assert bob.player.index == 3 && bob.view.status.health == 100 - i.to_i32()
+    assert bob.view.camera.eye.x == 600.0 - i.to_f32() * 10.0
+}
+
+test "a player's recording from FTEQW's server shows what the player saw" {
+    let p = DemoPlayer.new("ann", .Qwd, anns_recording_with_deltas()?, .Bits, 0.0)?
+    for at in [1.5f64, 3.5, 4.5, 0.5] {
+        p.jump(at)
+        let (_, there) = play_to(mut p, 0.0)
+        let .Some(snapshot) = there else { fail std.NotFound {} }
+        let i = tenths_in(snapshot)
+        assert (i.to_f64() / 10.0 - at).abs() < 0.35 && snapshot.view.status.velocity == vec.vec3(100.0, 0.0, 0.0)
+        assert snapshot.view.camera.eye == vec.vec3(i.to_f32() * 10.0, 0.0, 46.0) && snapshot.view.status.is_on_ground
+    }
+}
+
+test "a recording of Quake's kind can have deltas, and files that come one by one" {
+    let p = DemoPlayer.new("ten", .Dem, ten_seconds_with_deltas()?, .Bits, 0.0)?
+    p.go_on(0.0)
+    let levels = 0u64
+    while p.take_due() is .Some(due) {
+        if due is .Told(.Level(level)) {
+            levels += 1
+            assert level.models == ["maps/start.bsp", "progs/player.mdl"] && level.sounds == ["misc/talk.wav"]
+        }
+    }
+    assert levels == 1
+    for at in [1.5f64, 7.0, 4.5] {
+        p.jump(at)
+        let (_, there) = play_to(mut p, 0.0)
+        let .Some(snapshot) = there else { fail std.NotFound {} }
+        let i = tenths_in(snapshot)
+        assert (i.to_f64() / 10.0 - at).abs() < 0.35 && snapshot.view.status.velocity == vec.vec3(100.0, 0.0, 0.0)
+        assert snapshot.view.camera.eye == vec.vec3(i.to_f32() * 10.0, 0.0, 46.0)
+    }
+}
+
+test "no recording with deltas brings the demo player down, whatever is in it" (seed: u64, mut random: std.Tape) {
+    let (kind, file): (DemoKind, Vec<u8>) = match random.pick(3) {
+        0 => (.Dem, ten_seconds_with_deltas()?)
+        1 => (.Qwd, anns_recording_with_deltas()?)
+        _ => (.Mvd, whole_game_with_deltas()?)
+    }
+    for _ in 0..random.pick(20) {
+        let at = random.pick(file.len())
+        file[at] = random.pick(256).to_u8()
+    }
+    let .Ok(p) = try DemoPlayer.new("x", kind, move file, .Bits, 0.0) else { return }
+    for picture in 1u64..=20 {
+        if random.pick(8) == 0 { p.jump(random.pick(10).to_f64()) }
+        let (_, last) = play_to(mut p, picture.to_f64() * 0.2)
+        if last is .Some(there) {
+            assert there.view.time >= 0.0 && there.view.camera.eye.x.abs() <= 1e7 && there.view.things.len() <= 9000
+        }
+    }
+}

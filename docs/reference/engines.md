@@ -283,8 +283,8 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | QuakeWorld 28, server | Yes | No | No | No | Yes | DarkPlaces has a QW protocol name but its server takes no QW connections |
 | QuakeWorld 28, client | Yes | No | No | Yes | Yes |  |
 | FTEQW PEXT1 extensions | Yes | Partial | No | No | Partial | QSS: a few, mainly CSQC and BSP hints; no chunked downloads. bqtools: a listed subset, QW only |
-| FTEQW PEXT2 extensions | Yes | Yes | No | No | No | bqtools only reads voice/pointing messages in recordings; negotiates none |
-| Replacement deltas | Yes | Yes | No | No | No | bqtools cannot open a recording that uses them |
+| FTEQW PEXT2 extensions | Yes | Yes | No | No | Partial | bqtools reads them in recordings but for the unfinished ones (`_pext_*`), and negotiates none |
+| Replacement deltas | Yes | Yes | No | No | Partial | bqtools reads them in recordings, and doesn't ask a server for them |
 | MVDSV extensions (MVD1) | Yes | No | No | No | Partial | bqtools: float coordinates for bodies |
 | Quake II protocols, server and client | Yes | No | No | No | No | FTEQW built in; needs a Q2 game DLL to host |
 | Quake III, server and client | Partial | No | No | No | No | FTEQW: `quake3` plugin, not the engine core |

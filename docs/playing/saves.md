@@ -22,7 +22,7 @@ Saves from other engines work too, [within limits](../../pkg/qcserver/README.md#
 
 `record NAME` records what you see from now on, over as many levels as you play, and `stop` ends it. `record NAME LEVEL` starts that level first. QuakeSpasm and FTEQW can play the file too.
 
-`playdemo NAME` plays one of yours, or one that comes with the game, such as `demo1`. `demos` lists them. QuakeWorld's `.qwd` and `.mvd` files work as well. Unpack a `.gz` first. While one plays:
+`playdemo NAME` plays one of yours, or one that comes with the game, such as `demo1`. `demos` lists them. QuakeWorld's `.qwd` and `.mvd` files work as well, and so does what FTEQW records. Unpack a `.gz` first. While one plays:
 
 | Key | Command | |
 |---|---|---|
