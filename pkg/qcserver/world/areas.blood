@@ -6,8 +6,9 @@
 /// Testing each trace against every entity would be slow. So a grid lies over the level, seen from above, and each of
 /// its squares lists the entities that reach into it. A trace only looks at the squares that it passes over.
 ///
-/// When things happen in the same place, the order of these lists decides which comes first: the entities on no square,
-/// then square by square, and on each the one that has been there longest.
+/// When things happen in the same place, it matters which comes first. Quake halves the level four times over and has an
+/// entity where no line cuts it, so that decides it here as well: what lies on a line comes before what's on either side,
+/// and of two in the same part the one that has been there longest. In FTEQW the order is that of its grid.
 namespace qcserver
 
 /// How many squares the grid has each way.
@@ -30,18 +31,31 @@ priv struct Block {
 @derive(Copy)
 priv enum Place { Big, Squares(Block) }
 
+/// What's known of an entity.
+@derive(Copy)
+priv struct Listing {
+    /// `.None` if it's nowhere now.
+    place: Option<Place> = .None
+    /// Which of Quake's parts of the level it's in, counted in the order that they come.
+    part: u64 = 0
+    /// When it was listed last, by a count of all that were.
+    turn: u64 = 0
+}
+
+/// How often Quake halves the level.
+priv const HALVINGS: u64 = 4
+
 /// The grid, and what is on each of its squares.
 struct Areas {
+    priv world: vec.Bounds
     /// The corner of the grid, on the x and y axes.
     priv corner: [f32; 2]
     /// The width of a square along each.
     priv width: [f32; 2]
     priv squares: Vec<Vec<qcvm.Entity>>
     priv big: Vec<qcvm.Entity>
-    /// Where each entity is listed, by its number.
-    priv places: Vec<Option<Place>>
-    /// When each was listed last, by a count of all that were.
-    priv turns: Vec<u64>
+    /// By the entities' numbers.
+    priv listings: Vec<Listing> = []
     priv count: u64 = 0
 }
 
@@ -57,7 +71,7 @@ fn Areas.new(world: vec.Bounds) -> Areas {
             width[axis] = MIN_WIDTH
         }
     }
-    Areas { corner, width, squares: Vec.from_fn(SIDE * SIDE) { _ => [] }, big: [], places: [], turns: [] }
+    Areas { world, corner, width, squares: Vec.from_fn(SIDE * SIDE) { _ => [] }, big: [] }
 }
 
 /// The row or column of the grid where `x` is. The outer ones go on for ever.
@@ -77,6 +91,27 @@ priv fn Areas.block(a: Areas, b: vec.Bounds) -> Block {
     }
 }
 
+/// Which of Quake's parts of the level `b` is in. Each half is cut across its longer side.
+priv fn Areas.part(a: Areas, b: vec.Bounds) -> u64 {
+    let part: u64 = 0
+    let vec.Bounds { low, high } = a.world
+    for i in 0..HALVINGS {
+        let axis: u64 = if high.x - low.x > high.y - low.y { 0 } else { 1 }
+        let middle = (0.5 * (high.axis(axis) + low.axis(axis)).to_f64()).to_f32()
+        if b.low.axis(axis) > middle {
+            part += 1
+            low = low.with_axis(axis, middle)
+        } else if b.high.axis(axis) < middle {
+            // All parts of the upper half come first.
+            part += 1 << (HALVINGS - i)
+            high = high.with_axis(axis, middle)
+        } else {
+            break
+        }
+    }
+    part
+}
+
 /// Lists `e`, which reaches over `b`.
 fn Areas.insert(mut a: Areas, e: qcvm.Entity, b: vec.Bounds) {
     a.remove(e)
@@ -92,19 +127,17 @@ fn Areas.insert(mut a: Areas, e: qcvm.Entity, b: vec.Bounds) {
             }
         }
     }
-    while a.places.len() <= e.slot() {
-        a.places.push(.None)
-        a.turns.push(0)
-    }
-    a.places[e.slot()] = .Some(if is_big { .Big } else { .Squares(block) })
+    while a.listings.len() <= e.slot() { a.listings.push(Listing {}) }
     a.count += 1
-    a.turns[e.slot()] = a.count
+    a.listings[e.slot()] = Listing {
+        place: .Some(if is_big { .Big } else { .Squares(block) }), part: a.part(b), turn: a.count
+    }
 }
 
 /// Takes `e` off its lists, if it is on any.
 fn Areas.remove(mut a: Areas, e: qcvm.Entity) {
-    let .Some(.Some(place)) = a.places.get_cloned(e.slot()) else { return }
-    a.places[e.slot()] = .None
+    let .Some(Listing { place: .Some(place), .. }) = a.listings.get_cloned(e.slot()) else { return }
+    a.listings[e.slot()] = Listing {}
     match place {
         .Big => a.big.retain { x => x != e }
         .Squares(block) => {
@@ -119,12 +152,17 @@ fn Areas.remove(mut a: Areas, e: qcvm.Entity) {
 
 /// Every entity that is listed, the oldest first. Listing them again in this order gives the same lists.
 fn Areas.in_order(a: Areas) -> Vec<qcvm.Entity> {
-    let found = [qcvm.Entity.at(i) for i in 0..a.places.len() if a.places[i] is .Some(_)]
-    found.sort_by_key { e => a.turns[e.slot()] }
+    let found = [qcvm.Entity.at(i) for i in 0..a.listings.len() if a.listings[i].place is .Some(_)]
+    found.sort_by_key { e => a.listings[e.slot()].turn }
     found
 }
 
-/// The entities that may be near `b`, each of them once.
+/// Puts some of the listed entities in the order in which Quake would come upon them.
+fn Areas.sort(a: Areas, mut found: Vec<qcvm.Entity>) {
+    if found.len() > 1 { found.sort_by_key { e => (a.listings[e.slot()].part, a.listings[e.slot()].turn) } }
+}
+
+/// The entities that may be near `b`, each of them once and in no order that means anything: `sort` is for that.
 fn Areas.near(a: Areas, b: vec.Bounds) -> Vec<qcvm.Entity> {
     let found = a.big.clone()
     let wanted = a.block(b)
@@ -132,7 +170,7 @@ fn Areas.near(a: Areas, b: vec.Bounds) -> Vec<qcvm.Entity> {
         for y in wanted.y..wanted.end_y {
             for e in a.squares[x * SIDE + y] {
                 // An entity on several of these squares counts on the first of them.
-                let .Some(.Squares(block)) = a.places[e.slot()] else { continue }
+                let .Some(.Squares(block)) = a.listings[e.slot()].place else { continue }
                 if x == std.num.max(block.x, wanted.x) && y == std.num.max(block.y, wanted.y) { found.push(e) }
             }
         }

@@ -61,15 +61,14 @@ We ran id's 32 single-player levels on id's own server and on this one, with the
 
 | | Exact | Within a hair | Different |
 |---|---|---|---|
-| As it is | 18 levels | 9 | 5 |
-| With id's way to trace a line through a level | 28 levels | 0 | 4 |
+| As it is | 19 levels | 9 | 4 |
+| With id's way to trace a line through a level | 29 levels | 0 | 3 |
 
-A move that ends at a wall can end up to a 32nd of a unit sooner here, as in QSS and FTEQW. That makes most of the difference, as the second row shows. "Within a hair" is less than 0.0002 units, and on `e2m1` 0.013. In the four other levels one thing each differs, for these reasons:
+A move that ends at a wall can end up to a 32nd of a unit sooner here, as in QSS and FTEQW. That makes most of the difference, as the second row shows. "Within a hair" is less than 0.0002 units, and on `e2m1` 0.013. In the three other levels one thing each differs, for these reasons:
 
 - **Whoever rides on a lift stays on the ground**, as in QSS. In Quake an ogre on `e3m6` falls on its lift again in every frame, and a grenade would clatter there.
-- **What starts inside something still hits what's ahead of it.** On `e2m5` a box of health falls out of the level in Quake, and here it's there.
+- **What starts inside something still hits what's ahead of it.** On `e2m5` a box of health falls out of the level in Quake, and here it's there. Who gets touched is as in Quake: a rocket fired right in front of somebody hits them, and not the wall behind.
 - **The world faces nowhere.** Quake keeps the `angles` that `e3m3` gives it.
-- **What lies on two things at once** can have either as its `groundentity`, as on `e4m7`.
 
 The world's box isn't counted. Here it's that of the level, and in Quake it's 0.
 
@@ -80,6 +79,7 @@ A player from a script, who runs, jumps and shoots at random, soon meets other r
 - **Doors that turn** are in the way as you see them, and take their riders round, only if the program asks for `DP_SV_ROTATINGBMODEL`, is one of FTEQW's version 7, or is Hexen II's. In Quake and Ironwail only the picture turns, and the source of QSS says that many levels have something turned that would then be in the way. In FTEQW they always turn.
 - `sv_aim` is off, so shots go where the player looks.
 - `random()` is never 0 and never 1.
+- Something that was `SOLID_NOT` when it was last put somewhere, and is solid now, can be hit at once, as in FTEQW. In Quake shots go through it until it's moved or put there again.
 - `idealpitch` stays as the program leaves it. Quake sets it on stairs.
 - **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
 - A player who presses into a corner that's only a unit deep gets out of it. Quake lets out only those who press straight on, and FTEQW leaves them all there until they turn.
@@ -188,7 +188,7 @@ A program for Hexen II or its mission pack Portal of Praevus says so in its head
 - **Ways to move.** Things can go along with another, get pushed or swim, players can fly, crouch or be hasted, and each thing has a gravity and a friction of its own.
 - **What it shows.** `HexenEvent` has its effects, lightning, plaques, tints and music. `view.status.hexen` has the mana, artifacts, rings and puzzle pieces.
 
-Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Then scripts tried those and the 42 levels of the whole game with every class: all weapons and artifacts, all 92 ways out, and saving and loading. Nobody has played them through.
+Scripts played the four levels of the demo from November 1997 with each of its four classes, to the end. The 17 levels of the mission pack ran for 30 seconds each with every monster awake, without a fault, with its own program and with that of the unofficial patch 1.15. Then scripts tried those and the 42 levels of the whole game with every class: all weapons and artifacts, all 92 ways out, and saving and loading. A player who stood before each kind of monster lost health to all of them but the rats, which don't bite, and two that wait for something to wake them: the snake, and Eidolon's helpers. Nobody has played them through.
 
 These things differ from the original:
 

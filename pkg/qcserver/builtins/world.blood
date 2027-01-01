@@ -104,12 +104,13 @@ priv fn Server.trace_for_program(mut sv: Server, course: collide.Course, flags: 
 {
     sv.vm.work(TRACE_WORK)?
     let against = Against.from_float(flags)
-    let found = if sv.is_fair_shot(flags, skip)? {
-        sv.trace(course, against, skip, [], sv.rewound.ways)?
-    } else {
-        sv.trace(course, against, skip)?
-    }
-    sv.tell_trace(found)?
+    let ways: [(qcvm.Entity, vec.Vec3)] = if sv.is_fair_shot(flags, skip)? { sv.rewound.ways } else { [] }
+    // Here the size alone says which of Hexen II's trees counts, whatever tree the entity has for its own moves.
+    let hull = if sv.vm.is_hexen() { sv.vm.float(skip, .Hull)? } else { 0.0 }
+    if hull != 0.0 { sv.vm.set_float(skip, .Hull, 0.0)? }
+    let found = try sv.trace(course, against, skip, [], ways)
+    if hull != 0.0 { sv.vm.set_float(skip, .Hull, hull)? }
+    sv.tell_trace(found?)?
 }
 
 /// How long `tracetoss` follows something, and in what steps, in seconds.
@@ -136,17 +137,22 @@ priv fn Server.trace_toss(mut sv: Server, e: qcvm.Entity, ignored: qcvm.Entity) 
     t
 }
 
-/// Puts what a trace found into the program's globals.
+/// Puts what a trace found into the program's globals. Those of Hexen II count on hearing of what it started in, as in
+/// Quake: the cube of force sits inside of its target.
 fn Server.tell_trace(mut sv: Server, t: Trace) fails { qcvm.Fault.Kind } {
-    sv.vm.globals.set_bool(sv.vm.at(.TraceAllsolid)?, t.path.all_solid)
-    sv.vm.globals.set_bool(sv.vm.at(.TraceStartsolid)?, t.path.start_solid)
-    sv.vm.globals.set_bool(sv.vm.at(.TraceInopen)?, t.path.in_open)
-    sv.vm.globals.set_bool(sv.vm.at(.TraceInwater)?, t.path.in_water)
-    sv.vm.globals.set_float(sv.vm.at(.TraceFraction)?, t.path.fraction)
-    sv.vm.globals.set_vector(sv.vm.at(.TraceEndpos)?, t.path.end)
-    sv.vm.globals.set_vector(sv.vm.at(.TracePlaneNormal)?, t.path.normal)
-    sv.vm.globals.set_float(sv.vm.at(.TracePlaneDist)?, t.path.dist)
-    sv.vm.globals.set_entity(sv.vm.at(.TraceEnt)?, t.hit ?? qcvm.WORLD)
+    let (path, hit) = match t.met {
+        .Some(met) if sv.vm.is_hexen() => (met.path, Option.Some(met.entity))
+        _ => (t.path, t.hit)
+    }
+    sv.vm.globals.set_bool(sv.vm.at(.TraceAllsolid)?, path.all_solid)
+    sv.vm.globals.set_bool(sv.vm.at(.TraceStartsolid)?, path.start_solid)
+    sv.vm.globals.set_bool(sv.vm.at(.TraceInopen)?, path.in_open)
+    sv.vm.globals.set_bool(sv.vm.at(.TraceInwater)?, path.in_water)
+    sv.vm.globals.set_float(sv.vm.at(.TraceFraction)?, path.fraction)
+    sv.vm.globals.set_vector(sv.vm.at(.TraceEndpos)?, path.end)
+    sv.vm.globals.set_vector(sv.vm.at(.TracePlaneNormal)?, path.normal)
+    sv.vm.globals.set_float(sv.vm.at(.TracePlaneDist)?, path.dist)
+    sv.vm.globals.set_entity(sv.vm.at(.TraceEnt)?, hit ?? qcvm.WORLD)
     // Few programs ask for the texture, and it takes a search.
     let places = [
         at
@@ -154,7 +160,7 @@ fn Server.tell_trace(mut sv: Server, t: Trace) fails { qcvm.Fault.Kind } {
         if sv.vm.find_global(global) is .Some(at)
     ]
     if places.is_empty() { return }
-    let name = if t.path.fraction < 1.0 && t.hit is .Some(e) { sv.texture_near(e, t.path.end)? } else { [] }
+    let name = if path.fraction < 1.0 && hit is .Some(e) { sv.texture_near(e, path.end)? } else { [] }
     let word = if name.is_empty() { 0 } else { sv.vm.strings.add(move name) }
     for at in places { sv.vm.globals.set_word(at, word) }
 }
@@ -162,16 +168,15 @@ fn Server.tell_trace(mut sv: Server, t: Trace) fails { qcvm.Fault.Kind } {
 /// `aim`: which way `e` should shoot to hit what it is nearly facing. `sv_aim` says how nearly, as a cosine, so 1 or
 /// more turns the help off. FTEQW starts with 2.
 ///
-/// It also has `sv_maxaim`, which has no effect: it works out a limit from that, and then goes by `sv_aim` all the
+/// FTEQW also has `sv_maxaim`, which has no effect: it works out a limit from that, and then goes by `sv_aim` all the
 /// same.
 priv fn Server.aim(sv: Server, e: qcvm.Entity) -> vec.Vec3 fails { qcvm.Fault.Kind } {
     let forward = sv.vm.globals.vector(sv.vm.at(.VForward)?)
     let nearest = sv.shell.settings.number("sv_aim")
     if nearest >= 1.0 { return forward }
-    let origin = sv.vm.vector(e, .Origin)?
-    // From the eyes. The gun is a little lower.
-    let height = if sv.vm.has_field(.ViewOfs) { sv.vm.vector(e, .ViewOfs)?.z } else { 0.0 }
-    let eyes = origin.add(vec.vec3(0.0, 0.0, height))
+    // In Hexen II the program says where the shot starts.
+    let gun = if sv.vm.is_hexen() { sv.vm.arg_vector(1) } else { sv.vm.vector(e, .Origin)? }
+    let eyes = gun.add(vec.vec3(0.0, 0.0, sv.aiming_height(e)?))
     let ahead = collide.Course { start: eyes, end: eyes.add(forward.scale(2048.0)) }
     if sv.trace(ahead, .Everything, e)?.hit is .Some(ahead) {
         if sv.is_target(e, ahead)? { return forward }
@@ -190,16 +195,25 @@ priv fn Server.aim(sv: Server, e: qcvm.Entity) -> vec.Vec3 fails { qcvm.Fault.Ki
         }
     }
     let .Some(target) = best else { return forward }
+    let goal = sv.vm.vector(target, .Origin)?
+    // Things in Hexen II have their origin at their feet.
+    if sv.vm.is_hexen() { goal.z += sv.vm.bounds(target)?.high.z * 0.5 }
     // Only tilt up or down. Players turn for themselves.
-    let to = sv.vm.vector(target, .Origin)?.sub(origin)
+    let to = goal.sub(gun)
     let (tilted, _) = vec.Vec3 { z: to.z, ..forward.scale(to.dot(forward)) }.to_direction_and_length()
     tilted
 }
 
+/// How far above the gun `aim` looks from. In Quake that's just below the eyes, whoever shoots. FTEQW, which version 7
+/// is for, goes by the eyes.
+priv fn Server.aiming_height(sv: Server, e: qcvm.Entity) -> f32 fails { qcvm.Fault.Kind } {
+    if sv.vm.program().is_extended() && sv.vm.has_field(.ViewOfs) { sv.vm.vector(e, .ViewOfs)?.z } else { 20.0 }
+}
+
 /// Whether `aim` for `e` may pick `other`: something that can be shot, and not a team mate.
 priv fn Server.is_target(sv: Server, e: qcvm.Entity, other: qcvm.Entity) -> bool fails { qcvm.Fault.Kind } {
-    // `DAMAGE_AIM`.
-    if sv.vm.float(other, .Takedamage)? != 2.0 { return false }
+    // In Quake, 1 is for what can only be shot by hand, such as a button. In Hexen II it's for everything but grenades.
+    if sv.vm.float(other, .Takedamage)? != (if sv.vm.is_hexen() { 1.0 } else { 2.0 }) { return false }
     if sv.shell.settings.number("teamplay") == 0.0 { return true }
     let team = sv.vm.float(e, .Team)?
     team <= 0.0 || team != sv.vm.float(other, .Team)?
