@@ -4,7 +4,7 @@
 
 What a mod can use in each of the five engines.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`. All were read from their sources and not from running them. The [comparison of the engines](engines.md) says what they do for players. [QuakeC for FTEQW](quakec-fteqw.md) is about the language and not the engine.
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. All were read from their sources and not from running them. The [comparison of the engines](engines.md) says what they do for players. [QuakeC for FTEQW](quakec-fteqw.md) is about the language and not the engine.
 
 The words are [those of the comparison](engines.md#what-the-words-mean).
 

@@ -4,7 +4,7 @@
 
 What FTEQW, QSS, Ironwail, DarkPlaces and bqtools can do, side by side.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with what 0.1.4 changed in the picture and 0.1.5 in how things move. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at 0.1.5. All were read from their sources and not from running them. Something can be there and still not work, and a "No" can be code with a name that we didn't think of.
 
 - [Settings](engines-settings.md): each one and its value at the start
 - [Commands](engines-commands.md) of the console
@@ -15,8 +15,8 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 215 |
-| Commands | 580 | 176 | 170 | 274 | 185 |
+| Settings | 1375 | 301 | 293 | 1426 | 220 |
+| Commands | 580 | 176 | 170 | 274 | 193 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
 
@@ -338,7 +338,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Max entities | 4194303 | 32000 | 32000 | 32768 | 131072 | Defaults: FTEQW `pr_maxedicts 131072`, QSS `max_edicts 15000`; FTEQW web build 32767. Ironwail `max_edicts` default 16384; DarkPlaces limit is lower with old protocols |
 | Max models | 16384 | 4096 | 4096 | 8192 | 16384 |  |
 | Max sounds | 4096 | 2048 | 2048 | 4096 | 4095 |  |
-| Spectators over the network | Yes | No | No | No | Yes | bqtools: up to 16, `maxspectators 8` |
+| Spectators over the network | Yes | No | No | No | Yes | bqtools: up to 16, `maxspectators 8`. `spectator_delay` shows them a deathmatch later |
 | QC spectator functions (`SpectatorConnect`) | Yes | No | No | No | No |  |
 | Cooperative and deathmatch rules | Yes | Yes | Yes | Yes | Yes | Game program plus `coop`/`deathmatch` |
 | Split screen | 4 | No | No | No | 4 | FTEQW `cl_splitscreen`; bqtools "players at one screen" |
@@ -466,7 +466,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | `pm_watersinkspeed` | Yes | Yes | No | No | No |  |
 | `pm_flyfriction` | Yes | Yes | No | No | No |  |
 | `pm_stepheight` | Yes | Yes | No | Yes | No | DarkPlaces `sv_stepheight` 18 |
-| `pm_edgefriction` | Yes | Yes | No | Off | No | DarkPlaces `edgefriction` default 1, which adds none |
+| `pm_edgefriction` | Yes | Yes | No | Off | Partial | As `edgefriction` in DarkPlaces, default 1, which adds none, and in bqtools, default 2. A client of bqtools doesn't read another server's |
 | `pm_noround` | Off | No | No | No | No |  |
 
 ### `sv_gameplayfix_` and compatibility settings
@@ -497,7 +497,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | QuakeWorld (join and host) | Yes | No | No | Partial | Yes | DarkPlaces can join QW servers, not host them |
 | Mission packs (hipnotic, rogue) | Yes | Yes | Yes | Yes | Yes |  |
 | 2021 rerelease content (localisation, detection) | Yes | Yes | Yes | No | Partial | bqtools: its builtins for bots do nothing. Ironwail's bot builtins do nothing |
-| Hexen II | Yes | Partial | No | No | Partial | QSS: only the levels' format. bqtools: tried with the demo's levels only |
+| Hexen II | Yes | Partial | No | No | Yes | QSS: only the levels' format. bqtools: with the mission pack. Scripts tried every level, and nobody has played it through |
 | Quake II game | Partial | No | No | Partial | Partial | FTEQW needs the game DLL. bqtools: look-around of levels only. DarkPlaces loads Quake II levels and models, but has no Quake II game |
 | Quake III game | Partial | No | No | Partial | No | FTEQW plugin. DarkPlaces loads Quake III levels, models and shaders, but has no Quake III game |
 | Half-Life | Partial | No | No | Partial | Partial | FTEQW loads its levels and models; its game server is not built. bqtools: only walk around the levels. DarkPlaces loads Half-Life levels, not its models or game |

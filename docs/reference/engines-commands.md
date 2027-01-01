@@ -4,9 +4,9 @@
 
 Which console commands each of the five engines knows.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`. All were read from their sources and not from running them. [Settings](engines-settings.md) are on a page of their own, and [the console](console.md) says how to use those of bqtools. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. The others were read from their sources and not from running them, and [a test](../../apps/bqplay/pages_tests.blood) holds the column of bqtools against the program. [Settings](engines-settings.md) are on a page of their own, and [the console](console.md) says how to use those of bqtools. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
-FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
+FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 193. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
 
 ## Commands of two or more engines
 
@@ -60,6 +60,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `demo_jump` | Yes | - | - | - | Yes | Go to a time in a recording |
 | `demo_setspeed` | Yes | - | - | - | Yes | How fast a recording plays |
 | `demos` | Yes | Yes | Yes | Yes | Yes | List the recordings |
+| `df` | Yes | - | - | - | Yes | Flash the view black, as a hydra does in Hexen II |
 | `dir` | Yes | Yes | - | Yes | - | Displays filesystem listings |
 | `disconnect` | Yes | Yes | Yes | Yes | Yes | Leave the server |
 | `echo` | Yes | Yes | Yes | Yes | Yes | Say something in the console |
@@ -96,6 +97,10 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `in_bind` | Yes | Yes | - | Yes | - | Binds in several layers |
 | `in_unbind` | - | Yes | - | Yes | - | Binds in several layers |
 | `inc` | Yes | Yes | Yes | - | Yes | Add to a setting |
+| `+infoplaque` | Yes | - | - | - | Yes | The tasks, in Hexen II's mission pack |
+| `invleft` | Yes | - | - | - | Yes | Choose the artifact to the left, in Hexen II |
+| `invright` | Yes | - | - | - | Yes | Choose the artifact to the right, in Hexen II |
+| `invuse` | Yes | - | - | - | Yes | Use the chosen artifact, in Hexen II |
 | `+jump` | Yes | Yes | Yes | Yes | Yes | Jump |
 | `kick` | Yes | Yes | Yes | Yes | Yes | Put a player out |
 | `kill` | Yes | Yes | Yes | Yes | Yes | Start again from the beginning |
@@ -268,6 +273,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `vstr` | Yes | - | - | - | Yes | Run a setting's text as commands |
 | `wait` | Yes | Yes | Yes | Yes | Yes | Wait a frame |
 | `+weaponwheel` | Yes | - | - | - | Yes | Choose a weapon from a wheel |
+| `wf` | Yes | - | - | - | Yes | Flash the view white, as when a rider goes in Hexen II |
 | `which` | Yes | Yes | - | Yes | - | Searches for a named file, and displays where it can be found in the OS's filesystem |
 | `writeconfig` | - | - | Yes | - | Yes | Keep settings and keys in a file |
 | `+zoom` | - | - | Yes | - | Yes | Look closer |
@@ -346,7 +352,6 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `demo_nudge` | Nudge the demo by one frame |
 | `demolist` | List the recordings |
 | `devmap` | Loads a map in developer mode (sv\_cheats 1), for Quake III compat |
-| `df` |  |
 | `dlsize` | For internal use |
 | `download` | Get a file from the server |
 | `download_map_url` | Redundant - individual maps will probably download faster than the user can open a browser at the given url |
@@ -383,12 +388,8 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `ignorelist` |  |
 | `in_deviceids` |  |
 | `in_restart` |  |
-| `+infoplaque` | Hexen2 Compat |
-| `invleft` |  |
 | `invnext` |  |
 | `invprev` |  |
-| `invright` |  |
-| `invuse` |  |
 | `ipdump` |  |
 | `ipmerge` |  |
 | `join` | Switches away from spectator mode, optionally connecting to a different server |
@@ -644,7 +645,6 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `watchpoint_ssqc` | Stop a mod's code at a line, or when a value changes |
 | `waterfog` | waterfog &lt;density> &lt;red> &lt;green> &lt;blue> &lt;alpha> &lt;depthbias> |
 | `weapon` | Configures weapon priorities for the next +attack as an alternative for the impulse command |
-| `wf` |  |
 | `+wheel` | Quickly select a weapon without needing too many extra keybinds |
 | `+wheel2` | Quickly use a powerup without needing too many extra keybinds |
 | `windows` |  |
@@ -792,6 +792,8 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 186. A
 | `basedir` | Where the games' files are |
 | `bottomcolor` | The colour of your trousers |
 | `+crouch` | Crouch, in Hexen II |
+| `invdrop` | Drop the chosen artifact, in Hexen II |
+| `invoff` | Put the artifacts away, in Hexen II |
 | `leave` | Give up a place at this screen |
 | `live` | Run changed QuakeC in the game under way |
 | `menu_back` | Go back in the menu |

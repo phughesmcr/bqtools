@@ -4,13 +4,13 @@
 
 Which settings each of the five engines has, and what each is at the start.
 
-This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools at `111cd00`, with the settings of 0.1.4. All were read from their sources and not from running them. The [comparison of the engines](engines.md) says what they can do, and [the commands](engines-commands.md) and [QuakeC](engines-quakec.md) have pages of their own. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
+This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. The others were read from their sources and not from running them, and [a test](../../apps/bqplay/pages_tests.blood) holds the column of bqtools against the program. The [comparison of the engines](engines.md) says what they can do, and [the commands](engines-commands.md) and [QuakeC](engines-quakec.md) have pages of their own. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
 A value is what the setting is before any config. `-` means that the engine has no such setting, and `""` that it is empty. "As" gives the name in that engine, if it's another. "Not built" is code that FTEQW's usual build leaves out. One name in two engines doesn't always mean quite the same, and the same default doesn't either. DarkPlaces gives Quake's games other values for some, before their configs, and those are here.
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 215 |
+| Settings here | 1375 | 301 | 293 | 1426 | 220 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -610,7 +610,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `m_yaw` | `0.022` | `0.022` | `0.022` | `0.022` | `0.022` | How fast the mouse turns |
 | `nomouse` | - | - | - | - | `0` | Start without the mouse |
 | `prox_inmenu` | `0` | - | - | - | - |  |
-| `sensitivity` | `10` | `3` | `3` | `3` | `1` | How fast the mouse is |
+| `sensitivity` | `10` | `3` | `3` | `3` | `3` | How fast the mouse is |
 | `xinput_leftvibrator` | `0` | - | - | - | - |  |
 | `xinput_rightvibrator` | `0` | - | - | - | - |  |
 
@@ -1661,6 +1661,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | Setting | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | `bgm_extmusic` | - | `1` | `1` | - | - | Play music from files |
+| `bgmtype` | - | - | - | - | `cd` | Hexen II: play recordings of its CD, or its MIDI music |
 | `bgmvolume` | - | `1` | `1` | `1` | `0.3` | How loud the music is |
 | `cdaudioinitialized` | - | - | - | `0` | - | indicates if CD Audio system is active |
 | `cl_sound_hknighthit` | - | - | - | `hknight/hit.wav` | - | sound to play during TE\_KNIGHTSPIKE (empty cvar disables sound) |
@@ -1915,7 +1916,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `pm_autobunny` | "" | "" | - | - | - | Players will continue jumping without needing to release the jump button |
 | `pm_bunnyfriction` | "" | `1` | - | - | - | Replicates NQ behaviour, ensuring that there's at least a frame of friction while jumping - friction is proportional to tick rate |
 | `pm_bunnyspeedcap` | "" | "" | - | - | - | 0 or 1, ish. If the player is traveling faster than this speed while turning, their velocity will be gracefully reduced to |
-| `pm_edgefriction` | "" | `2` | - | - | "" as `edgefriction` | More friction at a ledge |
+| `pm_edgefriction` | "" | `2` | - | - | `2` as `edgefriction` | More friction at a ledge |
 | `pm_flyfriction` | "" | "" | - | - | - | Amount of friction that applies in fly or 6dof mode |
 | `pm_ktjump` | "" | "" | - | - | - | KTeams' way to jump, in prediction |
 | `pm_noround` | `0` | - | - | - | - | Disables player prediction snapping, in a way that cannot be reliably predicted but may be needed to avoid map bugs |
@@ -2398,6 +2399,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `nehx18` | - | - | - | `0` | - | nehahra data storage cvar (used in singleplayer) |
 | `nehx19` | - | - | - | `0` | - | nehahra data storage cvar (used in singleplayer) |
 | `nextserver` | "" | - | - | - | - |  |
+| `oem` | - | - | - | - | `0` | Hexen II: whether this is the edition that came with graphics cards |
 | `password` | "" | "" | - | - | - | The password to join |
 | `pausable` | "" | `1` | `1` | `1` | "" | Players can pause |
 | `pext_ezquake_nochunks` | `0` | - | - | - | - | Prevents ezquake clients from being able to use the chunked download extension |
@@ -2422,6 +2424,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `skill` | "" | `1` | `1` | `1` | `1` | How hard, 0 to 3. The next level takes it |
 | `spawn` | "" | - | - | - | - |  |
 | `spectator` | "" | - | - | - | `0` | Join to watch |
+| `spectator_delay` | - | - | - | - | `0` | How many seconds later those who watch see a deathmatch |
 | `spectator_password` | "" | - | - | - | - |  |
 | `sv_adminnick` | - | - | - | "" | - | nick name to use for admin messages instead of host name |
 | `sv_aircontrol` | - | - | - | `0` | - | CPMA-style air control |
@@ -2655,7 +2658,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `edit_stripcr` | `1` | - | - | - | - | remove \\r from eols (on load) |
 | `ezcompat_markup` | `1` | - | - | - | - | Attempt compatibility with ezquake's text markup.0 |
 | `ffov` | "" | - | - | - | - | Allows you to set a specific field of view for when a custom projection is specified |
-| `forceqmenu` | `0` | - | - | `0` | - | enables the quake menu instead of the quakec menu.dat (if present) |
+| `forceqmenu` | `0` | - | - | `0` | `0` | enables the quake menu instead of the quakec menu.dat (if present) |
 | `fs_basepath` | "" | - | - | - | - | Provided for Q2/Q3 compat |
 | `fs_cache` | `1` | - | - | - | - | 0: Do individual lookups |
 | `fs_empty_files_in_pack_mark_deletions` | - | - | - | `0` | - | if enabled, empty files in a pak/pk3 count as not existing but cancel the search in further packs, effectively allowing patch |
@@ -2764,6 +2767,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `_cl_color` | - | - | `0` | `0` | `0` | The player's colours, as kept between games |
 | `_cl_info` | - | - | - | - | "" | Other details of the player, as kept between games |
 | `_cl_name` | - | - | `player` | `player` | `player` | The player's name, as kept between games |
+| `_cl_playerclass` | - | - | - | - | `1` | Hexen II: the player's class, as kept between games |
 | `auth_validateclients` | `1` | - | - | - | - |  |
 | `b_switch` | "" | - | - | - | - |  |
 | `baseskin` | "" | - | - | - | "" | The name of the player skin to use as a fallback |
