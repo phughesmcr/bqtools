@@ -1,6 +1,6 @@
 # gamepad
 
-Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. [bqplay](../../apps/bqplay/README.md) plays with it. We tried it with a PlayStation 5 controller on a Mac. **Nobody has tried it with a real pad on Linux yet**, only with made ones.
+Reads the sticks, triggers and buttons of up to four gamepads, and shakes them. [bqplay](../../apps/bqplay/README.md) plays with it. We tried it with a PlayStation 5 controller on a Mac, and on Windows by cable and by Bluetooth. **Nobody has tried another pad yet, or a real one on Linux**, only made ones.
 
 ```rust
 provide { gamepad.Live } {
@@ -45,9 +45,13 @@ Paddles, touchpads, lights, motion sensors and motors in the triggers do nothing
 
 ## How it reaches the system
 
-There's no C. The system's functions are declared in two files:
+There's no C. The system's functions are declared in four files:
 
 - [mac.blood](mac.blood) asks GameController on a Mac, which knows the pads of Xbox, PlayStation, Nintendo and many others. Core Haptics plays the jolts.
 - [evdev.blood](evdev.blood) reads `/dev/input` on Linux, and looks for more pads every two seconds. If `read` finds no pad, look at who may read `/dev/input/event*`. To shake a pad, the player also has to be allowed to write to it.
+- [xbox.blood](xbox.blood) asks XInput on Windows, which knows the pads of Xbox and others that act like one. It has no `GP_GUIDE`.
+- [hid.blood](hid.blood) reads the pads of PlayStation 4 and 5 on Windows, by cable and by Bluetooth, which XInput doesn't know. [sony.blood](sony.blood) has what they say. A pad that's there both ways counts once.
+
+On Windows, no other pad works unless a program such as Steam has it act like an Xbox's.
 
 A package that depends on it needs `allow_ffi: true` on its `Dep`.

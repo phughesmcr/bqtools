@@ -31,6 +31,7 @@ What each version brings, for those who use it. The text of a version is also th
 - [`classic 1`](docs/playing/like-quake.md) now also looks like Quake's own renderer. We ran that beside ours in the same places and demos. Explosions and shots give white light, also on walls that turn away from them, flames keep their colours, lamps jump, monsters have the light under them, and clouds and waves move as they did. To have only a part of that, there are `r_light_quake` and `r_flow_quake`. Without `classic`, all looks as before.
 - Plain dots are squares, as in Quake: with `classic 1`, and with `r_particles 2`. They were round. The sparks of an explosion fall as slowly as there.
 - If you turn the tints down with `gl_cshiftpercent`, Copper and the mods made from it draw their own again. They look for `gl_farclip`, which wasn't there.
+- Only the left button of the mouse fires. In bqplay the right and the middle one fired too, besides what they're bound to.
 
 **For those who write QuakeC.**
 
@@ -40,6 +41,10 @@ What each version brings, for those who use it. The text of a version is also th
 - Whole numbers in programs of version 7 are as fast as floats: a loop of them takes a fifth of the time that it did or less, and one with pointers less than half. Programs of version 6 run as fast as before or a little faster. All else stays the same: we compared every field of every thing in 472 levels, and in 58 with FortressOne and Nazi Zombies: Portable.
 - `bqcvm decompile` gives back a `struct` that was copied three words at a time, word by word. The source of Brutalist Jam 3 didn't compile for that.
 - `bqcvm decompile` turns programs of version 7 back. Of FortressOne's three programs and Nazi Zombies: Portable, 1,259 of 4,540 functions stayed empty, and `bqcc` took none of the four sources. Now 80 are empty, `bqcc` takes all four, and [4,431 functions do the same](pkg/decompiler/README.md#how-well-it-works). The engine's functions that have no name in a program get their usual one only where that's sure: menus have numbers of their own, and so have the engines that some mods bring.
+
+**On Windows.**
+
+- [The game](docs/install.md#on-windows) is in a download of its own, as an experiment: `bqtools-game-0.1.5-windows-x86_64.zip`. It has mouse look, sound and gamepads, and draws with the processor. We tried it on one PC with Windows 11, with a PlayStation 5 controller by cable and by Bluetooth. Those of Xbox and PlayStation 4 should work too, but nobody has tried them.
 
 **For those who build it.**
 
@@ -247,7 +252,7 @@ Agents and scripts can play, you move at once on servers of Quake's own protocol
 
 **On Windows.**
 
-- The programs for the command line are there for Windows too, as [an experiment](docs/install.md#the-tools-on-windows). All tests pass on Windows Server 2025, and we tried no other Windows. The programs aren't signed.
+- The programs for the command line are there for Windows too, as [an experiment](docs/install.md#on-windows). All tests pass on Windows Server 2025, and we tried no other Windows. The programs aren't signed.
 - `bqserver` doesn't hear what's typed there, `bqagent --with-others` waits for the next line before the game goes on, and `bqbench` can't time other compilers.
 - The game isn't in the download. It shows a level, but there's no mouse look, no sound and no gamepad yet.
 - A mod's program can't write outside of its folder by a name with `\` or `C:` in it.

@@ -52,4 +52,6 @@ Wayland lets only the connection that owns a window hold the pointer, and `ui` k
 
 Nobody has tried it on Linux with a real mouse yet, only with made events. A pointer that says where it is and not how far it moved, such as that of some virtual machines, turns the view wildly there.
 
-**The keyboard** is in [carbon.blood](carbon.blood) for a Mac, and in [xkb.blood](xkb.blood) for Linux, which asks the X server or Xwayland, and needs libX11 and libxkbcommon. If the system doesn't tell, `layout` is empty, and a program goes on by what the keys type.
+**The mouse on Windows** is in [rawinput.blood](rawinput.blood). `open` makes a window that nobody sees and that gets what the mouse counts itself, before Windows speeds it up. Meanwhile the pointer is hidden and can't leave the middle of the game's window. A mouse that says where it is, as in a remote desktop, turns the view by how far that moved.
+
+**The keyboard** is in [carbon.blood](carbon.blood) for a Mac, in [user32.blood](user32.blood) for Windows, and in [xkb.blood](xkb.blood) for Linux, which asks the X server or Xwayland, and needs libX11 and libxkbcommon. If the system doesn't tell, `layout` is empty, and a program goes on by what the keys type.

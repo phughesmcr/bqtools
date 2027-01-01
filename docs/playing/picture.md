@@ -10,7 +10,7 @@ The settings for what you see. The menu has most of them under **Options**. The 
 |---|---|---|
 | `vid_fullscreen` | 0 | 1 fills the screen |
 | `vid_width`, `vid_height` | 1152, 720 | The size of the window, in points. It opens in the size that you left it with |
-| `vid_renderer` | | Who draws the level: `metal` or `gl` is the graphics card, and `sw` the processor. Without a value it's the card on a Mac, and the processor on Linux |
+| `vid_renderer` | | Who draws the level: `metal` or `gl` is the graphics card, and `sw` the processor. Without a value it's the card on a Mac, and the processor on Linux and Windows |
 | `r_renderscale` | 1 | How many pixels to draw for each of the window's, across and down, from 0.1 to 2 |
 | `vid_multisample` | 0 | 2 or 4 smooth the edges, if the card draws |
 | `gl_texture_anisotropy` | 1 | Up to 16, for clear floors far away, if the card draws |

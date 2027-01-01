@@ -20,7 +20,7 @@ The first two are there for these systems:
 | `linux-x86_64` | Linux on a processor with AVX2: Intel's since 2013, AMD's since 2015 |
 | `linux-arm64` | Linux on Armv8.2 with the dot product, which a Raspberry Pi 5 has, and a 4 hasn't |
 
-The tools are also there for Windows, in `bqtools-cli-…-windows-x86_64.zip`. That's [experimental](#the-tools-on-windows).
+They're also there for Windows, in the ZIPs that end in `windows-x86_64`. That's [experimental](#on-windows).
 
 The first and the last have Horde in them, a small game of ours. Quake's own files aren't included. [Start playing](playing/start.md) says where bqtools finds yours, and where to get a game that's free.
 
@@ -54,15 +54,19 @@ Unpack the archive. The programs start from its folder, as in `./bqcc`, and that
 
 The commands that name something in `examples/` need [the repository](https://github.com/phughesmcr/bqtools) as well: `git clone` it, or take `Source code` from the same page.
 
-## The tools on Windows
+## On Windows
 
-These are experimental. All tests pass on Windows Server 2025, which GitHub has for that, and each of the tools has run on one PC with Windows 11. The processor needs AVX2. Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
+The game and the tools are experimental there. All tests pass on Windows Server 2025, which GitHub has for that, and each program has run on one PC with Windows 11. The processor needs AVX2.
 
-They aren't signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
+**The game.** Unpack the ZIP, and open `bqplay.exe`. Keep the folder `horde` beside it, which has the game of ours. On that PC the mouse, the sound and a PlayStation 5 controller worked, by cable and by Bluetooth. Nobody has tried the controller of an Xbox or of a PlayStation 4.
+
+**The tools.** Unpack the ZIP, and start the programs from PowerShell in its folder, as in `.\bqcc`.
+
+None of them is signed, so Windows may warn you about them. The attestation says that GitHub built them from our source, and [Check a download](#check-a-download) has the sum of each file.
 
 What doesn't work there yet:
 
-- **The game.** It isn't in the download, as it has no mouse look, no sound and no gamepads on Windows.
+- **The graphics card.** The game draws with the processor there. If that's too slow, `r_renderscale 0.5` draws [fewer pixels](playing/picture.md).
 - **`*` in the name of a file.** PowerShell hands it to a program as it stands. Instead of `examples/hello/*.blood`, write `(Get-Item examples/hello/*.blood).FullName`.
 - **Typing in `bqserver`.** Give it commands with `--command` or `--config` when you start it.
 - **`bqagent --with-others`** waits for your next line before the game goes on.

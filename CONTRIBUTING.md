@@ -20,7 +20,7 @@ sh release/check.sh
 
 `release/build.sh` builds every app and puts the downloads of a release into `dist/`, and `release/check.sh` tries them. On Linux, install [what the window needs](docs/building.md#on-linux) first, and `zip`. The web page takes `wasm-ld`, from LLVM's `lld`. Without it, `sh release/build.sh game cli` builds the rest. GitHub also runs the programs in `examples/` and checks what they print.
 
-On Windows, `release/build.sh` and `release/check.sh` run in Git's bash, and make only the tools. `bqbench` can't time other compilers there.
+On Windows, `release/build.sh` and `release/check.sh` run in Git's bash, and make no web page. `bqbench` can't time other compilers there.
 
 If you change something that draws, plays sound or reads a gamepad and have a Mac, run `sh .github/tests.sh mac` on it, which tests only that. If you have none, say so, and we'll run it.
 
@@ -57,7 +57,7 @@ If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/
 
 ## Making a release
 
-This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood`, and `CHANGELOG.md` has to say what's in it.
+This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it.
 
 1. Try it: start the workflow "Release" by hand on GitHub. It tests and builds everything for Linux, Windows and the web page, and keeps the files for a week. It makes no release.
 2. Push the tag: `git tag -s v0.1.4 -m "bqtools 0.1.4" && git push origin v0.1.4`. GitHub tests and builds it again, and makes a draft, which only those see who can write to the repository.

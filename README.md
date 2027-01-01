@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/7d4e99b6-66a9-4b48-b7f8-4ecdfee1784e
 
 ## Get it
 
-Take the programs for macOS or Linux, or the [experimental tools for Windows](docs/install.md#the-tools-on-windows), from the [releases page](https://github.com/phughesmcr/bqtools/releases), or [build them](docs/building.md) with Blood 0.0.29:
+Take the programs for macOS or Linux, or the [experimental ones for Windows](docs/install.md#on-windows), from the [releases page](https://github.com/phughesmcr/bqtools/releases), or [build them](docs/building.md) with Blood 0.0.29:
 
 ```bash
 git clone https://github.com/phughesmcr/bqtools && cd bqtools
@@ -136,8 +136,8 @@ This is a version before 1.0, so options, file names and the libraries can still
 **These are experiments:**
 
 - **An agent as a player.** Agents have fought each other and pressed the buttons of Quake's first level, and they get stuck in ways that people don't.
-- **The tools on Windows.** The tests pass on GitHub's machines, and each of the tools has run on one PC with Windows 11.
-- **Gamepads.** A PlayStation 5 controller works on a Mac, and on Windows in the web page. Nobody has tried another, or one on Linux.
+- **The game and the tools on Windows.** The tests pass on GitHub's machines, and each program has run on one PC with Windows 11.
+- **Gamepads.** A PlayStation 5 controller works on a Mac and on Windows. Nobody has tried another, such as an Xbox's, or one on Linux.
 - **Quake II and Half-Life.** You can walk through their levels, but there's nobody to fight.
 
 [What's next](docs/roadmap.md) is on the roadmap, and [what differs on purpose](docs/differences.md) has a page too.

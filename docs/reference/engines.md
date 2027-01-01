@@ -560,7 +560,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 |---|---|---|---|---|---|---|
 | Sensitivity, m_pitch/m_yaw, freelook | Yes | Yes | Yes | Yes | Yes |  |
 | lookspring / lookstrafe | Yes | Yes | Yes | Yes | Yes |  |
-| Raw input | Partial | Partial | Partial | Partial | Yes | FTEQW `in_rawinput` Windows (else SDL); QSS via SDL relative mode; bqtools raw counts (XInput2, Core Graphics). Ironwail and DarkPlaces use SDL relative mouse mode |
+| Raw input | Partial | Partial | Partial | Partial | Yes | FTEQW `in_rawinput` Windows (else SDL); QSS via SDL relative mode; bqtools raw counts (XInput2, Core Graphics, `WM_INPUT`). Ironwail and DarkPlaces use SDL relative mouse mode |
 | Mouse acceleration setting | Yes | Partial | Partial | Yes | No | FTEQW `m_accel*`; QSS only `in_disablemacosxmouseaccel`. Ironwail only `in_disablemacosxmouseaccel`; DarkPlaces `m_accelerate*`, off by default |
 | Mouse filter (`m_filter`) | Yes | No | No | Yes | No |  |
 | Release mouse in window (`in_windowed_mouse`) | Yes | No | No | Yes | Yes | DarkPlaces `vid_mouse` |
@@ -569,7 +569,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| Gamepad support | Yes | Yes | Yes | Off | Yes | bqtools: up to 4, tried with one PlayStation 5 controller on a Mac. DarkPlaces `joy_enable` 0 |
+| Gamepad support | Yes | Yes | Yes | Off | Yes | bqtools: up to 4, tried with one PlayStation 5 controller on a Mac and on Windows. DarkPlaces `joy_enable` 0 |
 | Deadzones / response curve | Yes | Yes | Yes | Partial | Yes | `joy_deadzone_*`, `joy_exponent*`; FTEQW `joyexponent`, `joyradialdeadzone`. Ironwail `joy_deadzone_*`, `joy_exponent*`; DarkPlaces deadzones only, no curve |
 | Swap sticks / invert | Partial | Yes | Yes | Partial | Yes | `joy_swapmovelook`, `joy_invert`. FTEQW gives each axis a job, with `joyadvaxisx` and the like. Ironwail `joy_swapmovelook`, `joy_invert`; DarkPlaces gives each axis a job and a signed sensitivity (`joy_axisforward` etc.) |
 | Rumble | Partial | No | Yes | No | Yes | FTEQW: only via CSQC builtin (mods). bqtools `joy_rumble` 0.5, on. Ironwail `joy_rumble` 0.3, driven by the sound being played |
@@ -728,7 +728,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Dedicated server | Yes | Yes | Yes | Yes | Yes | bqtools separate `bqserver` |
 | -window/-fullscreen/-nosound/-nomouse | Yes | Yes | Yes | Partial | Yes | DarkPlaces has no `-nomouse` |
 | Start a level/demo from command line (+cmd) | Yes | Yes | Yes | Yes | Yes |  |
-| Windows build | Yes | Yes | Yes | Yes | Partial | bqtools: the tools for the command line, as an experiment. The game has no mouse look or sound there |
+| Windows build | Yes | Yes | Yes | Yes | Partial | bqtools: as an experiment, and without the graphics card |
 | macOS build | Yes | Yes | No | Yes | Yes | bqtools release: macOS 15+, arm64. Ironwail does not support macOS (needs OpenGL 4.3) |
 | Linux build | Yes | Yes | Yes | Yes | Yes | bqtools `x86_64` (AVX2), arm64 |
 | Android build | Yes | No | No | No | No | DarkPlaces has Android code but no build target |
