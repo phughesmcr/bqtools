@@ -18,7 +18,7 @@ pub fn main() fails { engine.Error, qcvm.Fault.Kind } {
         let player = game.server.join("ranger", 0)?
         let _ = game.enter(engine.level_name(map))?
         while game.clock < 60.0 {
-            game.server.set_input(player, qcserver.Input { forward: 400.0 })?
+            game.server.set_input(player, seen.Input { forward: 400.0 })?
             let _ = game.frame(qcserver.FRAME)?
             if game.wanted_level() is .Some(next) { let _ = game.enter(next)? }
         }

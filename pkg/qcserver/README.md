@@ -11,7 +11,7 @@ let server = qcserver.Server.new(progs.Program.from_bytes(program)?)
 let player = server.join("ranger", 0)?
 let _ = server.enter_level("e1m1", collide.Level.from_bytes(bsp)?)?
 loop {
-    server.set_input(player, qcserver.Input { forward: 400.0 })?
+    server.set_input(player, seen.Input { forward: 400.0 })?
     let failures = server.frame(qcserver.FRAME)?
     for event in server.take_events() { .. }    // sounds, text, explosions, damage
     let view = server.view(player)?             // where everything is, health, ammunition
