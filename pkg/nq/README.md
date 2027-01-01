@@ -26,7 +26,7 @@ It has `caps: []`: packets go in and come out as bytes, and the time is a number
 - **`Guest.send_now` is for a key**, which has to arrive and can't wait for others. Until its receipt comes, `Guest.renew` sends it again with what the player does by now. Both have the same number, so the server takes the first that gets there and drops the other.
 - **`Guest.probe` measures the way** and holds nothing up. It sends the last piece's number again. A server answers that with a receipt, because the first one can have got lost.
 - **`Sizes` says how much a message may have**, and how much may wait. Whoever sends more is out.
-- **`Question` and `Answer` are for strangers**: whether they may play, and what goes on at a server.
+- **`Question` and `Answer` are for strangers**: whether they may play, and what goes on at a server. With `Guest.asks_qw_too`, the question says that the player also asks in QuakeWorld's protocol, as FTEQW's does. A server that knows both then answers in that one only.
 - **`password_number` is what stands for a password.** The protocol has no words for one, so ProQuake's players send a number. QuakeSpasm can't.
 
 ## Differences

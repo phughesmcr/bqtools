@@ -11,6 +11,7 @@ Not released yet.
 - **A log.** With `-condebug`, what the console says is also in [a file](docs/problems.md#a-log), `qconsole.log`. It begins with the version, the system and what draws the level, and has the error that ended the game.
 - **The graphics card on Windows.** It draws the level if you set `vid_renderer gl`, with OpenGL ES 3. While the card gets ready, or if it can't, the processor draws. It worked with an RTX 4090 and with the graphics inside a Ryzen 9900X, which were slower than that processor's cores, so the processor stays the default.
 - **Commands on Windows.** `bqserver` reads what's typed while it runs, and `bqagent --with-others` goes on with the game while it waits for a line.
+- **Joining over a bad line.** One lost packet could leave a guest with Quake's own protocol, where walking feels as late as the line is. Where a server knows both, a guest now always gets QuakeWorld's.
 - **Large levels draw faster without a graphics card.** In a level of 290,000 triangles, the views that take longest are done in 15% less time. What's too small to cover the middle of a pixel now costs next to nothing.
 - **From one game's level to another's.** A mod for QuakeWorld ran into an error in every frame after a level of Half-Life or Quake II, and in such a level its player got stuck. Hexen II had Quake's top speed if the game began on one. Each program now gets the rules and the settings that are its own, also with live code.
 
