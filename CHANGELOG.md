@@ -16,11 +16,13 @@ Not released yet.
 
 - [Test a mod on GitHub](docs/modding/testing-on-github.md): each time you push, GitHub compiles your mod, builds its level and plays a script in it. It needs no files of Quake's.
 - The game's download has `horde.wad`, the textures of Horde, for levels of your own. With it, [the first level](docs/mapping/first-level.md) needs only the downloads.
+- A game in Blood can have functions on its own enums: `b2qc` makes `gun.name()` a plain `gun_name(gun)` in QuakeC. [Horde](examples/horde/weapons.blood) has its weapons, ammunition and machines that way now.
 
 **Pages.**
 
 - The [comparison of five engines](docs/reference/engines.md) is up to date. A test now holds our settings, their defaults and our commands against the program.
 - The guides say [where `bqplay` is](docs/install.md#start-the-game-with-a-command) if you downloaded it, and `from-fteqcc.md` names all flags that `bqcc` doesn't take.
+- For those who write Blood: [How the renderer uses SIMD](docs/developing/simd.md) shows the code that colours a wall, and the instructions it compiles to. [What Blood does here](docs/developing/blood.md) has new notes on linear handles for Metal's objects, and on how `gles` provides `std.Unsafe`.
 
 ## 0.1.5
 
