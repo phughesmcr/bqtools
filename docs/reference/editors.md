@@ -2,7 +2,7 @@
 
 # bqcc in an editor
 
-How to see mistakes, types and definitions while you write QuakeC. These set up [`bqcc lsp`](bqcc.md#in-an-editor), with `bqcc` in your `PATH`. Neovim is tried, in version 0.13.0 on a Mac. Nobody has tried the other two.
+How to see mistakes, types and definitions while you write QuakeC. These set up [`bqcc lsp`](bqcc.md#in-an-editor), with `bqcc` in your `PATH`. Neovim is tried, in version 0.13.0 on a Mac. Nobody has tried Helix. The extension for VS Code is only tried [without VS Code](../../editors/vscode/README.md#what-was-tried).
 
 ## Neovim
 
@@ -36,27 +36,15 @@ language-servers = ["bqcc"]
 
 ## VS Code
 
-VS Code needs an extension to start bqcc. Make a folder with the two files below, run `npm install` in it, and give it to *Developer: Install Extension from Location…*.
+The extension is in [`editors/vscode`](../../editors/vscode/README.md). It isn't on the marketplace. It needs [Node.js](https://nodejs.org) once, to fetch Microsoft's client for language servers:
 
-`package.json`:
-
-```json
-{
-  "name": "bqcc", "publisher": "local", "version": "0.0.1", "main": "extension.js",
-  "engines": { "vscode": "^1.82.0" },
-  "contributes": { "languages": [{ "id": "quakec", "aliases": ["QuakeC"], "extensions": [".qc", ".qh", ".hc"], "filenames": ["progs.src"] }] },
-  "dependencies": { "vscode-languageclient": "^9.0.1" }
-}
+```bash
+cd editors/vscode && npm install
 ```
 
-`extension.js`:
+Then run *Developer: Install Extension from Location…* in VS Code and choose that folder. Keep the folder, as VS Code goes on using it from there.
 
-```js
-const { LanguageClient } = require("vscode-languageclient/node");
-let client;
-exports.activate = () => {
-  client = new LanguageClient("bqcc", { command: "bqcc", args: ["lsp"] }, { documentSelector: ["quakec"] });
-  return client.start();
-};
-exports.deactivate = () => client?.stop();
-```
+| Setting | |
+|---|---|
+| `bqcc.path` | Where `bqcc` is, if it isn't in your `PATH` |
+| `bqcc.arguments` | Options to compile with, such as `["--std=hcc"]`, or the `progs.src` to check |
