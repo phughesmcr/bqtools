@@ -1,0 +1,126 @@
+/// Plays Echo, the game in examples/echo that isn't Quake, by ear: its font, its MP3 files and its menu on Escape.
+namespace play
+
+/// How many seconds of the game a step takes, and what one of them sounds like: both ears, 48,000 times a second.
+priv const MOMENT: f64 = 0.05
+priv const EARFUL: u64 = 4800
+
+/// The game's files by their paths, made from what's in examples/echo.
+priv fn echo_files() -> Vec<(str, Vec<u8>)>
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, quakec.Diagnostic, qcc.Refused, qcc.TooBig, mapfile.Fault, bsp.TooBig }
+{
+    let map = mapfile.Map.from_bytes(std.sys.Fs.read("examples/echo/room.map")?)?
+    let files: Vec<(str, Vec<u8>)> = [("maps/start.bsp", mapc.compile(map).level(map).level.to_bytes(.Version29)?)]
+    for (source, program) in [("server.qc", "progs.dat"), ("client.qc", "csprogs.dat")] {
+        let file = quakec.parse(source, std.sys.Fs.read("examples/echo/$source")?)?
+        files.push((program.clone(), qcc.compile([file])?))
+    }
+    files.append_move(echo.all_files())
+    files
+}
+
+/// Somebody who plays it, and the pitches that they still hear.
+priv struct Listener {
+    s: Session
+    now: f64 = 0.0
+    loud: [f32; 4] = [0.0; 4]
+    /// The bells that have rung, each as the key for it.
+    heard: Vec<u64> = []
+}
+
+/// How loud a pitch is in a piece of what the left ear hears.
+priv fn loudness(piece: [f32], pitch: f32) -> f32 {
+    let (across, along) = (0.0f32, 0.0f32)
+    for i in 0..piece.len() / 2 {
+        let angle = (i.to_f32() * pitch / 48_000.0).fract() * 2.0 * std.f32.PI
+        across += piece[i * 2] * angle.cos()
+        along += piece[i * 2] * angle.sin()
+    }
+    std.f32.sqrt(across * across + along * along) * 4.0 / piece.len().to_f32()
+}
+
+/// Goes on for so long, and listens. A bell has rung when its pitch gets louder, and is as loud as others or louder. It
+/// can also be an overtone of a lower one, so only the lowest counts.
+priv fn Listener.wait(mut l: Listener, seconds: f64)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Outside, Printed, hearing.Synthesiser } fails { engine.Error }
+{
+    for _ in 0..(seconds / MOMENT).round().to_u64() {
+        l.now += MOMENT
+        let _ = l.s.advance(l.now)?
+        let _ = l.s.over_view(sheets.Art.default().or_letters(), render.Size { width: 640, height: 400 }, l.now)
+        let piece: Vec<f32> = Vec.filled(EARFUL, 0.0)
+        l.s.listen(mut piece)
+        let now = [loudness(piece, bell.to_f32() * 24_000.0 / 1152.0) for bell in echo.BELLS]
+        let most: f32 = 0.05
+        for pitch in now { most = std.f32.max(most, pitch * 0.5) }
+        for i in 0..now.len() {
+            if now[i] > most && now[i] > l.loud[i] * 1.5 {
+                l.heard.push(i + 1)
+                break
+            }
+        }
+        for i in 0..now.len() { l.loud[i] = now[i] }
+    }
+}
+
+/// Presses a key and lets go of it, and goes on for a moment.
+priv fn Listener.press(mut l: Listener, name: str)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Outside, Printed, hearing.Synthesiser } fails { engine.Error }
+{
+    l.s.key(.Down(key(name)), l.now)
+    l.s.key(.Up(key(name).code), l.now)
+    l.wait(0.3)?
+}
+
+/// Plays the tune back that they have just heard, which has so many notes.
+priv fn Listener.repeat(mut l: Listener, length: u64)
+    needs { std.sys.Fs, std.tasks.Tasks, qcvm.Outside, Printed, hearing.Synthesiser } fails { engine.Error }
+{
+    let tune = l.heard.clone()
+    assert tune.len() == length
+    l.heard.clear()
+    for bell in tune { l.press("$bell")? }
+    assert l.heard == tune
+    l.heard.clear()
+}
+
+test "Echo plays as it's meant to" provide { std.sys.Host, std.tasks.PoolTasks } {
+    let files = echo_files()?
+    provide { std.sys.MemFs, std.sys.Env.Test, Printed.Outside, hearing.NoSynthesiser } {
+        for (name, bytes) in files { put("/echo/$name", bytes)? }
+        let app = App { has_menu: true, hears: true }
+        let level = std.path.OsPath.from_str("/echo/maps/start.bsp")
+        let l = Listener { s: opened(StartOptions { app, level: .Some(level) })? }
+        l.s.round.seat.keyboard.releases = .Told
+        l.wait(0.2)?
+        l.press("ENTER")?
+        for length in 1..4 {
+            l.wait(3.0)?
+            l.repeat(length)?
+        }
+        // Escape in the middle of a tune opens the game's own menu, which holds the tune until it's closed.
+        l.wait(1.5)?
+        let early = l.heard.clone()
+        l.press("ESCAPE")?
+        l.wait(3.0)?
+        assert l.s.menu_page() is .None && early.len() > 0 && early.len() < 4 && l.heard == early
+        l.press("ESCAPE")?
+        l.wait(3.0)?
+        l.repeat(4)?
+        // A wrong bell ends the game. The engine keeps the best one.
+        l.wait(4.0)?
+        let wrong = l.heard[0] % 4 + 1
+        l.press("$wrong")?
+        assert l.s.round.game.server.setting_text("echo_best") == "4"
+        // Held, Escape opens the engine's menu. The last row of the game's own leaves the level.
+        l.s.key(.Down(key("ESCAPE")), l.now)
+        l.wait(1.1)?
+        assert l.s.menu_page() is .Some(page) && page.kind == .Main
+        l.s.key(.Up(key("ESCAPE").code), l.now)
+        l.press("ESCAPE")?
+        assert l.s.menu_page() is .None && l.s.round.has_level()
+        for name in ["UPARROW", "ENTER"] { l.press(name)? }
+        assert !l.s.round.has_level()
+    }
+}

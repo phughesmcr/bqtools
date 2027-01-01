@@ -134,3 +134,4 @@ There's no C of our own. The packages for devices and graphics cards call the sy
 | [horde](../../examples/horde/README.md) | A complete mod in Blood: ten waves of machines |
 | [forge](../../examples/forge/README.md) | Makes horde's textures and models by rule, and mixes its sounds from recordings |
 | [mason](../../examples/mason/README.md) | Builds the foundry, a level for horde, as a map for an editor |
+| [echo](../../examples/echo/README.md) | A small game that isn't Quake, in QuakeC, with a font, MP3 files and a menu of its own |
