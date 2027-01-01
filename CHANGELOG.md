@@ -20,6 +20,9 @@ Not released yet.
 - [Test a mod on GitHub](docs/modding/testing-on-github.md): each time you push, GitHub compiles your mod, builds its level and plays a script in it. It needs no files of Quake's.
 - The game's download has `horde.wad`, the textures of Horde, for levels of your own. With it, [the first level](docs/mapping/first-level.md) needs only the downloads.
 - A game in Blood can have functions on its own enums: `b2qc` makes `gun.name()` a plain `gun_name(gun)` in QuakeC. [Horde](examples/horde/weapons.blood) has its weapons, ammunition and machines that way now.
+- **`bqserver check` finds more.** Each level now has [a player who roams and fires every weapon](docs/modding/testing.md#look-for-faults-on-every-level), so a mod that fails on a shot no longer passes. Something in a level that the mod has no spawn function for is a fault too, and named. Each level is played for 90 seconds by default, and not for 10.
+- **Keys with a slip in them.** `bqbsp` and `bqlight` say of `_minligth` that it's ignored, and ask whether you meant `_minlight`. They stay quiet about keys that are near none they know.
+- **`bqcc` says which name you meant**: "unknown name `heath`: did you mean `health`?" If a parameter hides a field that the function uses, the error says that, and with `-W F306` there's a warning of each one that could.
 
 **Pages.**
 
