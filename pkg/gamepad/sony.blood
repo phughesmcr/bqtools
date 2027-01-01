@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows drivers/hid/hid-playstation.c in Linux. Copyright Sony Interactive Entertainment: see COPYRIGHT.
+
+/// What the pads of a PlayStation 4 and 5 say and understand, byte by byte. Linux and a Mac know that themselves.
+namespace gamepad
+
+/// The numbers that their maker gave them: two for the PlayStation 4, and the DualSense and the DualSense Edge.
+priv const PS4: u32 = 0x05C4
+priv const PS4_NEWER: u32 = 0x09CC
+priv const PS5: u32 = 0x0CE6
+priv const PS5_EDGE: u32 = 0x0DF2
+
+priv fn is_ps4(product: u32) -> bool { product == PS4 || product == PS4_NEWER }
+
+priv fn is_ps5(product: u32) -> bool { product == PS5 || product == PS5_EDGE }
+
+/// How a pad speaks.
+@derive(Copy, Eq, Show)
+struct Dialect {
+    is_ps5: bool
+    /// Over the air its reports are longer, and end with a checksum.
+    is_by_air: bool
+    /// The motors of a DualSense got another way to run with its software of 2021.
+    has_new_motors: bool = false
+}
+
+/// A report with what the pad does is this long over the air, and the last four bytes are the checksum. The longest
+/// that it understands is as long.
+priv const BY_AIR: u64 = 78
+
+/// The checksum also covers a byte that isn't sent, and that says which way the report goes.
+priv const FROM_PAD: u8 = 0xA1
+priv const TO_PAD: u8 = 0xA2
+
+/// The buttons in the second byte for them, and those in the upper half of the first.
+priv const SONY_BUTTONS: [u32; 8] = [LSHOULDER, RSHOULDER, 0, 0, VIEW, MENU, LTHUMB, RTHUMB]
+priv const SONY_LETTERS: [u32; 4] = [X, A, B, Y]
+
+/// The ways that the d-pad points, clockwise from above. Any other number is none.
+priv const WAYS: [u32; 8] = [
+    DPAD_UP, DPAD_UP | DPAD_RIGHT, DPAD_RIGHT, DPAD_DOWN | DPAD_RIGHT,
+    DPAD_DOWN, DPAD_DOWN | DPAD_LEFT, DPAD_LEFT, DPAD_UP | DPAD_LEFT,
+]
+
+/// What a pad does, or nothing if the report is about something else, or damaged.
+fn Dialect.state_in(d: Dialect, report: [u8]) -> Option<State> {
+    if report.len() < 10 { return .None }
+    // Where the sticks are. Then come the triggers and the buttons, or the other way round.
+    let (sticks, has_triggers_first): (u64, bool) = match (report[0], d.is_by_air) {
+        (0x01, false) => (1, d.is_ps5)
+        // Until somebody asks for more, this is all that it says over the air.
+        (0x01, true) => (1, false)
+        (0x31, true) if d.is_ps5 => (2, true)
+        (0x11, true) if !d.is_ps5 => (3, false)
+        _ => return .None
+    }
+    if report[0] != 0x01 && !is_whole(report) { return .None }
+    let (triggers, buttons) = if has_triggers_first { (sticks + 4, sticks + 7) } else { (sticks + 7, sticks + 4) }
+    if report.len() < buttons + 3 { return .None }
+    let pressed = (if is_pulled(report[triggers]) { LTRIGGER } else { 0 })
+        | (if is_pulled(report[triggers + 1]) { RTRIGGER } else { 0 })
+        | (if report[buttons + 2] & 1 != 0 { GUIDE } else { 0 })
+    let way = (report[buttons] & 0xF).to_u64()
+    if way < WAYS.len() { pressed |= WAYS[way] }
+    pressed |= those_of((report[buttons] >> 4).to_u32(), SONY_LETTERS)
+    pressed |= those_of(report[buttons + 1].to_u32(), SONY_BUTTONS)
+    .Some(State {
+        buttons: pressed
+        left: Stick { x: lean(report[sticks]), y: lean(report[sticks + 1]) }
+        right: Stick { x: lean(report[sticks + 2]), y: lean(report[sticks + 3]) }
+    })
+}
+
+priv fn lean(byte: u8) -> f32 { byte.to_f32() / 255.0 * 2.0 - 1.0 }
+
+/// The report that runs the motors, each from 0 to 255, until another one comes. `turn` counts such reports.
+fn Dialect.report_for(d: Dialect, heavy: u8, light: u8, turn: u8) -> [u8; 78] {
+    let report = [0u8; 78]
+    // Where that part starts which is the same by cable and over the air.
+    let body: u64 = if d.is_by_air { 3 } else { 1 }
+    if d.is_ps5 {
+        report[0] = if d.is_by_air { 0x31 } else { 0x02 }
+        if d.is_by_air {
+            report[1] = (turn & 0xF) << 4
+            report[2] = 0x10
+        }
+        report[body] = if d.has_new_motors { 0b10 } else { 0b11 }
+        if d.has_new_motors { report[body + 38] = 0b100 }
+        report[body + 2] = light
+        report[body + 3] = heavy
+    } else {
+        report[0] = if d.is_by_air { 0x11 } else { 0x05 }
+        // There's a checksum, and the pad should tell of itself every 4 milliseconds.
+        if d.is_by_air { report[1] = 0xC4 }
+        report[body] = 1
+        report[body + 3] = light
+        report[body + 4] = heavy
+    }
+    if d.is_by_air {
+        let sum = checksum(TO_PAD, report)
+        for i in 0u64..4 { report[BY_AIR - 4 + i] = (sum >> (8 * i.to_u32()) & 0xFF).to_u8() }
+    }
+    report
+}
+
+priv fn checksum(way: u8, report: [u8]) -> u32 { std.hash.crc32_from(std.hash.crc32([way]), report[0..BY_AIR - 4]) }
+
+priv fn is_whole(report: [u8]) -> bool {
+    if report.len() < BY_AIR { return false }
+    let sum = 0u32
+    for i in 0u64..4 { sum |= report[BY_AIR - 4 + i].to_u32() << (8 * i.to_u32()) }
+    sum == checksum(FROM_PAD, report)
+}
+
+/// The number of a pad, as it says it itself by cable. It's the same over the air.
+priv fn number_in(answer: [u8]) -> u64 {
+    let number = 0u64
+    for i in 0u64..6 { number |= answer[1 + i].to_u64() << (8 * i.to_u32()) }
+    number
+}
+
+/// The same number from the text that Windows has for a pad over the air, or 0 if that's something else.
+priv fn number_from(text: [u16]) -> u64 {
+    let number = 0u64
+    for i in 0u64..12 {
+        let digit = match text[i].to_u32() {
+            c if c >= '0' && c <= '9' => c - '0'
+            c if c >= 'a' && c <= 'f' => c - 'a' + 10
+            c if c >= 'A' && c <= 'F' => c - 'A' + 10
+            _ => return 0
+        }
+        number = number << 4 | digit.to_u64()
+    }
+    number
+}

@@ -1,0 +1,304 @@
+/// Reads the pads of a PlayStation on Windows, which knows them, but hands a game only their bytes. `sony.blood` says
+/// what those mean.
+///
+/// Reading and writing go on while the game does something else. So what's read lies in memory of its own, where
+/// Windows can write at any time.
+namespace gamepad
+
+/// A place in memory for reading or writing. The first bytes are an `OVERLAPPED`, and the rest is the report.
+@derive(Copy)
+priv struct Transfer {
+    priv at: u64 = 0
+    /// What Windows sets once it's done.
+    priv event: u64 = 0
+    /// How long its reports are.
+    priv bytes: u32 = 0
+    /// Whether Windows is at it.
+    priv is_under_way: bool = false
+}
+
+/// `OVERLAPPED`
+@derive(Copy) @repr(C)
+priv struct Progress {
+    status: u64 = 0
+    bytes: u64 = 0
+    offset: u64 = 0
+    event: u64 = 0
+}
+
+/// A pad that's open.
+struct SonyPad {
+    /// What Windows calls it as long as it's there.
+    device: u64
+    /// The pad's own number, or 0 if it doesn't tell. Over the air and by cable it's the same.
+    number: u64
+    /// It can also wait for one.
+    place: Option<u64> = .None
+    shaking: Shaking = Shaking {}
+    priv file: u64
+    priv dialect: Dialect
+    priv input: Transfer
+    priv output: Transfer
+    priv state: State = State {}
+    /// How strongly the motors run, and how many reports said so.
+    priv heavy: u8 = 0
+    priv light: u8 = 0
+    priv turn: u8 = 0
+}
+
+/// `RAWINPUTDEVICELIST`
+@derive(Copy) @repr(C)
+priv struct Listed {
+    device: u64 = 0
+    kind: u32 = 0
+}
+
+/// `RID_DEVICE_INFO`, as it is for anything but a mouse and a keyboard.
+@derive(Copy) @repr(C)
+priv struct About {
+    bytes: u32 = 32
+    kind: u32 = 0
+    vendor: u32 = 0
+    product: u32 = 0
+    version: u32 = 0
+    page: u16 = 0
+    usage: u16 = 0
+    rest: [u32; 2] = [0; 2]
+}
+
+/// `HIDP_CAPS`
+@derive(Copy) @repr(C)
+priv struct Lengths {
+    usage: u16 = 0
+    page: u16 = 0
+    input: u16 = 0
+    output: u16 = 0
+    rest: [u16; 28] = [0; 28]
+}
+
+@target(os: "windows")
+pub extern service Hid {
+    priv fn devices(@ptr mut to: [Listed], mut count: u32, bytes: u32) -> u32 = "GetRawInputDeviceList"
+    priv fn about(device: u64, what: u32, mut to: About, mut bytes: u32) -> u32 = "GetRawInputDeviceInfoA"
+    priv fn path(device: u64, what: u32, @ptr mut to: [u8], mut bytes: u32) -> u32 = "GetRawInputDeviceInfoA"
+
+    priv fn open(
+        @ptr path: [u8], access: u32, sharing: u32, security: u64, how: u32, flags: u32, like: u64
+    ) -> u64 = "CreateFileA"
+    priv fn close(handle: u64) -> i32 = "CloseHandle"
+    priv fn lengths_data(file: u64, mut to: u64) -> u8 = "HidD_GetPreparsedData"
+    priv fn lengths(data: u64, mut to: Lengths) -> i32 = "HidP_GetCaps"
+    priv fn free_lengths(data: u64) -> u8 = "HidD_FreePreparsedData"
+    priv fn ask(file: u64, @ptr mut report: [u8], bytes: u32) -> u8 = "HidD_GetFeature"
+    priv fn number(file: u64, @ptr mut to: [u16], bytes: u32) -> u8 = "HidD_GetSerialNumberString"
+
+    priv fn new_event(security: u64, is_manual: i32, is_set: i32, name: u64) -> u64 = "CreateEventA"
+    priv fn read(file: u64, to: u64, bytes: u32, count: u64, progress: u64) -> i32 = "ReadFile"
+    priv fn write(file: u64, from: u64, bytes: u32, count: u64, progress: u64) -> i32 = "WriteFile"
+    priv fn result(file: u64, progress: u64, mut bytes: u32, wait_ms: u32, is_alertable: i32) -> i32 =
+        "GetOverlappedResultEx"
+    priv fn cancel(file: u64, progress: u64) -> i32 = "CancelIoEx"
+    priv fn error() -> u32 = "GetLastError"
+
+    priv fn reserve(count: u64, bytes: u64) -> u64 = "calloc"
+    priv fn free(at: u64) = "free"
+    priv fn begin(at: u64, progress: Progress, bytes: u64) -> u64 = "memcpy"
+    priv fn fill(at: u64, @ptr from: [u8], bytes: u64) -> u64 = "memcpy"
+    priv fn copy(@ptr mut to: [u8], at: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// `RIDI_DEVICEINFO` and `RIDI_DEVICENAME`, and `RIM_TYPEHID`
+priv const ABOUT: u32 = 0x2000_000B
+priv const PATH: u32 = 0x2000_0007
+priv const NO_MOUSE_OR_KEYBOARD: u32 = 2
+
+/// `GENERIC_READ | GENERIC_WRITE`, `FILE_SHARE_READ | FILE_SHARE_WRITE`, `OPEN_EXISTING`, `FILE_FLAG_OVERLAPPED`, and
+/// what `CreateFile` returns if it can't
+priv const READ_AND_WRITE: u32 = 0xC000_0000
+priv const WITH_OTHERS: u32 = 3
+priv const IF_THERE: u32 = 3
+priv const WHILE_WE_GO_ON: u32 = 0x4000_0000
+priv const INVALID: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// `ERROR_IO_PENDING`, and `ERROR_IO_INCOMPLETE`, which is `WAIT_TIMEOUT` after waiting
+priv const IS_UNDER_WAY: u32 = 997
+priv const IS_NOT_DONE: u32 = 996
+priv const IS_STILL_NOT_DONE: u32 = 258
+
+/// The service of Bluetooth that reaches pads, in the path of each that comes that way.
+priv const BLUETOOTH: str = "{00001124-0000-1000-8000-00805"
+
+/// The reports that a pad gives when asked: about its software, and with its number.
+priv const PS5_SOFTWARE: u8 = 0x20
+priv const PS5_NUMBER: u8 = 0x09
+priv const PS4_NUMBER: u8 = 0x12
+
+/// The longest report there is, which a PlayStation 4's pad has over the air.
+priv const LONGEST_REPORT: u64 = 547
+
+/// As many reports are read at once at most. Windows keeps 32.
+priv const AT_ONCE: u32 = 64
+
+/// How long to wait for a pad to stop its motors, in milliseconds.
+priv const PATIENCE: u32 = 100
+
+/// Every pad of Sony that's there: what Windows calls it, and its maker's number for that kind.
+priv fn sony_pads() -> Vec<(u64, u32)> needs { Hid } {
+    let pads: Vec<(u64, u32)> = []
+    if !(std.os.target() is .Windows) { return pads }
+    let (list, count): (Vec<Listed>, u32) = (Vec.filled(256, Listed {}), 256)
+    let found = Hid.devices(mut list, mut count, std.mem.size_of<Listed>().to_u32())
+    // More than that is an error, and it has the highest number.
+    if found.to_u64() > list.len() { return pads }
+    for i in 0..found.to_u64() {
+        if list[i].kind != NO_MOUSE_OR_KEYBOARD { continue }
+        let (about, bytes) = (About {}, std.mem.size_of<About>().to_u32())
+        let size = Hid.about(list[i].device, ABOUT, mut about, mut bytes)
+        // A pad also has parts that are no pad. This is page 1 and usage 5.
+        if size != about.bytes || about.vendor != SONY.to_u32() || about.page != 1 || about.usage != 5 { continue }
+        if is_ps4(about.product) || is_ps5(about.product) { pads.push((list[i].device, about.product)) }
+    }
+    pads
+}
+
+/// Opens a pad that `sony_pads` found.
+priv fn open_sony(device: u64, product: u32) -> Option<SonyPad> needs { Hid } {
+    if !(std.os.target() is .Windows) { return .None }
+    let (path, bytes) = ([0u8; 512], 512u32)
+    let length = Hid.path(device, PATH, mut path, mut bytes).to_u64()
+    if length == 0 || length >= path.len() { return .None }
+    let file = Hid.open(path, READ_AND_WRITE, WITH_OTHERS, 0, IF_THERE, WHILE_WE_GO_ON, 0)
+    if file == INVALID { return .None }
+    let lengths = lengths_of(file)
+    let (input, output) = (Transfer.new(lengths.input), Transfer.new(lengths.output))
+    let dialect = Dialect {
+        is_ps5: is_ps5(product), is_by_air: is_by_air(path[0..length])
+        has_new_motors: product == PS5_EDGE || product == PS5 && has_new_software(file)
+    }
+    let pad = SonyPad { device, number: number_of(file, dialect), file, dialect, input, output }
+    if lengths.input == 0 || lengths.input.to_u64() > LONGEST_REPORT || input.at == 0 || output.at == 0 {
+        (move pad).close()
+        return .None
+    }
+    .Some(pad)
+}
+
+priv fn lengths_of(file: u64) -> Lengths needs { Hid } {
+    let (lengths, data) = (Lengths {}, 0u64)
+    if !(std.os.target() is .Windows) || Hid.lengths_data(file, mut data) == 0 { return lengths }
+    let _ = Hid.lengths(data, mut lengths)
+    let _ = Hid.free_lengths(data)
+    lengths
+}
+
+/// From version 2.21 on.
+priv fn has_new_software(file: u64) -> bool needs { Hid } {
+    let answer = [0u8; 64]
+    answer[0] = PS5_SOFTWARE
+    std.os.target() is .Windows && Hid.ask(file, mut answer, 64) != 0
+        && answer[44].to_u32() | answer[45].to_u32() << 8 >= 0x0215
+}
+
+priv fn number_of(file: u64, dialect: Dialect) -> u64 needs { Hid } {
+    if !(std.os.target() is .Windows) { return 0 }
+    if dialect.is_by_air {
+        let text = [0u16; 64]
+        return if Hid.number(file, mut text, 128) != 0 { number_from(text) } else { 0 }
+    }
+    let answer = [0u8; 64]
+    answer[0] = if dialect.is_ps5 { PS5_NUMBER } else { PS4_NUMBER }
+    if Hid.ask(file, mut answer, 64) != 0 { number_in(answer) } else { 0 }
+}
+
+priv fn is_by_air(path: [u8]) -> bool {
+    if (try std.text.from_utf8_slice(path)) is .Ok(text) { text.contains(BLUETOOTH) } else { false }
+}
+
+priv fn is_going_on(error: u32) -> bool { error == IS_NOT_DONE || error == IS_STILL_NOT_DONE }
+
+/// What the pad does now, or nothing if it's gone.
+fn SonyPad.read(mut p: SonyPad) -> Option<State> needs { Hid } {
+    if !(std.os.target() is .Windows) { return .None }
+    for _ in 0..AT_ONCE {
+        if !p.input.is_under_way {
+            p.input.prepare()
+            let has_begun = Hid.read(p.file, p.input.report(), p.input.bytes, 0, p.input.at) != 0
+            if !has_begun && Hid.error() != IS_UNDER_WAY { return .None }
+            p.input.is_under_way = true
+        }
+        let bytes = 0u32
+        if Hid.result(p.file, p.input.at, mut bytes, 0, 0) == 0 {
+            return if is_going_on(Hid.error()) { .Some(p.state) } else { .None }
+        }
+        p.input.is_under_way = false
+        let report = [0u8; 547]
+        let length = std.num.min(bytes.to_u64(), LONGEST_REPORT)
+        let _ = Hid.copy(mut report, p.input.report(), length)
+        if p.dialect.state_in(report[0..length]) is .Some(state) { p.state = state }
+    }
+    .Some(p.state)
+}
+
+/// Runs the motors as they should run now. If the pad still has to take the last report, that's for the next time.
+fn SonyPad.run(mut p: SonyPad, now: u64, wait_ms: u32 = 0) needs { Hid } {
+    let (heavy, light) = p.shaking.at(now)
+    let (new_heavy, new_light) = ((heavy * 255.0).to_u8(), (light * 255.0).to_u8())
+    let is_same = new_heavy == p.heavy && new_light == p.light
+    if !(std.os.target() is .Windows) || is_same || !p.is_heard(wait_ms) { return }
+    let report = p.dialect.report_for(new_heavy, new_light, p.turn)
+    p.output.prepare()
+    let _ = Hid.fill(p.output.report(), report, std.num.min(p.output.bytes.to_u64(), report.len()))
+    let has_begun = Hid.write(p.file, p.output.report(), p.output.bytes, 0, p.output.at) != 0
+    p.output.is_under_way = has_begun || Hid.error() == IS_UNDER_WAY
+    p.heavy = new_heavy
+    p.light = new_light
+    p.turn = (p.turn + 1) % 16
+}
+
+/// Whether the pad has the last report.
+priv fn SonyPad.is_heard(mut p: SonyPad, wait_ms: u32) -> bool needs { Hid } {
+    if !(std.os.target() is .Windows) || !p.output.is_under_way { return true }
+    let bytes = 0u32
+    if Hid.result(p.file, p.output.at, mut bytes, wait_ms, 0) != 0 || !is_going_on(Hid.error()) {
+        p.output.is_under_way = false
+    }
+    !p.output.is_under_way
+}
+
+/// Stops the motors, and lets the pad go.
+fn SonyPad.close(move p: SonyPad) needs { Hid } {
+    if !(std.os.target() is .Windows) { return }
+    p.shaking = Shaking {}
+    p.run(0, PATIENCE)
+    let _ = p.is_heard(PATIENCE)
+    for transfer in [p.input, p.output] { transfer.end(p.file) }
+    let _ = Hid.close(p.file)
+}
+
+priv fn Transfer.new(bytes: u16) -> Transfer needs { Hid } {
+    if !(std.os.target() is .Windows) { return Transfer {} }
+    let at = Hid.reserve(1, std.mem.size_of<Progress>() + bytes.to_u64())
+    if at == 0 { return Transfer {} }
+    Transfer { at, event: Hid.new_event(0, 1, 0, 0), bytes: bytes.to_u32() }
+}
+
+/// Forgets how the last one went.
+priv fn Transfer.prepare(t: Transfer) needs { Hid } {
+    if !(std.os.target() is .Windows) { return }
+    let _ = Hid.begin(t.at, Progress { event: t.event }, std.mem.size_of<Progress>())
+}
+
+/// Windows may not write into memory that's gone, so this waits until it has given up.
+priv fn Transfer.end(t: Transfer, file: u64) needs { Hid } {
+    if !(std.os.target() is .Windows) || t.at == 0 { return }
+    if t.is_under_way {
+        let bytes = 0u32
+        let _ = Hid.cancel(file, t.at)
+        let _ = Hid.result(file, t.at, mut bytes, std.u32.MAX, 0)
+    }
+    let _ = Hid.close(t.event)
+    Hid.free(t.at)
+}
+
+/// Where the report is.
+priv fn Transfer.report(t: Transfer) -> u64 { t.at + std.mem.size_of<Progress>() }
