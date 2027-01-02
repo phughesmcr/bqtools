@@ -94,6 +94,7 @@ Hold a key to go back in time, play on from a replay, and see a map of where you
 
 - bqtools is written for Blood 0.0.30 now. That takes Apple's Clang 17 or later on a Mac, and Clang 18 on Linux on ARM.
 - **The packages promise more.** What doesn't fit in a file is refused and named, and no longer cut off: `bsp.ExtraLump.from_brush_list` and its like, and `progs.Writer.into_bytes`. `bsp.Level.check` looks at a level that you've changed by the rules for reading one. `vec` has the same methods in `f64` as in `f32`. Some names and types are new, so a program that uses `sound`, `miptex`, `progs`, `checksum` or `words` may need small changes.
+- `wire` is a new package with what was in `protocol` and isn't about Quake's messages: `Datagram`, `ServerAddress`, `Queue` and lengths of time such as `SECOND`. In `render`, a `Thing` has an `overlay` in place of `adds`, as a `Sheet` does, so a model, a sprite or a door can also darken what's behind it. What only `render` itself uses is private.
 
 ## 0.1.5
 
