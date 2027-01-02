@@ -14,7 +14,7 @@ These work with `--std=qcc` too:
 | `#append NAME VALUE` | Adds to what `NAME` stands for |
 | `#ifdef`, `#ifndef`, `#else`, `#endif`, `#elifdef`, `#elifndef` | |
 | `#if`, `#elif` | [A condition](#what-an-if-can-ask) |
-| `#error text`, `#warning text` | Says the text, and the first stops there |
+| `#error text`, `#warning text`, `#message text` | Says the text, and the first stops there. What `#message` says isn't a warning |
 | `#include "other.qc"` | Between definitions. The path starts from the folder of the file that it's in. If there's no such file, it's looked for in the folders of `-I` and `#pragma includedir`, in order |
 | `#includelist` … `#endlist` | The same, for a list of files |
 | `#output "progs.dat"`, `#pragma PROGS_DAT "progs.dat"` | Where the program goes, from the folder of the file that says so |
