@@ -67,11 +67,8 @@ priv fn figure_angles(m: models.Model, thing: Thing, time: f64) -> vec.Vec3 {
     vec.vec3(-thing.angles.x, thing.angles.y, thing.angles.z)
 }
 
-/// Where a ray goes through the triangles of a model. `light_from` is the way to the light. All of them are for
-/// somebody who has moved and turned with the model.
-priv fn hits_on_figure(
-    m: models.Model, thing: Thing, eye: vec.Vec3F64, way: vec.Vec3F64, light_from: vec.Vec3F64
-) -> Vec<Hit> {
+/// Where a ray goes through the triangles of a model, for somebody who has moved and turned with it.
+priv fn hits_on_figure(m: models.Model, thing: Thing, eye: vec.Vec3F64, way: vec.Vec3F64) -> Vec<Hit> {
     let hits: Vec<Hit> = []
     for i in 0..m.triangles.len() {
         let corners = m.triangles[i].corners
@@ -91,11 +88,13 @@ priv fn hits_on_figure(
             a.sub(place).cross(b.sub(place)).dot(normal) / area,
         ]
         if parts[0] < 0.0 || parts[1] < 0.0 || parts[2] < 0.0 { continue }
-        let hit = Hit { face: i, ahead, s: 0.0, t: 0.0, share: 0.0, way }
+        let hit = Hit { face: i, ahead, s: 0.0, t: 0.0, way }
         for k in 0..3 {
             hit.s += corners[k].s.to_f64() * parts[k]
             hit.t += corners[k].t.to_f64() * parts[k]
-            hit.share += vertex_share(m, thing, corners[k].vertex, light_from) * parts[k]
+            for (found, part) in vertex_poses(m, thing, corners[k].vertex) {
+                hit.normals.push((found.normal, part * parts[k]))
+            }
         }
         hits.push(hit)
     }
@@ -110,9 +109,10 @@ priv fn vertex_place(m: models.Model, thing: Thing, vertex: u32) -> vec.Vec3F64 
     vec.point(at[0] * scale.x, at[1] * scale.y, at[2] * scale.z).add(origin)
 }
 
-/// How much of the light it gets there.
-priv fn vertex_share(m: models.Model, thing: Thing, vertex: u32, light_from: vec.Vec3F64) -> f64 {
-    vertex_poses(m, thing, vertex).fold(0.0f64) { sum, at => sum + lit_share(at.0.normal, light_from) * at.1 }
+/// How much of the light a place on a model gets. `light_from` is the way to the light for somebody who has turned
+/// with the model.
+fn Hit.share(hit: Hit, light_from: vec.Vec3F64) -> f64 {
+    hit.normals.fold(0.0f64) { sum, at => sum + lit_share(at.0, light_from) * at.1 }
 }
 
 /// A vertex in the poses that its model is between, and how much each of them counts.
@@ -158,23 +158,45 @@ priv fn skin_of(m: models.Model, triangle: u64, thing: Thing, time: f64) -> mipt
     }
 }
 
-/// The light on a model from the floor: 0.64 of what is on the highest floor below a place that is 24 units above its
-/// feet. What is held has it from below its own place, and at least 0.24. `None` if the edge of a floor is so near that
-/// rounding decides.
-priv fn light_at_feet(level: bsp.Level, lit: [u8], scene: Scene, thing: Thing) -> Option<[f64; 3]> {
-    if level.light.is_empty() { return .Some([1.0; 3]) }
-    let least = if thing.is_held { 0.24 } else { 0.0 }
+/// The light on a model, and the way to where that comes from: 0.64 of what is on the highest floor below a place that
+/// is 24 units above its feet, and what the walls around that place add. What is held has it from its own place, and at
+/// least 0.24. `None` if the edge of a face is so near that rounding decides.
+priv fn light_at_feet(level: bsp.Level, lit: [u8], scene: Scene, thing: Thing) -> Option<([f64; 3], vec.Vec3F64)> {
     let start = if thing.is_held { thing.place } else { thing.place.add(vec.vec3(0.0, 0.0, 24.0)) }
-    let found = floor_below(level, start)
+    let found = faces_around(level, start)
     for (x, y) in [(-0.1f32, -0.1f32), (0.1, -0.1), (-0.1, 0.1), (0.1, 0.1)] {
-        let near = floor_below(level, start.add(vec.vec3(x, y, 0.0)))
-        if near.is_some() != found.is_some() { return .None }
-        if near is .Some(n) && found is .Some(f) && n.face != f.face { return .None }
+        let near = faces_around(level, start.add(vec.vec3(x, y, 0.0)))
+        if near.len() != found.len() { return .None }
+        for i in 0..found.len() {
+            if near[i].is_some() != found[i].is_some() { return .None }
+            if near[i] is .Some(n) && found[i] is .Some(f) && n.face != f.face { return .None }
+        }
     }
-    let .Some(floor) = found else { return .Some([least; 3]) }
-    let light = light_on(level, lit, scene, [], floor.face, floor.s, floor.t)
-    for part in mut light { part = std.f64.max(part * 0.64, least) }
-    .Some(light)
+    let on_floor = [0.0f64; 3]
+    if found[0] is .Some(floor) { on_floor = light_on(level, lit, scene, [], floor.face, floor.s, floor.t) }
+    for part in mut on_floor { part *= 0.64 }
+    let (light, brightest) = (on_floor, on_floor)
+    // That of the floor comes from the east and from above, half way between the two.
+    let from = vec.point(0.5f64.sqrt(), 0.0, 0.5f64.sqrt()).scale(on_floor[0] + on_floor[1] + on_floor[2])
+    for i in 1..found.len() {
+        let .Some(wall) = found[i] else { continue }
+        // A wall adds half of what it has more than the floor. The further away it is, the less it has.
+        let far = wall.ahead * wall.way.length()
+        if far > 128.0 { continue }
+        let on_wall = light_on(level, lit, scene, [], wall.face, wall.s, wall.t)
+        for part in 0..3 {
+            let more = std.f64.max(on_wall[part] * 0.64 * (1.0 - far / 128.0) - on_floor[part], 0.0) / 2.0
+            light[part] += more
+            brightest[part] = std.f64.max(brightest[part], on_wall[part] * 0.64)
+            from = from.add(normal_of_face(level, wall.face).scale(more))
+        }
+    }
+    for part in 0..3 {
+        light[part] = std.f64.max(std.f64.min(light[part], brightest[part]), if thing.is_held { 0.24 } else { 0.0 })
+    }
+    // Where there's no light, it doesn't matter where that comes from, but a dynamic light takes the floor's way.
+    if from.length() == 0.0 { from = vec.point(1.0, 0.0, 1.0) }
+    .Some((light, from.scale(1.0 / from.length())))
 }
 
 /// The light on a model with that of the dynamic lights on top.
@@ -190,11 +212,32 @@ priv fn under_lights(light: [f64; 3], scene: Scene, thing: Thing) -> [f64; 3] {
     sum
 }
 
-/// The first face with light on it that a ray straight down hits.
-priv fn floor_below(level: bsp.Level, start: vec.Vec3) -> Option<Hit> {
+/// The floor below a place, and the walls in eight directions around it if that isn't in rock.
+priv fn faces_around(level: bsp.Level, start: vec.Vec3) -> Vec<Option<Hit>> {
+    let found = [lit_face_towards(level, start, vec.point(0.0, 0.0, -1.0))]
+    if level.leaves[leaf_at(level, start).to_u64()].contents == bsp.SOLID { return found }
+    for i in 0..8 {
+        let (sin, cos) = sin_cos(i.to_f64() * 45.0)
+        found.push(lit_face_towards(level, start, vec.point(cos, sin, 0.0)))
+    }
+    found
+}
+
+/// The first face with light on it that a ray hits.
+priv fn lit_face_towards(level: bsp.Level, start: vec.Vec3, way: vec.Vec3F64) -> Option<Hit> {
     // A ray leaves out what is less than its length away, so this one is short.
-    let floors = hits_on(level, 0, vec.Vec3F64.from_vec3(start), vec.point(0.0, 0.0, -0.001))
-    floors.sort_by_key { hit => hit.ahead }
-    for floor in floors { if !is_painted(level, floor.face) { return .Some(floor) } }
+    let faces = hits_on(level, 0, vec.Vec3F64.from_vec3(start), way.scale(0.001))
+    faces.sort_by_key { hit => hit.ahead }
+    for hit in faces {
+        if !is_painted(level, hit.face) { return .Some(hit.clone()) }
+        // There's rock behind every wall here, and light only comes up through it from a floor.
+        if way.z == 0.0 { return .None }
+    }
     .None
+}
+
+/// The way that a face of the level faces.
+priv fn normal_of_face(level: bsp.Level, face: u64) -> vec.Vec3F64 {
+    let found = level.faces[face]
+    vec.Vec3F64.from_vec3(level.planes[found.plane.to_u64()].normal).scale(if found.is_back { -1.0 } else { 1.0 })
 }
