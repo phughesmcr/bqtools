@@ -15,8 +15,8 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 225 |
-| Commands | 580 | 176 | 170 | 274 | 198 |
+| Settings | 1375 | 301 | 293 | 1426 | 226 |
+| Commands | 580 | 176 | 170 | 274 | 199 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
 
@@ -610,7 +610,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Centre-print formatting codes (/P /W ...) | Yes | Partial | No | No | No | QSS honours persist/typewriter; some codes parsed and ignored |
 | Centre print / notify timing | Yes | Yes | Yes | Yes | Yes | `scr_centertime`, `con_notifytime` |
 | Log centre prints to console | Yes | Yes | Yes | Yes | Yes | `con_logcenterprint`. DarkPlaces and bqtools always log them |
-| Automap / map overview | No | No | No | No | Partial | bqtools: `bqagent` draws the level from above as text, but there's none in a window |
+| Automap / map overview | No | No | No | No | Yes | bqtools: `togglemap` and `cl_map`. `bqagent` draws one as text |
 | Fading or centred message lines | Yes | No | Off | No | No | FTEQW fades them, and `con_centernotify` 0 centres them; Ironwail `con_notifyfade` and `con_notifycenter`, both off |
 
 ### View effects

@@ -6,7 +6,7 @@ Which console commands each of the five engines knows.
 
 This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. The others were read from their sources and not from running them, and [a test](../../apps/bqplay/pages_tests.blood) holds the column of bqtools against the program. [Settings](engines-settings.md) are on a page of their own, and [the console](console.md) says how to use those of bqtools. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
-FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 198. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
+FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 199. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
 
 ## Commands of two or more engines
 
@@ -248,6 +248,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 198. A
 | `timerefresh` | Yes | Yes | Yes | Yes | - | turn quickly and print rendering statistcs |
 | `toggle` | Yes | Yes | Yes | Yes | Yes | Change a setting between 0 and 1, or two values |
 | `toggleconsole` | Yes | Yes | Yes | Yes | Yes | Open or close the console |
+| `togglemap` | - | - | - | - | Yes | Show the level from above: over the view, in its corner, or not |
 | `togglemenu` | Yes | Yes | Yes | Yes | Yes | Open or close the menu |
 | `togglezoom` | - | - | Yes | - | Yes | Look closer until the next time |
 | `tracepos` | - | Yes | Yes | - | - | Print the place you look at |

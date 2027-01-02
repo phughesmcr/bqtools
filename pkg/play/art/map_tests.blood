@@ -1,0 +1,138 @@
+namespace play
+
+priv const VIEW: render.Size = render.Size { width: 1280, height: 720 }
+
+/// The texels of a poster's map, and how many go in a row.
+priv fn texels_of(poster: Option<sheets.Poster>) -> Option<(Vec<u32>, u64)> {
+    let .Some(shown) = poster else { return .None }
+    let .Painted { width, texels, .. } = shown.marks[0] else { return .None }
+    .Some((texels.clone(), width.to_u64()))
+}
+
+/// How many texels of the map show a floor, once all of it has been asked about.
+priv fn Session.floors(mut s: Session) -> u64 needs { std.sys.Fs } {
+    for _ in 0..50 { let _ = s.round.map_poster(VIEW, .None) }
+    let .Some(map) = texels_of(s.round.map_poster(VIEW, .None)) else { return 0 }
+    [texel for texel in map.0 if texel == colour_of(.Floor)].len()
+}
+
+/// Lets a second pass, in which the player looks around.
+priv fn Session.turn_round(mut s: Session, from: f64) -> f64
+    needs { std.sys.Fs, qcvm.Outside, Printed } fails { engine.Error }
+{
+    let now = from
+    while now < from + 1.0 {
+        now += BEAT
+        s.round.seat.client.controls.yaw += 6.0
+        let _ = s.advance(now)?
+    }
+    now
+}
+
+test "M shows the map over the view, then in its corner, then not at all" provide {
+    std.sys.MemFs, Printed.Outside
+} {
+    let s = session_in(App { defaults: PICTURE_DEFAULTS })?
+    let now = s.turn_round(0.0)?
+    assert s.round.map_poster(VIEW, .None) is .None
+    for shown in ["1", "2", "0", "1"] {
+        s.key(.Down(key("m")), now)
+        now += BEAT
+        let _ = s.advance(now)?
+        s.key(.Up(key("m").code), now)
+        now += BEAT
+        let _ = s.advance(now)?
+        assert s.round.game.server.setting_text("cl_map") == shown
+        assert (s.round.map_poster(VIEW, .None) is .None) == (shown == "0")
+    }
+}
+
+test "the map fills the view or stays in its corner, whatever the window's size" provide {
+    std.sys.MemFs, Printed.Outside
+} {
+    let s = session()?
+    let _ = s.turn_round(0.0)?
+    for (width, height) in [(320u64, 200u64), (1280, 720), (3840, 2160), (100, 40), (1, 1)] {
+        let view = render.Size { width, height }
+        s.round.game.server.change_setting("cl_map", "1")
+        let .Some(whole) = s.round.map_poster(view, .None) else { return assert false }
+        let size = whole.layout.size()
+        assert whole.left == 0 && whole.top == 0 && size.width >= width && size.height >= height
+        assert size.width < width + whole.layout.scale && size.height < height + whole.layout.scale
+        s.round.game.server.change_setting("cl_map", "2")
+        let .Some(corner) = s.round.map_poster(view, .None) else { return assert false }
+        assert corner.top > 0 && corner.top + corner.layout.size().height.to_i32() <= std.num.max(height, 8).to_i32()
+        assert corner.left + corner.layout.size().width.to_i32() < width.to_i32()
+        // Below what Hexen II has there.
+        let .Some(lower) = s.round.map_poster(view, .Some(whole)) else { return assert false }
+        assert lower.top == corner.top + size.height.to_i32()
+    }
+}
+
+test "the map has the player in the middle, as an arrow to where they look" provide {
+    std.sys.MemFs, Printed.Outside
+} {
+    let s = session()?
+    let _ = s.turn_round(0.0)?
+    s.round.game.server.change_setting("cl_map", "1")
+    let .Some(client) = s.round.seat.client.view else { return assert false }
+    let white = colour(255, 255, 255, 255)
+    for (yaw, ahead) in [(0.0f32, (1i64, 0i64)), (90.0, (0, -1)), (180.0, (-1, 0)), (270.0, (0, 1))] {
+        s.round.seat.client.view = .Some(seen.View {
+            camera: seen.Camera { angles: vec.vec3(0.0, yaw, 0.0), ..client.camera }, ..client.clone()
+        })
+        let .Some(map) = texels_of(s.round.map_poster(VIEW, .None)) else { return assert false }
+        let (cols, rows) = (map.1, map.0.len() / map.1)
+        // Ahead of the middle it's white, and behind it there's the notch.
+        for (off, is_white) in [(3i64, true), (-5, false)] {
+            let col = (cols / 2).to_i64() + ahead.0 * off
+            let row = (rows / 2).to_i64() + ahead.1 * off
+            assert (map.0[row.to_u64() * cols + col.to_u64()] == white) == is_white
+        }
+    }
+}
+
+test "a player keeps the map of a level that starts anew, and not that of another" provide {
+    std.sys.MemFs, Printed.Outside
+} {
+    let s = session()?
+    let now = s.turn_round(0.0)?
+    s.round.game.server.change_setting("cl_map", "1")
+    let seen = s.floors()
+    assert seen > 100
+    s.round.seat.commands.add("restart", .Player)
+    let _ = s.advance(now + BEAT)?
+    assert s.floors() >= seen
+    s.round.seat.commands.add("map next", .Player)
+    let _ = s.advance(now + 2.0 * BEAT)?
+    let _ = s.advance(now + 3.0 * BEAT)?
+    assert s.round.game.server.level_name() == "next" && s.floors() < seen
+}
+
+test "the map tells no secrets: doors that are one show as walls" {
+    let entities = "${qcserver.WORLDSPAWN}
+        { \"classname\" \"func_door\" \"model\" \"*1\" }
+        { \"classname\" \"func_door_secret\" \"model\" \"*2\" }
+        { \"classname\" \"func_door\" \"model\" \"*3\" \"health\" \"1\" }
+        { \"classname\" \"func_wall\" \"model\" \"*4\" }
+        { \"classname\" \"item_health\" \"model\" \"maps/b_bh25.bsp\" }"
+    let walls = walls_in(collide.room_bytes(entities))
+    assert walls.len() == 3 && ["*2", "*3", "*4"].all { model => walls.contains(model) }
+    assert walls_in([]).is_empty()
+}
+
+test "the map keeps a door where it was in sight last" provide { std.sys.MemFs, Printed.Outside } {
+    let s = session()?
+    let _ = s.turn_round(0.0)?
+    s.round.game.server.change_setting("cl_map", "1")
+    let .Some(place) = s.round.seat.client.place() else { return assert false }
+    let door = vec.Bounds { low: vec.vec3(-20.0, -60.0, -30.0), high: vec.vec3(20.0, -50.0, 60.0) }.moved(place)
+    s.round.seat.survey.parts.insert(qcvm.Entity.at(9), ("*1", door))
+    let .Some(map) = texels_of(s.round.map_poster(VIEW, .None)) else { return assert false }
+    assert map.0.contains(colour_of(.Door))
+    let walls: Set<str> = Set.new()
+    let _ = walls.insert("*1")
+    s.round.seat.survey.walls = .Some(move walls)
+    let .Some(map) = texels_of(s.round.map_poster(VIEW, .None)) else { return assert false }
+    assert !map.0.contains(colour_of(.Door)) && map.0.contains(colour_of(.Wall))
+}

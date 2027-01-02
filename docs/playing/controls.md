@@ -20,6 +20,7 @@ What the keys and the mouse do, and what the menu has. [Gamepads](gamepads.md) h
 | F6, F9 | Save, and go back to that |
 | Backspace | [Go back in time](saves.md#going-back-in-time) while it's down |
 | Tab | Show the monsters, the secrets and the time, or who plays |
+| `M` | Show [the map](picture.md#the-map): over the view, then in its corner, then not at all |
 | `T`, `Y` | Say something to everyone, or to your team |
 | `+`, `-` | Show less of the status bar, or more |
 | F12 | Take a picture of the window |

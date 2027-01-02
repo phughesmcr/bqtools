@@ -92,6 +92,16 @@ The settings for what you see. The menu has most of them under **Options**. The 
 | `cl_yawspeed`, `cl_pitchspeed` | 140, 150 | How fast the keys turn you, and look up and down, in degrees a second |
 | `cl_minpitch`, `cl_maxpitch` | -89, 89 | How far up and down you can look. In Quake it's -70 and 80 |
 
+## The map
+
+`M` shows the level from above, with north up and you as the white arrow in the middle. Press it again, and the map is small in the corner, and once more, and it's gone. The game goes on meanwhile. `cl_map` keeps it: 0 is none, 1 is over the view, and 2 in the corner.
+
+- **It has only what you have seen**, and it keeps that when you die, load a save or start the level again. On the next level it begins anew.
+- **The bright part is your own storey**: brown is floor and darker what lies lower, with water, slime and lava in their colours. Doors are orange, as they were when you last saw them. Grey is what you have seen from above or from below.
+- **It gives nothing away.** Monsters, items and other players aren't on it, and a secret door looks like any wall.
+
+With several [at one screen](hosting.md#several-at-one-screen), each player has a map of their own, and `M` shows them all.
+
 ## The status bar
 
 | Setting | Default | |

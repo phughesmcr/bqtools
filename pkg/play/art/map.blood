@@ -1,0 +1,172 @@
+/// The level from above, as far as the player has seen it: over the whole view, or in its corner.
+namespace play
+
+/// The setting, and what it can be.
+priv const MAP: str = "cl_map"
+
+/// How often a player looks around, in seconds, and how far. Each time it's with another tilt of the head.
+priv const LOOKS: f64 = 0.05
+priv const SIGHT: f32 = 1536.0
+
+/// How many places may ask the level anew for one picture. On a large map that's all of them after some pictures.
+priv const NEW_PLACES: u64 = 200
+
+/// How much higher or lower the player has to stand for the map to be cut there.
+priv const STEP: f32 = 8.0
+
+/// The same for somebody in the air or in water, as a jump is no other storey.
+priv const FALL: f32 = 64.0
+
+/// How much of the view's height the map in the corner takes, and how far it is from the edges in pixels of its own.
+priv const CORNER_SHARE: u64 = 3
+priv const CORNER_GAP: i32 = 4
+
+/// How long the sign for the player is from its middle, in texels.
+priv const PLAYER_SIGN: f32 = 5.0
+
+/// What a player has seen of the level that they are on.
+struct Survey {
+    /// The level's name. Who comes back to one, such as after a death, still knows it.
+    priv level: str = ""
+    priv chart: automap.Chart = automap.Chart.new()
+    /// Where doors, lifts and the like were when they were in sight last, with the names of their models. A guest's
+    /// game forgets what's far away.
+    priv parts: Map<qcvm.Entity, (str, vec.Bounds)> = Map.new()
+    /// The models of parts that aren't doors, or are secret ones. That's read for the first map.
+    priv walls: Option<Set<str>> = .None
+    /// How high the map is cut.
+    priv height: f32 = 0.0
+    priv looked: f64 = 0.0
+    priv looks: u64 = 0
+}
+
+/// Takes in what the player sees, a part of it at a time.
+fn Survey.look(mut v: Survey, server: qcserver.Server, client: Client, now: f64) {
+    let .Some(view) = client.view else { return }
+    let level = server.level_name()
+    if v.level != level { v = Survey { level } }
+    if client.finish is .Some(_) || now >= v.looked && now < v.looked + LOOKS { return }
+    let parts = [thing.clone() for thing in view.things if client.look(thing) is .Some(.Part(_))]
+    let tilt = automap.TILTS[v.looks % automap.TILTS.len()]
+    let eye = view.camera.eye
+    // A level that can't be searched has no map, and the game says so elsewhere.
+    let _ = (try v.chart.memory.look(eye, view.camera.angles, [tilt], SIGHT) { place =>
+        server.visitor_sight(eye, place, parts)?
+    }).ok()
+    for part in parts {
+        let .Some(model) = part.model else { continue }
+        let bounds = server.visited_reach(part)
+        if v.chart.memory.is_beside(bounds) { v.parts.insert(part.entity, (server.model_name(model), bounds)) }
+    }
+    v.looked = now
+    v.looks += 1
+}
+
+/// Goes from no map to the large one, then to the small one, and back.
+fn Round.toggle_map(mut r: Round) {
+    let shown = r.game.server.read_setting(MAP)
+    r.game.server.change_setting(MAP, if shown == 0.0 { "1" } else if shown == 1.0 { "2" } else { "0" })
+}
+
+/// The map that the player wants over a view of this size. In Hexen II's corner it's below the powers at work.
+fn Round.map_poster(mut r: Round, view: render.Size, powers: Option<sheets.Poster>) -> Option<sheets.Poster>
+    needs { std.sys.Fs }
+{
+    let shown = r.game.server.read_setting(MAP)
+    if shown == 0.0 || r.seat.client.finish is .Some(_) { return .None }
+    if r.seat.survey.walls is .None { r.seat.survey.walls = .Some(walls_in(r.game.read_map() ?? [])) }
+    let scale = r.page_layout(view).scale
+    if shown == 1.0 {
+        let layout = sheets.Layout { scale, width: (view.width - 1) / scale + 1, height: (view.height - 1) / scale + 1 }
+        let marks: Vec<sheets.Mark> = [r.seat.survey.mark(r.game.server, r.seat.client, layout.width, layout.height)?]
+        let title = lettering.game_text(r.game.server.level_title())
+        marks.push(sheets.white(title, LETTER, layout.height.to_i32() - 2 * LETTER))
+        return .Some(sheets.Poster { layout, marks })
+    }
+    let scale = std.num.max(scale / 2, 1)
+    let side = std.num.max(view.height / CORNER_SHARE / scale, 1)
+    let layout = sheets.Layout { scale, width: side, height: side }
+    let gap = CORNER_GAP * scale.to_i32()
+    let top = if powers is .Some(above) { above.top + above.layout.size().height.to_i32() } else { 0 }
+    let marks: Vec<sheets.Mark> = [r.seat.survey.mark(r.game.server, r.seat.client, side, side)?]
+    let left = view.width.to_i32() - layout.size().width.to_i32() - gap
+    .Some(sheets.Poster { layout, marks, left, top: top + gap })
+}
+
+/// The map itself, with the player in the middle.
+priv fn Survey.mark(mut v: Survey, server: qcserver.Server, client: Client, cols: u64, rows: u64)
+    -> Option<sheets.Mark>
+{
+    let view = client.view?
+    let place = client.place()?
+    if (place.z - v.height).abs() > (if view.status.is_on_ground { STEP } else { FALL }) { v.height = place.z }
+    let window = automap.chart_window(place, cols, rows)
+    let canvas = (try v.chart.canvas(window, v.height, NEW_PLACES) { at => server.contents_at(at)? }).ok()?
+    v.parts.for_each { _, part =>
+        let is_wall = v.walls is .Some(walls) && walls.contains(part.0)
+        canvas.draw_part(part.1, window, v.height, if is_wall { .Wall } else { .Door })
+    }
+    let texels: Vec<u32> = [colour_of(canvas.at(i % cols, i / cols)) for i in 0..cols * rows]
+    draw_arrow(mut texels, cols, window.spot(place), automap.direction(view.camera.angles.y))
+    .Some(.Painted { x: 0, y: 0, width: cols.to_i32(), texels })
+}
+
+/// The models of a level's parts that the map shows as walls: whatever isn't a door, and doors that are a secret. The
+/// secret ones have a class of their own, or open when they're shot.
+fn walls_in(map: [u8]) -> Set<str> {
+    let walls: Set<str> = Set.new()
+    let .Some(file) = (try bsp.File.from_bytes(map)).ok() else { return walls }
+    for entity in bsp.read_entities(file.entity_text()).list {
+        let model = std.text.from_utf8_lossy(entity.get("model") ?? [])
+        if !model.starts_with("*") { continue }
+        let class = std.text.from_utf8_lossy(entity.get("classname") ?? [])
+        let is_door = class.contains("door") && !class.contains("secret")
+        if !is_door || words.atof(entity.get("health") ?? []) > 0.0 { let _ = walls.insert(model) }
+    }
+    walls
+}
+
+/// What each dot looks like. What isn't known only makes the view behind it darker.
+fn colour_of(ink: automap.Ink) -> u32 {
+    match ink {
+        .Rock => colour(0, 0, 0, 150)
+        .Beyond => colour(38, 36, 36, 190)
+        .BeyondWall => colour(92, 88, 84, 220)
+        .Deep => colour(48, 42, 34, 215)
+        .Lower => colour(70, 58, 40, 215)
+        .Floor | .Mark => colour(112, 92, 60, 215)
+        .Water => colour(50, 80, 140, 215)
+        .Slime => colour(70, 120, 40, 215)
+        .Lava => colour(200, 80, 20, 215)
+        .Lift => colour(130, 110, 140, 215)
+        .Wall => colour(225, 205, 160, 255)
+        .Door => colour(230, 150, 50, 255)
+    }
+}
+
+/// A texel for a sheet.
+fn colour(red: u32, green: u32, blue: u32, hides: u32) -> u32 { red | green << 8 | blue << 16 | hides << 24 }
+
+/// Draws the sign for the player: a white arrow with a dark edge.
+priv fn draw_arrow(mut texels: Vec<u32>, cols: u64, middle: automap.Spot, ahead: automap.Spot) {
+    let rows = texels.len() / cols
+    for row in 0..rows {
+        let down = row.to_f32() + 0.5 - middle.y
+        if down.abs() > PLAYER_SIGN + 2.0 { continue }
+        for col in 0..cols {
+            let right = col.to_f32() + 0.5 - middle.x
+            if right.abs() > PLAYER_SIGN + 2.0 { continue }
+            let along = right * ahead.x + down * ahead.y
+            let aside = (right * ahead.y - down * ahead.x).abs()
+            // It's as wide as it's far from its tip, and has a notch behind.
+            let room = (PLAYER_SIGN - along) * 0.5 - aside
+            let notch = along + PLAYER_SIGN - std.f32.max(2.5 - aside, 0.0)
+            let inside = std.f32.min(room, notch)
+            if inside >= 0.0 {
+                texels[row * cols + col] = colour(255, 255, 255, 255)
+            } else if inside > -1.2 {
+                texels[row * cols + col] = colour(0, 0, 0, 255)
+            }
+        }
+    }
+}

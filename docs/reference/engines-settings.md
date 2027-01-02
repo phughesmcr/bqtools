@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 225 |
+| Settings here | 1375 | 301 | 293 | 1426 | 226 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -210,6 +210,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_cursor_bias_y` | `0.0` | - | - | - | - |  |
 | `cl_cursor_scale` | `1.0` | - | - | - | - |  |
 | `cl_hudswap` | `0` | - | - | - | - |  |
+| `cl_map` | - | - | - | - | `0` | The level from above: 1 over the view, 2 in its corner |
 | `cl_sbar` | `0` | - | - | - | `1` | The kind of status bar |
 | `cl_sbaralpha` | `0.75` | `0.75` as `scr_sbaralpha` | `0.75` as `scr_sbaralpha` | `0.4` as `sbar_alpha_bg` | `0.75` as `scr_sbaralpha` | How solid the status bar is |
 | `cl_showblur` | - | - | - | `0` | - | shows the current alpha level of motionblur |

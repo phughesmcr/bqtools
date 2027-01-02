@@ -38,7 +38,6 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 
 ## Limits
 
-- There's no map from above. Only [bqagent](../reference/bqagent.md#the-map) draws one, as text.
 - The window opens in the size that you left it with, but not in the same place, as `ui` can't say where it was.
 - While you drag the edge of the window, the view keeps its size and the sound stops.
 
