@@ -68,7 +68,7 @@ With `--engines` too, there's also a line for each engine, which has `engine` an
 {"engine":"Ironwail","has_all":false,"lacks":[{"name":"fopen","number":110,"place":{"function":"main","file":"src/save.qc","line":12}}]}
 ```
 
-`refuses` says why the engine doesn't load the program. `optional` has what the mod asks about first, with its `question`, and `ignores` what the engine takes though nothing happens. `leaves_out` names the sides, `client` or `menu`, that the engine never runs. What's empty isn't there. An engine that lacks something doesn't change the exit code.
+`refuses` says why the engine doesn't load the program, and then there's nothing else. `optional` has what the mod asks about first, with its `question`, and `ignores` what the engine takes though nothing happens. `leaves_out` is `["client"]` if the engine never runs the player's side. If it runs nothing of the program, `has_all` is `false`. What's empty isn't there. An engine that lacks something doesn't change the exit code.
 
 ## A faster program
 
