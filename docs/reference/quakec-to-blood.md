@@ -103,6 +103,10 @@ pub fn func_pump(mut w: World, me: qc.Entity) {
 | `bprint ("$qc_entered", self.netname)`, which is `#0:ex_bprint` | `w.engine.bprint_localized("$$qc_entered", [w.ents[me].netname.clone()])` |
 | `void() f = (void())0;`, `local void() f;` | An `Option` in the world, and a `let` |
 | `typedef struct { string mdl; float yaw; } pose;` | `struct Pose { mdl: str = "", yaw: f32 = 0.0 }` |
+| `.pose stance;`, `self.stance.yaw` | `pub stance: Pose = Pose {}` in `Edict`, `w.ents[me].stance.yaw` |
+| `void(__out pose result, float yaw) facing`, `facing (p, 90);` | `fn facing(yaw: f32) -> Pose`, `p = facing(90.0)`: a `struct` that goes `__out` first is the result, if the function has no other |
+| `void(__inout pose p) turn`, `turn (p);` | `fn turn(mut p: Pose)`, `turn(mut p)`. Any other `__out` is `mut` too, and starts at nothing |
+| `turn (self.stance);` | `let stance = w.ents[me].stance.clone()`, `turn(mut stance)`, `w.ents[me].stance = stance`: Blood doesn't lend a part of the world. QuakeC puts it back after the call too |
 | `float counts[4];`, `string names[] = {"a", "b"};` | `[f32; 4]`, in the world, and a `const` that's a `[str; 2]` |
 | `void() steps[] = {rise, fall};`, `steps[0] ();` | `fn steps() -> [Option<fn(mut World, qc.Entity)>; 2]`, and `steps()[0]`: Blood's constants can't hold functions. The same goes for a `struct` with one in it |
 | `counts[i]` | `w.counts[i.to_u64()]` if `i` is known to be in it. Otherwise `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]`: past the end QuakeC takes the last one, and Blood stops |

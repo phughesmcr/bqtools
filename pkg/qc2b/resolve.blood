@@ -207,7 +207,9 @@ priv fn Program.find_writes(mut p: Program) {
     let written: Set<SlotId> = Set.new()
     for f in p.functions.values_view() {
         visit(f.steps) { term =>
-            if term.kind is .Assign(target, _) && target.root() is .Some(slot) { let _ = written.insert(slot) }
+            if term.kind is .Assign(target, _) | .Mut(target) && target.root() is .Some(slot) {
+                let _ = written.insert(slot)
+            }
         }
     }
     for i in p.slots.ids() {
@@ -291,13 +293,13 @@ priv fn unsayable(ty: quakec.Type) -> Option<str> {
     match ty {
         .Int | .Unsigned | .Int64 | .Unsigned64 | .Double | .Class(_) | .Pointer(_) | .Union(_, _) => .Some(ty.name())
         .Variant => .Some("__variant")
-        .Field(of) if of.is_made() => .Some(ty.name())
+        .Field(of) if of is .Array(_, _) | .Union(_, _) => .Some(ty.name())
         // Only a list of functions says what each takes and gives.
         .Array(.Array(.Function(_, _) | .Array(_, _), _), _) => .Some(ty.name())
         .Field(of) | .Array(of, _) => unsayable(of)
         .Function(result, params) => {
             for param in params.list {
-                if param.ty.is_made() { return .Some(param.ty.name()) }
+                if param.ty.is_made() || param.passing != .In { return .Some(ty.name()) }
                 if unsayable(param.ty) is .Some(word) { return .Some(word) }
             }
             unsayable(result)
@@ -418,7 +420,9 @@ priv fn Resolver.outside(mut r: Resolver, e: quakec.Expr) -> Option<Term> {
 
 /// The slot of a function's parameter, with its default if it has one.
 priv fn Resolver.parameter(mut r: Resolver, param: quakec.Param, at: Spot) -> SlotId {
-    let slot = r.program.add_slot(Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at })
+    let slot = r.program.add_slot(
+        Slot { name: param.name.clone(), ty: param.ty.clone(), home: .Param, at, passing: param.passing }
+    )
     if param.default is .Some(usual) {
         let e = usual.view()
         let value = r.outside(e) ?? match r.scope.fixed(e, { _ => true }) {
@@ -478,6 +482,10 @@ priv fn Resolver.function(mut r: Resolver, declarator: quakec.Declarator, result
     if declarator.value is .Some(.Body(_)) {
         for param in params.list {
             r.refuse_type(declarator.id, "a parameter", param.ty)
+            // Nothing follows where such a function goes from there.
+            if param.passing != .In && param.ty is .Function(_, _) {
+                r.refuse(declarator.id, "an `__out` or `__inout` that's a function")
+            }
         }
         r.refuse_type(declarator.id, "a result", result)
         if params.count is .Some(_) || declarator.value is .Some(.Body(body)) && body.uses_rest {
@@ -518,18 +526,25 @@ priv fn Resolver.declare(
     index
 }
 
+/// Whether a function gives back a struct. In QuakeC none can, so that's the first parameter, which goes `__out`.
+priv fn gives_struct(result: quakec.Type, params: [quakec.Param]) -> bool {
+    result is .Void && !params.is_empty() && params[0].passing == .Out && params[0].ty is .Struct(_, _)
+}
+
 /// Adds a function that has no body yet, with slots for what it takes and gives.
 fn Resolver.new_function(
     mut r: Resolver, name: str, at: Spot, result: quakec.Type, params: [quakec.Param]
 ) -> FunctionId {
+    let (first, gives, passing): (u64, quakec.Type, quakec.Passing) =
+        if gives_struct(result, params) { (1, params[0].ty.clone(), .Out) } else { (0, result.clone(), .In) }
     let function = Function {
         name: name.clone(),
         at,
-        params: [r.parameter(param, at) for param in params],
-        result: if result is .Void {
+        params: [r.parameter(param, at) for param in params[first..]],
+        result: if gives is .Void {
             .None
         } else {
-            .Some(r.program.add_slot(Slot { name: "result", ty: result.clone(), home: .Result, at }))
+            .Some(r.program.add_slot(Slot { name: "result", ty: gives, home: .Result, at, passing }))
         },
         me: r.program.add_slot(Slot { name: "me", ty: .Entity, home: .Param, at }),
         other: r.program.add_slot(Slot { name: "other", ty: .Entity, home: .Param, at }),
@@ -545,13 +560,24 @@ fn Resolver.define(mut r: Resolver, index: FunctionId, params: quakec.Params, bo
     r.locals = Map.new()
     r.unrolled = 0
     let named: u64 = 0
+    // The variable for a result that QuakeC has as the first parameter.
+    let given: Option<Term> = .None
+    let first: u64 = if r.program.gives_out(index) { 1 } else { 0 }
     for i in 0..params.list.len() {
         if params.list[i].ty is .Field(_) {
             r.bind(params.list[i].name, fields[named])
             named += 1
             continue
         }
-        let slot = r.program.functions[index].params[i - named]
+        if i - named < first {
+            let quakec.Param { name, ty, .. } = params.list[i].clone()
+            let at = r.program.functions[index].at
+            let slot = r.program.add_slot(Slot { name: name.clone(), ty: ty.clone(), home: .Local, at })
+            r.bind(name, slot)
+            given = .Some(Term { at: 0, ty, kind: .Read(slot) })
+            continue
+        }
+        let slot = r.program.functions[index].params[i - named - first]
         r.program.slots[slot].name = params.list[i].name.clone()
         r.bind(params.list[i].name, slot)
     }
@@ -562,7 +588,55 @@ fn Resolver.define(mut r: Resolver, index: FunctionId, params: quakec.Params, bo
         r.program.functions[index].state = .Some(State { frame, next })
     }
     let steps = r.steps(body.statements)
+    if given is .Some(result) { steps = r.program.giving_back(steps, result, true) }
     r.program.functions[index].steps = steps
+}
+
+/// Whether QuakeC has a function's result as its first parameter.
+fn Program.gives_out(p: Program, index: FunctionId) -> bool {
+    p.functions[index].result is .Some(result) && p.slots[result].passing == .Out
+}
+
+/// Some statements that leave a function's result in a variable, with a `return` of that wherever they end. `is_end`
+/// says whether the function ends with them.
+priv fn Program.giving_back(mut p: Program, steps: [Step], result: Term, is_end: bool) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for i in 0..steps.len() {
+        if steps[i].kind is .Return(_) {
+            p.give_back(mut out, result)
+            continue
+        }
+        let is_last = is_end && i + 1 == steps.len() && leaves_result(steps[i], result)
+        out.push(steps[i].with_blocks { block => p.giving_back(block, result, is_last) })
+    }
+    if is_end && !always_returns(out) { p.give_back(mut out, result) }
+    out
+}
+
+/// Adds a `return` of a variable, or of what the last statement puts there.
+priv fn Program.give_back(mut p: Program, mut steps: Vec<Step>, result: Term) {
+    if !steps.is_empty() && steps[steps.len() - 1].kind is .Do(term) && term.kind is .Assign(target, value)
+        && target.is_same(result)
+    {
+        steps[steps.len() - 1].kind = .Return(.Some(value.clone()))
+    } else {
+        steps.push(p.new_step(.None, .Return(.Some(result.clone()))))
+    }
+}
+
+/// Whether every way through an `if` ends by giving a variable a value, or by leaving the function.
+priv fn leaves_result(step: Step, result: Term) -> bool {
+    let .If(_, then, otherwise) = step.kind else { return false }
+    [then[..], otherwise[..]].all { way =>
+        if way.is_empty() { return false }
+        let last = way[way.len() - 1]
+        match last.kind {
+            .Do(term) => term.kind is .Assign(target, _) && target.is_same(result)
+            .Return(_) => true
+            .If(_, _, _) => leaves_result(last, result)
+            .While(_, _) | .Break | .Continue => false
+        }
+    }
 }
 
 fn Resolver.bind(mut r: Resolver, name: str, slot: SlotId) { r.locals.insert(name.clone(), slot) }

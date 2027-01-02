@@ -128,7 +128,7 @@ priv fn nothing_of(at: u64, ty: quakec.Type) -> Term { Term { at, ty: ty.clone()
 priv fn Resolver.sides(mut r: Resolver, left: quakec.Expr, right: quakec.Expr) -> (Term, Term) {
     let a = r.term(left)
     let start = r.before.len()
-    let b = r.term(right)
+    let b = r.apart_from([a.clone()], r.term(right))
     // QuakeC only looks at a variable once it has both sides.
     a = if a.gives_variable() { r.done(a, start) } else { r.kept(a, start) }
     (a, b)
@@ -144,7 +144,105 @@ priv fn Resolver.call(mut r: Resolver, at: u64, callee: quakec.Expr, arguments: 
         (.Void, [])
     }
     let known: Option<FunctionId> = if of.kind is .Function(index) { .Some(index) } else { .None }
+    if known is .Some(index) && (r.program.gives_out(index) || params.any { param => param.passing != .In }) {
+        return r.changing_call(at, of, index, params, arguments)
+    }
+    if (params.any { param => param.passing != .In }) {
+        return r.untranslated(at, "an `__out` or `__inout` of a function that the call doesn't name")
+    }
     Term { at, ty, kind: .Call(Call { callee: of, arguments: r.arguments(at, known, params, arguments) }) }
+}
+
+/// A call that changes some of what it's given. Blood only lends a local to be changed, so anything else goes into one,
+/// and back when the call is over. A result that QuakeC has as a parameter is assigned to what's given for that.
+priv fn Resolver.changing_call(
+    mut r: Resolver, at: u64, callee: Term, index: FunctionId, params: [quakec.Param], given: [quakec.Expr]
+) -> Term {
+    let ty: quakec.Type = .Void
+    let first: u64 = if r.program.gives_out(index) { 1 } else { 0 }
+    for i in 0..given.len() {
+        let is_changed = i < first || i - first < params.len() && params[i - first].passing != .In
+        if is_changed && (given[i].any { e => takes_steps(e) || e.kind is .Call(_, _) }) {
+            return r.untranslated(
+                given[i].id,
+                "an `__out` or `__inout` in a place that a call or an assignment finds: put that in a variable first",
+            )
+        }
+    }
+    let target: Option<Term> = if first == 1 { .Some(r.fixed_place(given[0])) } else { .None }
+    if r.program.functions[index].result is .Some(result) { ty = r.program.slots[result].ty.clone() }
+    let start = r.before.len()
+    let made = r.program.slots.len()
+    let values = r.arguments(at, .Some(index), params, given[first..])
+    let back: Vec<(Term, Term)> = []
+    for i in 0..std.num.min(values.len(), params.len()) {
+        if params[i].passing == .In || i + first >= given.len() { continue }
+        let place = r.fixed_place(given[i + first])
+        if params[i].passing == .InOut && r.can_lend(place, values, i, start) {
+            values[i] = place.with_kind(.Mut(place.clone()))
+            continue
+        }
+        // What's next to it is worked out in turn, as it may change what's in the place.
+        if back.is_empty() && values.any(Term.may_act) {
+            values = [
+                if value.kind is .Mut(_) || r.program.passes_last(value) { value.clone() } else { r.hold(value) }
+                for value in values
+            ]
+        }
+        let own = values[i].clone()
+        let is_held = own.kind is .Read(slot) && slot.index() >= made
+        if params[i].passing == .Out || !is_held {
+            own = r.variable_for(place)
+            r.first(assignment(
+                at, own, if params[i].passing == .Out { nothing_of(at, place.ty) } else { values[i].clone() }
+            ))
+        }
+        values[i] = own.with_kind(.Mut(own.clone()))
+        back.push((place, own))
+    }
+    let call = Term { at, ty: ty.clone(), kind: .Call(Call { callee: callee.clone(), arguments: values }) }
+    let done = if target is .Some(to) { assignment(at, to, call) } else { call }
+    if back.is_empty() { return done }
+    let puts = [assignment(at, place, own) for (place, own) in back]
+    // With nothing to give, the last thing that it does stands for the call.
+    let last = if ty is .Void || target is .Some(_) {
+        r.first(done)
+        puts.pop() ?? call
+    } else {
+        r.hold(done)
+    }
+    for put in puts {
+        r.first(put.clone())
+    }
+    last
+}
+
+/// A place that a call changes. Whose field it is, or which element, stays the same whatever the call does.
+priv fn Resolver.fixed_place(mut r: Resolver, e: quakec.Expr) -> Term { r.fixed_part(r.term(e)) }
+
+priv fn Resolver.fixed_part(mut r: Resolver, place: Term) -> Term {
+    match place.kind {
+        .Part(whole, axis) => place.with_kind(.Part(r.fixed_part(whole), axis))
+        .Inner(whole, slot) => place.with_kind(.Inner(r.fixed_part(whole), slot))
+        .Member(object, slot) if !(object.kind is .World) => place.with_kind(.Member(r.hold(object), slot))
+        .Index(whole, index) if !(index.kind is .Number(_)) => place.with_kind(.Index(whole.clone(), r.hold(index)))
+        _ => place.clone()
+    }
+}
+
+/// Whether a call can be lent a place as it is: it's a local, and nothing else that the call is given changes that, or
+/// needs it whole. `start` is where the steps for its arguments start.
+priv fn Resolver.can_lend(r: Resolver, place: Term, values: [Term], at: u64, start: u64) -> bool {
+    let .Some(slot) = place.whole() else { return false }
+    if r.program.is_shared(slot) || changes_of(r.before[start..]).slots.contains(slot) { return false }
+    for i in 0..values.len() {
+        let is_taken = i != at && values[i].any { inner =>
+            inner.kind is .Assign(to, _) | .Mut(to) && to.whole() == .Some(slot)
+                || inner.kind == .Read(slot) && has_text(inner.ty)
+        }
+        if is_taken { return false }
+    }
+    true
 }
 
 /// What a call passes, with the defaults of the parameters that it leaves out.
@@ -153,7 +251,6 @@ fn Resolver.arguments(
 ) -> Vec<Term> {
     let values = r.terms(given, .Arguments)
     for i in 0..std.num.min(values.len(), params.len()) {
-        if params[i].passing != .In { r.refuse(at, "a parameter that a call gets back") }
         values[i] = values[i].fitted(params[i].ty)
     }
     for i in values.len()..params.len() {
@@ -193,7 +290,7 @@ fn Resolver.terms(mut r: Resolver, list: [quakec.Expr], together: Together) -> V
     let values: Vec<Term> = []
     for e in list {
         let start = r.before.len()
-        let value = r.term(e)
+        let value = r.apart_from(values, r.term(e))
         // Each goes to `start`, so the first of them has to go there last.
         for back in 0..values.len() {
             let i = values.len() - 1 - back
@@ -206,6 +303,14 @@ fn Resolver.terms(mut r: Resolver, list: [quakec.Expr], together: Together) -> V
         values.push(value)
     }
     values
+}
+
+/// A value that comes after some others, in a variable if a call in it changes what they look at.
+priv fn Resolver.apart_from(mut r: Resolver, others: [Term], value: Term) -> Term {
+    let is_apart = !value.any { inner =>
+        inner.kind is .Mut(place) && place.whole() is .Some(slot) && others.any { other => other.mentions(slot) }
+    }
+    if is_apart { value.clone() } else { r.hold(value) }
 }
 
 /// The expressions in a list, each with the name and the type of the part that it's for.
@@ -258,14 +363,20 @@ priv fn whole_of(id: u64, ty: quakec.Type, move parts: Vec<Term>) -> Term {
 /// `&&` or `||`, which look at both sides unless the dialect says to skip.
 priv fn Resolver.logic(mut r: Resolver, at: u64, op: quakec.Op, left: quakec.Expr, right: quakec.Expr) -> Term {
     let whole = r.dialect.vectorlogic
-    if !r.dialect.lo || !right.any(takes_steps) {
+    if !r.dialect.lo {
         let (a, b) = r.sides(left, right)
         return Term { at, ty: .Float, kind: .Binary(op, r.truth(a, whole), r.truth(b, whole)) }
     }
     let first = r.truth(r.term(left), whole)
-    let answer = r.hold(nothing_of(at, .Float))
     let steps = std.mem.take(mut r.before)
     let last = r.truth(r.term(right), whole)
+    if r.before.is_empty() && !right.any(takes_steps) {
+        r.before = steps
+        return Term { at, ty: .Float, kind: .Binary(op, first, last) }
+    }
+    let after = std.mem.replace(mut r.before, steps)
+    let answer = r.hold(nothing_of(at, .Float))
+    steps = std.mem.replace(mut r.before, after)
     let yes = r.program.new_step(.None, .Do(assignment(at, answer, one(at))))
     let rest: Vec<Step> = []
     r.add(mut rest, .None, .If(last, [yes.clone()], []))
@@ -493,7 +604,7 @@ priv fn Resolver.read(r: Resolver, at: u64, slot: SlotId) -> Term {
 fn Program.function_type(p: Program, index: FunctionId) -> quakec.Type {
     let result: quakec.Type = if p.functions[index].result is .Some(slot) { p.slots[slot].ty.clone() } else { .Void }
     let list = [
-        quakec.Param { ty: p.slots[slot].ty.clone(), name: p.slots[slot].name.clone() }
+        quakec.Param { ty: p.slots[slot].ty.clone(), name: p.slots[slot].name.clone(), passing: p.slots[slot].passing }
         for slot in p.functions[index].params
     ]
     .Function(result, quakec.Params { list })
