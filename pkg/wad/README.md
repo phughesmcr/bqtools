@@ -11,7 +11,7 @@ wad.textures_to_bytes(textures)                 // the bytes of a new WAD
 wad.Wal.from_bytes(file)                        // a `wad.Wal`: its size, its pictures, and what a side with it is like
 
 let painting = wad.Painting { width, height, pixels }       // any picture: red, green, blue and how solid, for each pixel
-let lump = painting.to_texture("brick", palette, .Dull)     // a texture in a game's colours, and its smaller sizes
+let lump = painting.to_texture("brick", palette, .Dull)     // a texture in the colours of a `miptex.Palette`, and its smaller sizes
 let own = painting.to_own_colours("brick")                  // the same for Half-Life, with colours of its own
 let face = painting.to_picture("face1", palette)            // or a picture for its screen
 wad.lumps_to_bytes([lump, face])                            // the bytes of a WAD of these
