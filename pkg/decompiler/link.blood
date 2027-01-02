@@ -12,6 +12,10 @@ priv struct Site {
     is_open: bool = false
 }
 
+/// A value's place in `Links.made`.
+@derive(Copy, Eq, Ord, Hash, std.arena.Ordinal)
+priv struct MadeId { priv raw: u32 }
+
 /// A value that a statement puts where no variable is known to be.
 @derive(Copy)
 priv struct Made {
@@ -21,41 +25,52 @@ priv struct Made {
     width: u64
     /// How many times it's read.
     reads: u64 = 0
-    /// Another one that's in the same variable.
-    with: u64
+    /// Another one that's in the same variable, or none for the one that stands for all of them.
+    with: Option<MadeId> = .None
     /// Whether it has to be in a variable, as more than an expression uses it.
     is_kept: bool = false
     /// Whether something reads it as a vector, or a part of it that isn't the first.
     is_vector: bool = false
     /// Whether something reads its first word alone.
     is_single: bool = false
+    /// Whether it's what a call returns.
+    is_returned: bool = false
     /// Whether a call takes it from where the statement put it.
     is_passed: bool = false
+}
+
+/// How one statement hangs together with others.
+@derive(Copy)
+priv struct Link {
+    /// What its operands read. None is a variable, a constant or nothing.
+    sources: [Option<MadeId>; 3] = [.None, .None, .None]
+    /// What it makes, if that has no variable.
+    result: Option<MadeId> = .None
+    /// The last statement that can use what it works out, if that isn't any.
+    reach: Option<u64> = .None
 }
 
 /// A function's stretches, and where each value in them comes from.
 struct Links {
     function: u64
+    /// Its statements.
+    code: Span = Span { first: 0, end: 0 }
     /// Statements that run one after another. A jump can only go to the first.
     stretches: Vec<Span> = []
-    made: Vec<Made> = []
-    /// What the operands of each statement read, counted from the function's first. None is a variable, a constant or
-    /// nothing.
-    sources: Vec<[Option<u64>; 3]> = []
-    /// What each statement makes, if that has no variable.
-    results: Vec<Option<u64>> = []
+    made: std.arena.Arena<MadeId, Made> = std.arena.Arena.new()
+    /// One for each of its statements.
+    links: Vec<Link> = []
     /// The globals that aren't its own and are read before it writes them.
     exposed: Vec<u64> = []
-    /// Which statements call a function.
-    is_call: Vec<bool> = []
     skips: Skips = Skips {}
-    /// The last statement that can use what each one works out.
-    reach: Vec<u64> = []
     /// The jumps among `skips` that do more than leave out a right side.
     refused: Set<u64> = Set.new()
-    /// Whether a jump leads back to its first statement.
+    /// Whether a jump leads back to its first statement. It's only found out if a value comes from another stretch.
     is_repeated: bool = false
 }
+
+/// The link of the statement at `at`.
+fn Links.of(links: Links, at: u64) -> view Link { links.links[at - links.code.first] }
 
 /// What a statement reads, by operand. The parameters of a call aren't in it.
 priv fn sources(s: progs.Statement) -> [Option<Site>; 3] {
@@ -102,6 +117,9 @@ priv struct Ways {
     goes_on: bool
 }
 
+/// Whether a stretch has to end with the statement.
+fn Ways.end_stretch(ways: Ways) -> bool { !ways.jumps.is_empty() || !ways.goes_on }
+
 priv fn ways(p: progs.Program, last: u64) -> Ways {
     let s = p.statements()[last]
     match s.op {
@@ -115,113 +133,147 @@ priv fn ways(p: progs.Program, last: u64) -> Ways {
 
 fn Links.new(p: progs.Program, l: Layout, f: u64, move skips: Skips) -> (Own, Links) {
     let own = Own.new(p, l, f)
-    if p.functions()[f].body is .Code(first) {
-        own.find_reused(p, first, l.functions[f].end)
-        own.find_joined(p, f, first, l.functions[f].end)
+    let .Code(first) = p.functions()[f].body else { return (own, Links { function: f }) }
+    let code = Span { first, end: l.functions[f].end }
+    own.find_reused(p, code)
+    own.find_joined(p, f, code)
+    let uses = Uses.new(p, l, own, code)
+    own.find_partly_written(uses)
+    let links = [Link { reach } for reach in skips.reach(code)]
+    let linker = Linker {
+        p, own, uses, links: Links { function: f, code, stretches: stretches_of(p, code, skips), links, skips }
     }
-    let links = Links.with(p, l, f, mut own, skips)
+    let outs = [linker.link_stretch(i) for i in 0..linker.links.stretches.len()]
+    linker.follow(outs)
+    let Linker { links, .. } = linker
     (own, links)
 }
 
-priv fn Links.with(p: progs.Program, l: Layout, f: u64, mut own: Own, move skips: Skips) -> Links {
-    let .Code(first) = p.functions()[f].body else { return Links { function: f } }
-    let end = l.functions[f].end
-    let statements = p.statements()
-    let starts = Vec.filled(end - first, false)
+/// Finds the statements that run one after another.
+priv fn stretches_of(p: progs.Program, code: Span, skips: Skips) -> Vec<Span> {
+    let starts = Vec.filled(code.end - code.first, false)
     starts[0] = true
-    let is_repeated = false
-    for at in first..end {
+    for at in code.first..code.end {
         if skips.ends.contains(at) { continue }
         let ways = ways(p, at)
         for to in ways.jumps {
-            if to == first { is_repeated = true }
-            if to >= first && to < end { starts[to - first] = true }
+            if code.has(to) { starts[to - code.first] = true }
         }
-        if (!ways.jumps.is_empty() || !ways.goes_on) && at + 1 < end { starts[at + 1 - first] = true }
+        if ways.end_stretch() && at + 1 < code.end { starts[at + 1 - code.first] = true }
     }
-    let links = Links {
-        function: f,
-        sources: Vec.filled(end - first, [.None, .None, .None]),
-        results: Vec.filled(end - first, .None),
-        is_call: [s.op is .Call | .CallH for s in statements[first..end]],
-        reach: skips.reach(first, end),
-        skips,
-        is_repeated,
+    let stretches: Vec<Span> = []
+    for at in code.first..code.end {
+        if starts[at - code.first] { stretches.push(Span { first: at, end: at }) }
+        let last = stretches.len() - 1
+        stretches[last].end = at + 1
     }
-    for at in first..end {
-        if starts[at - first] { links.stretches.push(Span { first: at, end: at }) }
-        let last = links.stretches.len() - 1
-        links.stretches[last].end = at + 1
-    }
-    let uses = Uses.new(p, l, own, first, end)
-    own.find_partly_written(uses)
-    // What's in each word at the end of each stretch.
-    let outs: Vec<Map<u64, u64>> = []
-    let open: Vec<(u64, u64, Site)> = []
-    for i in 0..links.stretches.len() {
-        let here: Map<u64, u64> = Map.new()
-        let before: Option<u64> = .None
-        // What the left side of each `&&` and `||` is, by where its end is.
-        let left: Map<u64, Option<u64>> = Map.new()
-        for at in links.stretches[i].first..links.stretches[i].end {
-            let s = statements[at]
-            let sites = sources(s)
-            if links.skips.ends.lookup(at) is .Some(end) {
-                left.insert(end, here.lookup(s.a.to_u64()))
-                continue
-            }
-            if left.lookup(at) is .Some(made) && made != here.lookup(s.a.to_u64()) { links.refuse(at) }
-            for k in 0..3 {
-                let .Some(read) = sites[k] else { continue }
-                let site = links.measured(p, own, uses, here, at, k, links.stretches[i].end, read)
-                if site.width == 0 || !own.is_temporary(site.at) { continue }
-                // What a call was passed is gone after it, and one that other code passes isn't followed.
-                if is_parameter(site.at) && here.lookup(site.at) is .None { continue }
-                if site.is_open && links.in_parts(uses, here, site.at) {
-                    open.push((at, k, Site { at: site.at, width: 3 }))
-                } else if links.direct(here, site) is .Some(made) {
-                    links.made[made].reads += 1
-                    links.check_reach(made, at)
-                    if !site.is_open && site.width == 1 { links.made[made].is_single = true }
-                } else {
-                    open.push((at, k, site))
-                }
-                // For one that's open, that's any value there: it's still to be joined with others.
-                links.sources[at - first][k] = here.lookup(site.at)
-            }
-            // id's compiler takes both sides of `f() - g()` from where the second call left its result.
-            if l.maker is .Qcc && reads_result(sites[0]) && reads_result(sites[1]) && before is .Some(earlier)
-            {
-                if links.sources[at - first][0] is .Some(made) && links.sources[at - first][1] == .Some(made)
-                    && links.made[made].reads == 2 && links.made[earlier].reads == 0
-                {
-                    links.made[made].reads = 1
-                    links.made[earlier].reads = 1
-                    links.sources[at - first][0] = .Some(earlier)
-                }
-            }
-            if s.op is .Call | .CallH && own.reads_passed {
-                for i in 0..s.code.argument_count() {
-                    if here.lookup(progs.parm(i)) is .Some(made) { links.made[made].is_passed = true }
-                }
-                for word in progs.PARMS..progs.RESERVED {
-                    let _ = here.remove(word)
-                }
-            }
-            let .Some(site) = target(s) else { continue }
-            if !own.is_temporary(site.at) { continue }
-            let made = links.made.len()
-            links.made.push(Made { by: .Some(at), at: site.at, width: site.width, with: made })
-            links.results[at - first] = .Some(made)
-            if site.at == progs.RETURN { before = here.lookup(progs.RETURN) }
-            for word in site.at..site.at + site.width {
-                here.insert(word, made)
-            }
+    stretches
+}
+
+/// What it takes to link the statements of a function.
+priv struct Linker {
+    p: view progs.Program
+    own: view Own
+    uses: Uses
+    links: Links
+    /// The value in each word, at this place in a stretch that ends at `end`.
+    here: Map<u64, MadeId> = Map.new()
+    end: u64 = 0
+    /// What the last call but one of the stretch returned.
+    earlier: Option<MadeId> = .None
+    open: Vec<Open> = []
+}
+
+/// Operand `k` of the statement at `at`, whose value isn't all in one place of the same stretch.
+@derive(Copy)
+priv struct Open {
+    at: u64
+    k: u64
+    site: Site
+}
+
+/// Links the statements of stretch `i`, as far as what they read is from there, and gives what's in each word at the
+/// end of it.
+priv fn Linker.link_stretch(mut c: Linker, i: u64) -> Map<u64, MadeId> {
+    let stretch = c.links.stretches[i]
+    c.end = stretch.end
+    c.earlier = .None
+    // What the left side of each `&&` and `||` is, by where its end is.
+    let left: Map<u64, Option<MadeId>> = Map.new()
+    for at in stretch.first..stretch.end {
+        let first = c.p.statements()[at].a.to_u64()
+        if c.links.skips.ends.lookup(at) is .Some(end) {
+            left.insert(end, c.here.lookup(first))
+            continue
         }
-        outs.push(here)
+        if left.lookup(at) is .Some(made) && made != c.here.lookup(first) { c.links.refuse(at) }
+        c.link(at)
     }
-    links.follow(p, own, uses, open, outs)
-    links
+    std.mem.take(mut c.here)
+}
+
+priv fn Linker.link(mut c: Linker, at: u64) {
+    let s = c.p.statements()[at]
+    let sites = sources(s)
+    for k in 0..3 {
+        if sites[k] is .Some(site) { c.link_operand(at, k, site) }
+    }
+    if c.own.l.maker is .Qcc && reads_result(sites[0]) && reads_result(sites[1]) { c.take_two_results(at) }
+    if s.op is .Call | .CallH && c.own.reads_passed { c.pass_arguments(s.code.argument_count()) }
+    let .Some(site) = target(s) else { return }
+    if !c.own.is_temporary(site.at) { return }
+    if site.at == progs.RETURN { c.earlier = c.here.lookup(progs.RETURN) }
+    let made = c.links.made.alloc(Made {
+        by: .Some(at), at: site.at, width: site.width, is_returned: s.op is .Call | .CallH
+    })
+    c.links.links[at - c.links.code.first].result = .Some(made)
+    for word in site.at..site.at + site.width {
+        c.here.insert(word, made)
+    }
+}
+
+priv fn Linker.link_operand(mut c: Linker, at: u64, k: u64, read: Site) {
+    let site = c.measured(at, k, read)
+    if site.width == 0 || !c.own.is_temporary(site.at) { return }
+    let there = c.here.lookup(site.at)
+    // What a call was passed is gone after it, and one that other code passes isn't followed.
+    if is_parameter(site.at) && there is .None { return }
+    if site.is_open && c.in_parts(site.at) {
+        c.open.push(Open { at, k, site: Site { at: site.at, width: 3 } })
+    } else if c.direct(site) is .Some(made) {
+        c.links.made.update_at(made) { mut value =>
+            value.reads += 1
+            value.is_single = value.is_single || !site.is_open && site.width == 1
+        }
+        c.links.check_reach(made, at)
+    } else {
+        c.open.push(Open { at, k, site })
+    }
+    // For one that's open, that's any value there: it's still to be joined with others.
+    c.links.links[at - c.links.code.first].sources[k] = there
+}
+
+/// id's compiler takes both sides of `f() - g()` from where the second call left its result.
+priv fn Linker.take_two_results(mut c: Linker, at: u64) {
+    let .Some(earlier) = c.earlier else { return }
+    let sources = c.links.of(at).sources
+    let .Some(made) = sources[0] else { return }
+    if sources[1] != .Some(made) || c.links.made[made].reads != 2 || c.links.made[earlier].reads != 0 { return }
+    c.links.made.update_at(made) { mut value => value.reads = 1 }
+    c.links.made.update_at(earlier) { mut value => value.reads = 1 }
+    c.links.links[at - c.links.code.first].sources[0] = .Some(earlier)
+}
+
+/// Notes what a call with so many arguments takes. Nothing can read that after it.
+priv fn Linker.pass_arguments(mut c: Linker, count: u64) {
+    for i in 0..count {
+        if c.here.lookup(progs.parm(i)) is .Some(made) {
+            c.links.made.update_at(made) { mut value => value.is_passed = true }
+        }
+    }
+    for word in progs.PARMS..progs.RESERVED {
+        let _ = c.here.remove(word)
+    }
 }
 
 /// The `&&` or `||` at `end` isn't one that a jump goes to for its left side alone.
@@ -230,38 +282,30 @@ priv fn Links.refuse(mut links: Links, end: u64) {
 }
 
 /// Makes sure that a value is there whenever the statement at `at` reads it.
-priv fn Links.check_reach(mut links: Links, made: u64, at: u64) {
+priv fn Links.check_reach(mut links: Links, made: MadeId, at: u64) {
     let .Some(by) = links.made[made].by else { return }
-    let until = links.reach[by - links.stretches[0].first]
-    if until != std.u64.MAX && (at > until || at <= by) { links.refuse(until) }
+    if links.of(by).reach is .Some(until) && (at > until || at <= by) { links.refuse(until) }
 }
 
 /// Finds how much of an open site counts.
-priv fn Links.measured(
-    links: Links, p: progs.Program, own: Own, uses: Uses, here: Map<u64, u64>, at: u64, k: u64, end: u64, site: Site
-) -> Site {
+priv fn Linker.measured(c: Linker, at: u64, k: u64, site: Site) -> Site {
     if !site.is_open { return site }
-    if (
-        if p.statements()[at].op is .Return {
-            own.l.functions[links.function].returned
-        } else {
-            passed_width(p, own.l, at, k, end)
-        }
-    ) is .Some(width) {
-        return Site { at: site.at, width }
+    let taken = if c.p.statements()[at].op is .Return {
+        c.own.l.functions[c.links.function].returned
+    } else {
+        passed_width(c.p, c.own.l, at, k, c.end)
     }
+    if taken is .Some(width) { return Site { at: site.at, width } }
     // A parameter that's a vector counts whole, even if all that's known to read it takes its first number.
-    let wide = if own.is_vector(site.at) { Site { at: site.at, width: 3 } } else { uses.widened(site) }
-    if wide.width == 1 || links.in_parts(uses, here, site.at) { return wide }
+    let wide = if c.own.is_vector(site.at) { Site { at: site.at, width: 3 } } else { c.uses.widened(site) }
+    if wide.width == 1 || c.in_parts(site.at) { return wide }
     // A temporary that was part of a vector can be something else by now. It surely is if that's no number, and in a
     // program that has names for its locals: that has no other vectors here, and none of those changes in part.
-    if here.lookup(site.at) is .Some(made) && links.made[made].at == site.at && links.made[made].width == 1
-        && (own.l.names_locals || links.made[made].by is .Some(by) && gives_no_number(p.statements()[by]))
-    {
-        Site { at: site.at, width: 1 }
-    } else {
-        wide
-    }
+    let .Some(made) = c.here.lookup(site.at) else { return wide }
+    let Made { at: start, width, by, .. } = c.links.made[made]
+    let is_something_else = start == site.at && width == 1
+        && (c.own.l.names_locals || by is .Some(by) && gives_no_number(c.p.statements()[by]))
+    if is_something_else { Site { at: site.at, width: 1 } } else { wide }
 }
 
 /// How many words of what operand `k` passes the function takes, if it's known which one that is.
@@ -280,30 +324,27 @@ priv fn passed_width(p: progs.Program, l: Layout, at: u64, k: u64, end: u64) -> 
 }
 
 /// The value that has all that's wanted, if one of the same stretch does.
-priv fn Links.direct(links: Links, here: Map<u64, u64>, site: Site) -> Option<u64> {
-    let made = here.lookup(site.at)?
-    let value = links.made[made]
+priv fn Linker.direct(c: Linker, site: Site) -> Option<MadeId> {
+    let made = c.here.lookup(site.at)?
+    let value = c.links.made[made]
     if value.at != site.at || value.width < site.width { return .None }
     // Only what a call returns can be a number in the first of three words.
-    if value.width > site.width && !site.is_open
-        && !(value.by is .Some(at) && links.is_call[at - links.stretches[0].first])
-    {
-        return .None
-    }
+    if value.width > site.width && !site.is_open && !value.is_returned { return .None }
     let width = if site.is_open { value.width } else { site.width }
     for word in site.at..site.at + width {
-        if here.lookup(word) != .Some(made) { return .None }
+        if c.here.lookup(word) != .Some(made) { return .None }
     }
     .Some(made)
 }
 
 /// Whether three values were put there one by one for a vector: nothing else reads what's in its other two words, alone
 /// or as the start of another vector.
-priv fn Links.in_parts(links: Links, uses: Uses, here: Map<u64, u64>, at: u64) -> bool {
-    if uses.wide.contains(at + 1) || uses.wide.contains(at + 2) { return false }
-    for i in 0..3 {
-        let .Some(made) = here.lookup(at + i) else { return false }
-        if links.made[made].at != at + i || links.made[made].width != 1 || links.made[made].reads > 0 { return false }
+priv fn Linker.in_parts(c: Linker, at: u64) -> bool {
+    if c.uses.wide.contains(at + 1) || c.uses.wide.contains(at + 2) { return false }
+    for word in at..at + 3 {
+        let .Some(made) = c.here.lookup(word) else { return false }
+        let value = c.links.made[made]
+        if value.at != word || value.width != 1 || value.reads > 0 { return false }
     }
     true
 }
@@ -313,81 +354,91 @@ priv struct Paths {
     /// Those that lead to each stretch.
     before: Vec<Vec<u64>>
     /// What's in each word at the end of each.
-    outs: Vec<Map<u64, u64>>
+    outs: Vec<Map<u64, MadeId>>
     /// Those that the function ends with. Its own words still have what's in them then the next time it's called.
     last: Vec<u64>
-    /// What can be in a word when a stretch starts, by the stretch and the word, as far as that's known and short. So a
-    /// long row of jumps that read the same word needs one step back for each, and not all of them.
-    known: Map<(u64, u64), Vec<u64>> = Map.new()
+    /// What's in a word when the function starts, for those that something reads.
+    entries: Map<u64, MadeId> = Map.new()
+    /// What can be in a word when a stretch starts, as far as that's known and short. So a long row of jumps that read
+    /// the same word needs one step back for each, and not all of them.
+    known: Map<WordAtStart, Vec<MadeId>> = Map.new()
+}
+
+@derive(Copy, Eq, Hash)
+priv struct WordAtStart {
+    stretch: u64
+    word: u64
 }
 
 /// How many values one of those may have. More would take a lot of room in a function that writes a word everywhere.
 priv const MAX_KNOWN: u64 = 16
 
-/// Finds where the rest come from, in the stretches before theirs, and puts together those that have to be in one
-/// variable.
-priv fn Links.follow(
-    mut links: Links, p: progs.Program, own: Own, uses: Uses, open: [(u64, u64, Site)], move outs: Vec<Map<u64, u64>>
-) {
-    if open.is_empty() { return }
-    let first = links.stretches[0].first
-    let before: Vec<Vec<u64>> = [[] for _ in links.stretches]
-    let last: Vec<u64> = []
+priv fn Paths.new(p: progs.Program, links: Links, move outs: Vec<Map<u64, MadeId>>) -> Paths {
+    let paths = Paths { before: [[] for _ in links.stretches], outs, last: [] }
     for i in 0..links.stretches.len() {
         let ways = ways(p, links.stretches[i].end - 1)
         for to in ways.jumps {
-            if links.stretch_at(to) is .Some(j) { before[j].push(i) }
+            if links.stretch_at(to) is .Some(j) { paths.before[j].push(i) }
         }
-        if ways.goes_on && i + 1 < links.stretches.len() { before[i + 1].push(i) }
-        if !ways.goes_on && ways.jumps.is_empty() { last.push(i) }
+        if ways.goes_on && i + 1 < links.stretches.len() { paths.before[i + 1].push(i) }
+        if !ways.goes_on && ways.jumps.is_empty() { paths.last.push(i) }
     }
-    let paths = Paths { before, outs, last }
-    let entries: Map<u64, u64> = Map.new()
-    for (at, k, site) in open {
-        let i = std.slice.partition_point(links.stretches) { stretch => stretch.first <= at } - 1
-        let all: Vec<u64> = []
-        // A vector's other words count only if the value there has them.
-        let width = site.width
-        let word = site.at
-        while word < site.at + width {
-            let here = links.last_before(i, at, word)
-            if here is .Some(made) {
-                all.push(made)
-            } else {
-                links.reach(mut paths, own, i, word, mut entries, mut all)
-            }
-            if site.is_open && word == site.at {
-                for made in all {
-                    if links.made[made].at == word { width = std.num.max(width, links.made[made].width) }
-                }
-            }
-            word += 1
-        }
-        if all.is_empty() { continue }
-        if site.is_open && width == 1 && uses.is_never_read(site.at + 1) && uses.is_never_read(site.at + 2) {
-            // What nothing reads was put there for the whole vector.
-            let rest: Vec<u64> = []
-            if links.find_all(paths, i, at, site.at + 1, mut rest)
-                && links.find_all(paths, i, at, site.at + 2, mut rest)
-            {
-                all.append_cloned(rest)
-            }
-        }
-        for made in all {
-            links.check_reach(made, at)
-            links.join(all[0], made)
-        }
-        if !site.is_open && width == 3 || (all.any { made => links.made[made].at != site.at }) {
-            links.made[links.variable(all[0])].is_vector = true
-        } else if !site.is_open {
-            links.made[links.variable(all[0])].is_single = true
-        }
-        links.sources[at - first][k] = .Some(all[0])
+    paths
+}
+
+/// Finds where the rest come from, in the stretches before theirs, and puts together those that have to be in one
+/// variable.
+priv fn Linker.follow(mut c: Linker, move outs: Vec<Map<u64, MadeId>>) {
+    if c.open.is_empty() { return }
+    let paths = Paths.new(c.p, c.links, outs)
+    c.links.is_repeated = !paths.before[0].is_empty()
+    for open in std.mem.take(mut c.open) {
+        c.close(mut paths, open)
     }
 }
 
+priv fn Linker.close(mut c: Linker, mut paths: Paths, open: Open) {
+    let Open { at, k, site } = open
+    let i = std.slice.partition_point(c.links.stretches) { stretch => stretch.first <= at } - 1
+    let all: Vec<MadeId> = []
+    // A vector's other words count only if the value there has them.
+    let width = site.width
+    let word = site.at
+    while word < site.at + width {
+        if c.links.last_before(i, at, word) is .Some(made) {
+            all.push(made)
+        } else {
+            c.reach(mut paths, i, word, mut all)
+        }
+        if site.is_open && word == site.at {
+            for made in all {
+                let value = c.links.made[made]
+                if value.at == word { width = std.num.max(width, value.width) }
+            }
+        }
+        word += 1
+    }
+    if all.is_empty() { return }
+    if site.is_open && width == 1 && c.uses.is_never_read(site.at + 1) && c.uses.is_never_read(site.at + 2) {
+        // What nothing reads was put there for the whole vector.
+        let rest: Vec<MadeId> = []
+        let has_both = c.links.find_all(paths, i, at, site.at + 1, mut rest)
+            && c.links.find_all(paths, i, at, site.at + 2, mut rest)
+        if has_both { all.append_copy(rest) }
+    }
+    for made in all {
+        c.links.check_reach(made, at)
+        c.links.join(all[0], made)
+    }
+    let is_vector = !site.is_open && width == 3 || (all.any { made => c.links.made[made].at != site.at })
+    c.links.made.update_at(c.links.variable(all[0])) { mut value =>
+        if is_vector { value.is_vector = true } else if !site.is_open { value.is_single = true }
+    }
+    c.links.links[at - c.links.code.first].sources[k] = .Some(all[0])
+}
+
 /// Adds all that can be in a word before the statement at `at`, and says whether each path to it puts something there.
-priv fn Links.find_all(links: Links, paths: Paths, i: u64, at: u64, word: u64, mut all: Vec<u64>) -> bool {
+priv fn Links.find_all(links: Links, paths: Paths, i: u64, at: u64, word: u64, mut all: Vec<MadeId>) -> bool {
     if links.last_before(i, at, word) is .Some(made) {
         all.push(made)
         return links.made[made].width == 1
@@ -411,87 +462,86 @@ priv fn Links.find_all(links: Links, paths: Paths, i: u64, at: u64, word: u64, m
 }
 
 /// What the stretch itself put in a word before the statement at `at`.
-priv fn Links.last_before(links: Links, i: u64, at: u64, word: u64) -> Option<u64> {
-    let first = links.stretches[0].first
+priv fn Links.last_before(links: Links, i: u64, at: u64, word: u64) -> Option<MadeId> {
     for back in 1..at - links.stretches[i].first + 1 {
-        if links.results[at - back - first] is .Some(made) {
-            let value = links.made[made]
-            if word >= value.at && word < value.at + value.width { return .Some(made) }
+        if links.of(at - back).result is .Some(made) {
+            let Made { at: start, width, .. } = links.made[made]
+            if word >= start && word < start + width { return .Some(made) }
         }
     }
     .None
 }
 
 /// Adds what can be in a word when stretch `i` starts.
-priv fn Links.reach(
-    mut links: Links, mut paths: Paths, own: Own, i: u64, word: u64, mut entries: Map<u64, u64>, mut all: Vec<u64>
-) {
+priv fn Linker.reach(mut c: Linker, mut paths: Paths, i: u64, word: u64, mut all: Vec<MadeId>) {
     let start = all.len()
     let seen: Set<u64> = Set.new()
     let queue: Vec<u64> = [i]
-    while queue.try_pop() is .Some(at) {
-        if !seen.insert(at) { continue }
-        if paths.known.get_view((at, word)) is .Some(found) {
-            all.append_cloned(found)
+    while queue.try_pop() is .Some(stretch) {
+        if !seen.insert(stretch) { continue }
+        if paths.known.get_view(WordAtStart { stretch, word }) is .Some(found) {
+            all.append_copy(found)
             continue
         }
-        let earlier = paths.before[at].clone()
-        if at == 0 || earlier.is_empty() {
-            if entries.lookup(word) is .Some(made) {
-                all.push(made)
-            } else {
-                let made = links.made.len()
-                links.made.push(Made { at: word, width: 1, with: made, is_kept: true })
-                entries.insert(word, made)
-                all.push(made)
-                if !own.has(word) && !links.exposed.contains(word) { links.exposed.push(word) }
-            }
-            if own.has(word) && !own.reused.contains(word) { earlier.append_cloned(paths.last) }
+        let earlier = paths.before[stretch].clone()
+        if stretch == 0 || earlier.is_empty() {
+            all.push(c.entry(mut paths, word))
+            if c.own.has(word) && !c.own.reused.contains(word) { earlier.append_copy(paths.last) }
         }
         for other in earlier {
             if paths.outs[other].lookup(word) is .Some(made) { all.push(made) } else { queue.push(other) }
         }
     }
-    paths.remember(i, word, all[start..])
+    paths.remember(WordAtStart { stretch: i, word }, all[start..])
 }
 
-/// Keeps what can be in a word when a stretch starts, if it's short.
-priv fn Paths.remember(mut paths: Paths, stretch: u64, word: u64, all: [u64]) {
-    let found: Vec<u64> = []
+/// What's in a word when the function starts.
+priv fn Linker.entry(mut c: Linker, mut paths: Paths, word: u64) -> MadeId {
+    if paths.entries.lookup(word) is .Some(made) { return made }
+    let made = c.links.made.alloc(Made { at: word, width: 1, is_kept: true })
+    paths.entries.insert(word, made)
+    if !c.own.has(word) { c.links.exposed.push(word) }
+    made
+}
+
+/// Keeps what can be there, if it's short.
+priv fn Paths.remember(mut paths: Paths, start: WordAtStart, all: [MadeId]) {
+    let found: Vec<MadeId> = []
     for made in all {
         if found.contains(made) { continue }
         if found.len() == MAX_KNOWN { return }
         found.push(made)
     }
-    paths.known.insert((stretch, word), found)
+    paths.known.insert(start, found)
 }
 
 /// The one that stands for all that are in the same variable.
-fn Links.variable(links: Links, made: u64) -> u64 {
+fn Links.variable(links: Links, made: MadeId) -> MadeId {
     let at = made
-    while links.made[at].with != at {
-        at = links.made[at].with
+    while links.made[at].with is .Some(other) {
+        at = other
     }
     at
 }
 
 /// Whether the statement at `at` returns or copies a value that was only ever a single word.
 fn Links.passes_one_word(links: Links, at: u64) -> bool {
-    let .Some(read) = links.sources[at - links.stretches[0].first][0] else { return false }
+    let .Some(read) = links.of(at).sources[0] else { return false }
     let root = links.variable(read)
-    if links.made[root].is_vector { return false }
-    for i in 0..links.made.len() {
-        if links.variable(i) == root && (links.made[i].width != 1 || links.made[i].by is .None) { return false }
+    !links.made[root].is_vector && links.made.ids().all { made =>
+        links.variable(made) != root || links.made[made].width == 1 && links.made[made].by is .Some(_)
     }
-    true
 }
 
-priv fn Links.join(mut links: Links, a: u64, b: u64) {
+priv fn Links.join(mut links: Links, a: MadeId, b: MadeId) {
     let (first, second) = (links.variable(a), links.variable(b))
-    links.made[second].with = first
-    links.made[first].is_vector = links.made[first].is_vector || links.made[second].is_vector
-    links.made[first].is_single = links.made[first].is_single || links.made[second].is_single
-    links.made[first].is_kept = true
+    let other = links.made[second]
+    links.made.update_at(first) { mut value =>
+        value.is_vector = value.is_vector || other.is_vector
+        value.is_single = value.is_single || other.is_single
+        value.is_kept = true
+    }
+    if first != second { links.made.update_at(second) { mut value => value.with = .Some(first) } }
 }
 
 /// How a function uses words that no name says the type of.
@@ -502,9 +552,9 @@ priv struct Uses {
     read: Set<u64>
 }
 
-priv fn Uses.new(p: progs.Program, l: Layout, own: Own, first: u64, end: u64) -> Uses {
+priv fn Uses.new(p: progs.Program, l: Layout, own: Own, code: Span) -> Uses {
     let uses = Uses { wide: Set.new(), read: Set.new() }
-    for at in first..end {
+    for at in code.first..code.end {
         let s = p.statements()[at]
         let sites = sources(s)
         for k in 0..3 {
@@ -512,7 +562,7 @@ priv fn Uses.new(p: progs.Program, l: Layout, own: Own, first: u64, end: u64) ->
             let _ = uses.read.insert(site.at)
             if !own.has(site.at) { continue }
             let is_wide = site.width == 3 || site.is_open && (
-                l.tells_width && s.op is .StoreV || passed_width(p, l, at, k, end) == .Some(3)
+                l.tells_width && s.op is .StoreV || passed_width(p, l, at, k, code.end) == .Some(3)
             )
             if is_wide { let _ = uses.wide.insert(site.at) }
         }
@@ -530,12 +580,19 @@ priv fn Uses.widened(uses: Uses, site: Site) -> Site {
 
 priv fn Uses.is_never_read(uses: Uses, at: u64) -> bool { !uses.read.contains(at) }
 
+/// A word of a variable of the function's own, which has `offset` others before it.
+@derive(Copy, Eq)
+priv struct VariableWord {
+    variable: VariableId
+    offset: u64
+}
+
 /// Which globals are a function's own, by name or as a parameter.
 struct Own {
     l: view Layout
     range: Span
-    /// The words of its variables: which one it is, and how many words of it come before.
-    words: Map<u64, (u64, u64)>
+    /// The words of its variables.
+    words: Map<u64, VariableWord>
     /// Those that nothing writes, but which belong to a vector that has others.
     kept: Set<u64>
     /// Those of parameters without a name, if it puts something else there too. `bqcc -O` does so once nothing needs
@@ -550,7 +607,7 @@ fn Own.new(p: progs.Program, l: Layout, f: u64) -> Own {
     let variables = l.functions[f].locals
     for i in 0..variables.len() {
         for offset in 0..variables[i].width {
-            own.words.insert(variables[i].at + offset, (i, offset))
+            own.words.insert(variables[i].at + offset, VariableWord { variable: VariableId.of(i), offset })
         }
     }
     let at = p.functions()[f].first_local
@@ -559,7 +616,7 @@ fn Own.new(p: progs.Program, l: Layout, f: u64) -> Own {
         let width = p.functions()[f].parm_words[i].to_u64()
         if !own.words.contains(at) {
             for offset in 0..width {
-                own.words.insert(at + offset, (count, offset))
+                own.words.insert(at + offset, VariableWord { variable: VariableId.of(count), offset })
             }
             count += 1
         }
@@ -570,9 +627,9 @@ fn Own.new(p: progs.Program, l: Layout, f: u64) -> Own {
 
 /// Finds the parameters whose places can have something else in them later, and whether arguments are read back. A
 /// program that names its locals keeps each to itself.
-fn Own.find_reused(mut own: Own, p: progs.Program, first: u64, end: u64) {
+fn Own.find_reused(mut own: Own, p: progs.Program, code: Span) {
     if own.l.names_locals { return }
-    for s in p.statements()[first..end] {
+    for s in p.statements()[code.first..code.end] {
         if (sources(s).any { source => source is .Some(site) && is_parameter(site.at) }) { own.reads_passed = true }
         let .Some(site) = target(s) else { continue }
         for word in site.at..site.at + site.width {
@@ -582,18 +639,18 @@ fn Own.find_reused(mut own: Own, p: progs.Program, first: u64, end: u64) {
 }
 
 /// Adds the parameters that it takes for one vector, as in `v_x = a; v_y = b; v_z = c; return v;`.
-priv fn Own.find_joined(mut own: Own, p: progs.Program, f: u64, first: u64, end: u64) {
+priv fn Own.find_joined(mut own: Own, p: progs.Program, f: u64, code: Span) {
     if own.l.names_locals { return }
-    for at in first..end {
+    for at in code.first..code.end {
         let s = p.statements()[at]
         let sites = sources(s)
         for k in 0..3 {
             let .Some(site) = sites[k] else { continue }
             let is_wide = site.width == 3 || site.is_open && (
-                if s.op is .Return { own.l.functions[f].returned } else { passed_width(p, own.l, at, k, end) }
+                if s.op is .Return { own.l.functions[f].returned } else { passed_width(p, own.l, at, k, code.end) }
             ) == .Some(3)
-            let .Some((variable, _)) = own.words.lookup(site.at) else { continue }
-            if !is_wide || own.words.lookup(site.at + 2) is .Some((last, _)) && last == variable { continue }
+            let .Some(VariableWord { variable, .. }) = own.words.lookup(site.at) else { continue }
+            if !is_wide || own.words.lookup(site.at + 2) is .Some(last) && last.variable == variable { continue }
             for word in site.at..site.at + 3 { own.reuse(word) }
         }
     }
@@ -601,9 +658,9 @@ priv fn Own.find_joined(mut own: Own, p: progs.Program, f: u64, first: u64, end:
 
 /// Notes that the parameter which a word is of can't be the only one to have its place.
 priv fn Own.reuse(mut own: Own, at: u64) {
-    let .Some((variable, offset)) = own.words.lookup(at) else { return }
+    let .Some(VariableWord { variable, offset }) = own.words.lookup(at) else { return }
     for word in at - offset..at - offset + 3 {
-        if own.words.lookup(word) is .Some((other, _)) && other == variable { let _ = own.reused.insert(word) }
+        if own.words.lookup(word) is .Some(other) && other.variable == variable { let _ = own.reused.insert(word) }
     }
 }
 
@@ -624,14 +681,16 @@ priv fn Own.has(own: Own, at: u64) -> bool { own.range.has(at) }
 
 /// Whether a vector starts there that the function was given.
 priv fn Own.is_vector(own: Own, at: u64) -> bool {
-    let .Some((variable, 0)) = own.words.lookup(at) else { return false }
-    own.reused.contains(at) && own.words.lookup(at + 2) == .Some((variable, 2))
+    let .Some(VariableWord { variable, offset: 0 }) = own.words.lookup(at) else { return false }
+    own.reused.contains(at) && own.words.lookup(at + 2) == .Some(VariableWord { variable, offset: 2 })
 }
 
 /// Whether there's only a single word at a place, for sure.
 fn Own.is_one_word(own: Own, p: progs.Program, at: u64) -> bool {
     if own.reused.contains(at) { return false }
-    if own.words.lookup(at) is .Some((variable, _)) { return own.words.lookup(at + 1) != .Some((variable, 1)) }
+    if own.words.lookup(at) is .Some(VariableWord { variable, .. }) {
+        return own.words.lookup(at + 1) != .Some(VariableWord { variable, offset: 1 })
+    }
     if own.has(at) || own.l.names_first_part(p, at) { return false }
     let global = own.l.globals[at]
     let .Some(part) = global.part else { return !global.is_written && !own.l.can_be_vector(p, at) }
