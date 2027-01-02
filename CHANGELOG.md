@@ -39,6 +39,7 @@ Hold a key to go back in time, play on from a replay, and see a map of where you
 - **Tab finishes the name of a recording** after `playdemo` and `timedemo`, yours or the game's.
 - **The glow of a candle.** The death knight's shots have it in Dimension of the Machine, which asks for it with the re-release's own flag. On another machine's screen they don't yet.
 - **Found at last.** `slist` in Quake and in Ironwail got no address to join from a `bqserver` that listens at all of its own. Now it does, going by how those two read the answer. We haven't tried it with the two themselves.
+- **A damaged mod** whose builtins claim to have huge parameters no longer stops the game. A server can send such a file too.
 - **A server's frame.** `sys_ticrate` says how many seconds one of `bqserver` lasts, from 0.004 to 0.1. It's still a 72nd of a second at the start.
 - **Sounds get louder and quieter more evenly.** That takes 5 ms now, whatever the sound card asks for. In split screen, a sound right beside one player no longer comes as the other one hears it.
 - **Recordings from more servers.** A recording in Quake's protocol stopped at a message that FTEQW adds if its server hadn't announced such. So it did at a sprite that DarkPlaces plays once, which we took for an achievement of the re-release.
