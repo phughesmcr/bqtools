@@ -26,6 +26,8 @@ Your weapons fire with the key in a game on another machine, in any mod. And a g
 - **`bqcc --engines --json`** has `"has_all":false` for an engine that runs nothing of the program. For one that refuses it, there's only the reason.
 - **Notes about recursion** from `bqcc --emit=blood` follow loops that may not run, `break` and `continue`. Some were missing, and some were wrong.
 - **`bqcvm decompile`** gives up only on the function if sums nest too deep behind a pointer, and not on the whole program. If it can't write to a folder, it says which.
+- **Tests of a game in Blood hear more.** `events` has [all that a builtin was given](pkg/qc/README.md), such as the channel and the volume of a sound, so a test that compares a whole line needs the rest of it. An effect keeps its number when a game asks again, and `findradius` rounds as Quake does.
+- **A field without a default**, and a `think` or a `touch` that's no function, are refused by name when a game in Blood runs as Blood.
 - **A full disk.** `bqcc` ended without a word if what it prints couldn't be written. It says so now, unless somebody has only stopped reading.
 
 ## 0.1.6
