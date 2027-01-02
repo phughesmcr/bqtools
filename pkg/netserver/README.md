@@ -55,7 +55,8 @@ It works for players of Quake's own protocol too, since each of their moves says
 Our own clients [run the game's program](../play/README.md#weapons-that-fire-at-once) ahead of the server, for their player alone. The [server's part](qw/foresight.blood) is to tell them when they're wrong:
 
 - **Each packet says what the player's machine takes for the program's state**, in two bytes. The server compares that with its own before it takes the step. If it's the same, nobody says anything.
-- **Otherwise the answer has the words that differ**: fields of the player's entity and globals of the program. The next one builds on what surely arrived, as with the things in sight.
+- **Otherwise the answer has the words that differ**: fields of the player's entity, globals of the program and fields of the world. The next one builds on what surely arrived, as with the things in sight.
+- **It tells no more than a step needs.** Whoever changes their client can read all that it gets. So of the globals and the world's fields, only those go out that `PlayerPreThink`, `PlayerPostThink` and [whatever they lead to](../qcserver/foresight/reads.blood) can read, and no text among them that the server has made. What only other code knows stays here, such as when a quad comes back. But if the code for a player's own keys looks at a secret number, each player's machine gets that number. The player's own fields all go out.
 - **Such a player has a clock of their own.** Programs ask for the time at every turn, so a shot only falls into the same step at both ends if both have the same. The clock goes by the lengths of the player's steps, and never gets further than 150 ms from the server's.
 - **The server's dice stay its own.** Whoever knew how they fall could foresee where a shot spreads to.
 

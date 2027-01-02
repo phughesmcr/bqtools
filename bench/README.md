@@ -116,8 +116,8 @@ This is from eight runs of each, with two players:
 |---|---|---|---|---|---|---|
 | Quake, together | 10,664 | 99.86% | 0.13% | 0 | 0.01% | 0.83% |
 | Quake, against each other | 9,669 | 99.42% | 0.52% | 0 | 0.06% | 0.46% |
-| Alkaline 1.2, together | 6,967 | 95.56% | 4.22% | 0 | 0.22% | 0.23% |
-| Arcane Dimensions, together | 8,731 | 99.47% | 0.21% | 0 | 0.32% | 1.45% |
+| Alkaline 1.2, together | 6,877 | 95.54% | 4.26% | 0 | 0.20% | 0.31% |
+| Arcane Dimensions, together | 8,303 | 99.48% | 0.23% | 0 | 0.29% | 1.70% |
 | Quake, together, with `cl_predict_weapons 0` | 10,583 | 0% | 94.82% | 0 | 5.18% | 0 |
 
 - **"Late" are those that the player heard only once the server said so**, as all are without this.
