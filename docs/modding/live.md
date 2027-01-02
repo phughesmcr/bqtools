@@ -39,7 +39,7 @@ sh examples/horde/make.sh
 Then open [weapons.blood](../../examples/horde/weapons.blood) in your editor, and find this line in `use_gun`:
 
 ```rust
-    fire(mut w, me, gun)
+    fire(mut w, me, loadout.gun)
 ```
 
 Change it to this and save. Every gun now fires rockets, the shotgun in your hands included:
