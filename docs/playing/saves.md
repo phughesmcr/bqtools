@@ -41,7 +41,7 @@ This is for a game that you have for yourself, so not with others, and not while
 
 At the end the game waits for a key, and you play on from there. To change anything with a command, take over first.
 
-A replay needs the same level and the same mod, and a version of bqtools in which the game does the same. If it goes another way than it did, the game tells you so. It's for a game without others, and needs `cl_rewind 1`, which is the default. Your passwords and your own settings aren't in the file, but a mod's settings are, and so is each command that changed the level. `record` makes what other engines can play.
+A replay needs the same level and the same mod, and a version of bqtools in which the game does the same. If it goes another way than it did, the game tells you so. It's for a game without others, and needs `cl_rewind 1`, which is the default. Your passwords and your own settings aren't in the file, but a mod's settings are, and so is each command that changed the level. What a replay sets stays while you play on from it. The next game that you start has your settings from before, and your config never gets others. `record` makes what other engines can play.
 
 ## Recordings
 

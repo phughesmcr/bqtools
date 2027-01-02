@@ -9,7 +9,7 @@ Not released yet.
 **The game and its server.**
 
 - **Go back in time.** Hold Backspace, and the level [goes by backwards](docs/playing/saves.md#going-back-in-time). Let go, press a key, and play on from there, also after a death. It's for a game without others.
-- **Play on from a replay.** `savereplay` keeps [all that you did on a level](docs/playing/saves.md#play-on-from-a-replay). Watch it, press fire at any moment, and you play on from there. Others with the same game can do that with your file too.
+- **Play on from a replay.** `savereplay` keeps [all that you did on a level](docs/playing/saves.md#play-on-from-a-replay). Watch it, press fire at any moment, and you play on from there. Others with the same game can do that with your file too. What a replay sets never gets into your config.
 - **Captions.** Options, Sound, Captions says [in words what sounds near you](docs/playing/sound.md#captions), and from where: "Ogre sees you  behind, left". A mod can [say what its own sounds are](docs/modding/captions.md).
 - **A map.** Press M, and you see [the level from above](docs/playing/picture.md#the-map), as far as you have seen it yourself. Press it again, and the map is small in the corner.
 - **Levels from a ZIP.** Put the ZIP of a level [into `id1`](docs/playing/start.md#levels-that-you-download), and it's in the menu under Levels. `bqplay new.zip` starts it from anywhere, and you can drop one on the page in a browser.
