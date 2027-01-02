@@ -27,7 +27,7 @@ The tour leaves out the compilers and the renderer. To read those, start with [q
 
 [progs/op.blood](../../pkg/progs/op.blood), [progs/program.blood](../../pkg/progs/program.blood), [progs/load.blood](../../pkg/progs/load.blood)
 
-- **Tables, not code.** `OPS` has a row for each instruction: its name, and what its operands mean. The loader checks files with it, and the lister prints with it.
+- **Tables, not code.** `OPS` has a row for each instruction: its name, what it does, and what its operands mean. `Opcode` has a method for each column. The loader checks files with it, and the lister prints with it.
 - **Check once, at the edge.** `Program.from_bytes` either returns a program whose every operand is in range or fails with a `progs.Error` that says which statement is wrong. The interpreter needn't check again. The fields are `priv`, so only `progs` can change them.
 - **Permission from outside.** `progs` and `quakec`, which reads QuakeC, have `caps: []` in their packages. They can't open a file, use the network or print, unless the caller hands them the means, and then the signature says so after `needs`.
 - **Say it in the type.** In the file a function with a negative address is a builtin. In `Function` it is `.Code(first)` or `.Builtin(number)`, so no other code has to know the trick.
