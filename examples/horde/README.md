@@ -45,7 +45,8 @@ With [our own engine](../../docs/README.md#playing), that's `./bqplay -game hord
 | [foundry.blood](foundry.blood) | What only a level made for it has: metal that pours, and slag that drifts |
 | [takes.blood](takes.blood) | Sounds that come often, and how often they may |
 | [level.blood](level.blood), [left_out.blood](left_out.blood) | What it does with the rest of a level |
-| [defs.blood](defs.blood) | The fields and globals |
+| [defs.blood](defs.blood) | The fields and globals, with those marked that players' machines get |
+| [hud.blood](hud.blood) | What a player reads in the corner, drawn by their own machine |
 
 To change the game while you play it, start with the constants at the top of [monsters.blood](monsters.blood), [waves.blood](waves.blood) and [level.blood](level.blood). What an explosion looks like is in [effectinfo.txt](effectinfo.txt), and [a guide](../../docs/modding/effects.md) shows how to change that. Then there are `budget_for` and `reward_for` in [waves.blood](waves.blood), and `Kind.cost` and `Kind.first_wave` in [kinds.blood](kinds.blood).
 
@@ -54,9 +55,10 @@ To change the game while you play it, start with the constants at the top of [mo
 - **It can't put texts together.** The builtin for that came later, so a `"${..}"` only appears inside a print, where bqcc passes the parts one by one.
 - **It has room for one number as text at a time.** Each print has one at most.
 - **It has no effects by name.** Horde asks first whether the engine does, and otherwise shows dust, as Quake does.
+- **It runs nothing on the player's machine.** The lines in the corner are [a program of their own](../../docs/modding/in-blood.md#what-a-players-machine-shows), `csprogs.dat`, which such an engine never looks for.
 - **It has 600 entities.** No more than 14 machines are alive at once, and what's dead is cleared away.
 
-[Tests](../../pkg/qcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later but for those of the effects. [Its own](horde_tests.blood) check that an engine without effects is never asked for one. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
+[Tests](../../pkg/qcc/horde_tests.blood) check the first two in the QuakeC, and that it calls no builtin that came later but for those of the effects, and two that only an engine with programs for players asks for. [Its own](horde_tests.blood) check that an engine without effects is never asked for one. All ten waves have run in QuakeSpasm, over the first engine's protocol and with a script for a player. In FTEQW a script won the first three waves in the foundry, though it couldn't be hurt. Every gun fired there, and the lifts of three of id's levels carried a player. Nobody has tried the engine of 1996 itself yet.
 
 ## Test it
 

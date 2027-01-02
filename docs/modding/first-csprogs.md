@@ -27,7 +27,7 @@ void(vector page, float shows_scores) CSQC_DrawHud =
 
 The first line says that the engine has a function with the number 326, and what it takes. We call it `drawstring`. The engine calls `CSQC_DrawHud` for every picture, once it has drawn the level. Our word begins 8 units from the left and 8 from the top, in letters of 16 by 16. It's white, as its red, green and blue are all 1, and the next 1 hides what's behind it.
 
-Compile it to where the engine looks, beside the game's `progs.dat`:
+Compile it to where the engine looks, beside the game's `progs.dat`. It takes the place of horde's own, which shows the waves, until you run `make.sh` again:
 
 ```bash
 ./bqcc bar.qc -o horde/csprogs.dat

@@ -238,6 +238,7 @@ wait 10 until said Hold out for ten waves
 
 // There are 12 seconds of rest before a wave.
 wait 900 until said Wave 1
+wait 72 until drawn Wave 1 of 10
 
 // The player only stands there and shoots, so nothing may hurt them.
 do god
@@ -255,23 +256,23 @@ It ends like this, with exit status 0:
 
 ```text
 > wait 7200 +attack until said Wave cleared
-tick 2792, arena: health 100, armour 0, Double-barrelled shotgun 40, at 718 -336 24, facing 180
+tick 3044, arena: health 100, armour 0, Double-barrelled shotgun 40, at 730 -341 24, facing 180
   866: godmode ON
-  2792: You got the Double-barrelled Shotgun
-  2792: Wave cleared
+  3044: You got the Double-barrelled Shotgun
+  3044: Wave cleared
 ok: "Wave cleared" was said
 > expect killed == 8
 ok: killed is 8
 > expect weapon == Double-barrelled shotgun
 ok: weapon is Double-barrelled shotgun
 > wait 900 until said Wave 2
-tick 3656, arena: health 100, armour 0, Double-barrelled shotgun 40, at 718 -336 24, facing 180
-  3296: The next wave comes in 5
-  3368: The next wave comes in 4
-  3440: The next wave comes in 3
-  3512: The next wave comes in 2
-  3584: The next wave comes in 1
-  3656: Wave 2
+tick 3908, arena: health 100, armour 0, Double-barrelled shotgun 40, at 730 -341 24, facing 180
+  3548: The next wave comes in 5
+  3620: The next wave comes in 4
+  3692: The next wave comes in 3
+  3764: The next wave comes in 2
+  3836: The next wave comes in 1
+  3908: Wave 2
 ok: "Wave 2" was said
 ```
 
@@ -282,7 +283,7 @@ If horde forgets to count its dead, the wave never ends. Then the exit status is
 tick 8065, arena: health 100, armour 0, Axe 0, at 718 -336 24, facing 180
   866: godmode ON
 failed: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
-bqagent: examples/horde/waves.txt:10: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
+bqagent: examples/horde/waves.txt:11: wanted "Wave cleared" to be said within 7200 ticks, but the last that was said is "godmode ON"
 ```
 
 - **A line that can't be done** fails as a check does, such as a `load` of a save that isn't there. So does a line after the game is over. But `do` always counts as done, also with a command that doesn't exist: put an `expect` after it.

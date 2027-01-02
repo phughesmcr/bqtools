@@ -25,6 +25,10 @@ It does as much of the engine's part as the example games need:
 
 To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bqserver/README.md) or an engine.
 
+## The player's machine
+
+A game that [shares fields](../../docs/modding/in-blood.md#what-a-players-machine-shows) has a second half, which takes a `Stage`. A test makes one with `Stage.new`, and a `Wire` carries the fields there, as late and with as many losses as it's told. What the game draws is in the stage's `engine.events`.
+
 ## A game of your own
 
 [hello](../../examples/hello/hello.blood) has no entities and only takes the `Engine`. A game with entities keeps them in a struct with `@derive(qc.Game)` on it, as in [the lamps' defs.blood](../../examples/lamps/defs.blood). The derive lets `qc` at the fields that the engine works on, tells you if one is missing, and writes `World.new` and `World.animate`. The package needs this one:
