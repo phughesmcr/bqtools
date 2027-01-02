@@ -16,6 +16,7 @@ The programs to download for a Mac and for Linux on ARM are built with `--lto fu
 | `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 | `bqbench games DIR` | Plays every level of the games in a Quake folder, and checks that nothing goes wrong. See [below](#trying-the-engine-on-real-games) |
 | `bqbench crowd MAP` | Fills a server with players on bad lines, and says what they cost it. See [below](#a-crowd-on-bad-lines) |
+| `bqbench guns MAP` | Has players shoot on bad lines, and compares what they hear of their guns with what the server fired. See [below](#guns-on-bad-lines) |
 | `bqbench mutate COPY PACKAGE [--user PACKAGE]` | Changes a package in small ways, and says which changes no test notices. See [below](#what-the-tests-dont-notice) |
 | `bqbench tables docs/reference/engines-quakec.md` | Writes the tables of [compat](../pkg/compat/README.md) into the page that shows them. Run it after a change to one of them |
 
@@ -100,6 +101,31 @@ On a Ryzen 9 9900X with nothing else to do, the server needed 2.1% of a core's t
 - **The same `--seed` gives much the same game**, and not the very same. Three runs of 200 seconds differed by up to 8% in the bytes that a player gets.
 
 If somebody can't stay, it says so and ends with status 1. `--players`, `--seconds`, `--loss` and `--delay` change what it tries.
+
+## Guns on bad lines
+
+`bqbench guns` has players run, turn, change weapons and shoot at each other. Each of them is the whole of bqplay but for the window, the speakers and the network. It notes each shot that the server fired and each that the player heard, and when. Packets take 75 ms one way, and 5% get lost each way.
+
+```bash
+./bqbench guns id1/PAK0.PAK:maps/e1m1.bsp --players 2 --seconds 240
+```
+
+This is from eight runs of each, with two players:
+
+| Game | Shots | With the key | Late | Twice | Missing | Never fired |
+|---|---|---|---|---|---|---|
+| Quake, together | 10,664 | 99.86% | 0.13% | 0 | 0.01% | 0.83% |
+| Quake, against each other | 9,669 | 99.42% | 0.52% | 0 | 0.06% | 0.46% |
+| Alkaline 1.2, together | 6,967 | 95.56% | 4.22% | 0 | 0.22% | 0.23% |
+| Arcane Dimensions, together | 8,731 | 99.47% | 0.21% | 0 | 0.32% | 1.45% |
+| Quake, together, with `cl_predict_weapons 0` | 10,583 | 0% | 94.82% | 0 | 5.18% | 0 |
+
+- **"Late" are those that the player heard only once the server said so**, as all are without this.
+- **"Never fired" are shots that the player heard and that weren't any**: they had just been killed, had other ammunition than their machine knew, or hit somebody with the axe where it took them to hit the wall.
+- **Without it, a shot is missing if the packet with it got lost.** With it, the player has heard it long before.
+- **It costs each player about 440 bytes a second more to send**, and up to 150 more to get. Their machine works 0.01 ms longer for a picture on a Ryzen 9 9900X.
+
+`--loss`, `--row`, `--delay`, `--sway` and `--deathmatch` change the game, and `--command` is what each player types first.
 
 ## What its tests do
 

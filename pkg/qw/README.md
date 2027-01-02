@@ -72,6 +72,7 @@ FTEQW says which things leave an effect as part of its other way to send what's 
 - **Hexen II's events**, for its effects.
 - **How a player moves** where QuakeWorld's rules don't hold, such as in Hexen II or while flying.
 - **Which things leave an effect of a mod**, by the numbers that the server gave their names.
+- **What a player's machine foresees of the game's program.** Before its steps, a packet has the player's own clock and a checksum of two bytes over the program's state, in a `Forecast`. If the server's state is another one, its answer has a `Correction` with the words that differ. [netserver](../netserver/README.md#weapons-that-fire-at-once) compares them, and [play](../play/README.md#weapons-that-fire-at-once) runs the program.
 - **The level's time**, with each answer. By that, others move evenly on the screen even if packets come unevenly.
 
 ## Differences

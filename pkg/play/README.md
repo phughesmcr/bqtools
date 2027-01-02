@@ -68,6 +68,20 @@ messages ─▶ a listener ─▶ Told ─▶ Queue, on time ────┘    
 - **[netclient](../netclient/README.md)** does all of the lower row, up to `Camera.show`: it listens to the server or the recording, and holds each snapshot until it's due.
 - **[A short list](together/elsewhere.blood)** has what a server or a recording may have us do: only what shows or sounds. Nothing from a stranger can touch keys, settings or files. A server can also give its players aliases, which are gone when they leave. They may do as little as the server itself, and never take the place of the player's own.
 
+## Weapons that fire at once
+
+In a game on another machine, a shot usually takes as long as a packet goes there and back, unless the mod predicts its weapons itself. Here they fire with the key in any mod, if [netserver](../netserver/README.md#weapons-that-fire-at-once) is at the other end. [Foresight](together/foresight.blood) does it:
+
+- **The player's machine runs the mod's own program**, in a small server with nobody else in it, [`qcserver.Twin`](../qcserver/foresight/twin.blood). It takes each of the player's steps as soon as there is one. So it knows nothing of any weapon, and nobody has to write anything for it.
+- **The server tells it when it's wrong.** Then it goes back to what the server had after that step, and takes the later ones once more. Others, monsters and doors aren't there, so whatever they do to the player comes as such a correction.
+- **Only the gun shows**: its sounds, its flash, its kick, its looks and its ammunition. What a shot does elsewhere is up to the server.
+- **Nothing shows twice.** Each sound and each flash is noted with its step. When the steps run once more, or when the server tells of the same shot, it's found there. If a gun takes one of several sounds by chance, the two can differ, and the one that the player has heard counts.
+- **A strange server can't do harm with it.** The program runs as any other does here, without files or the network, and with limits of work and memory. If it fails, the gun waits for the server until the next correction.
+
+It needs the same program at both ends, and a player's machine only has the one in its own folder. It stays out of Hexen II, and of mods whose `csprogs.dat` draws the weapon or listens to each sound.
+
+`bqbench guns` [says how well that goes](../../bench/README.md#guns-on-bad-lines).
+
 ## Differences
 
 These are from FTEQW, where no other engine is named. [bqplay](../../docs/playing/from-other-engines.md#differences) has those of the mouse, the gamepad and the window, [sound](../sound/README.md#differences) those of the sound, and [qcclient](../qcclient/README.md#differences) those of mods' own programs.
@@ -137,6 +151,7 @@ These are from FTEQW, where no other engine is named. [bqplay](../../docs/playin
 - `connect` finds out whether a server speaks QuakeWorld's protocol or Quake's, as FTEQW does. Other engines have a command for each, or know only one.
 - The picture is as far behind the server as the last packets need. Quake shows one packet late at any time.
 - The player moves [at once](../netclient/README.md#moving-at-once) on servers of Quake's protocol too, where QuakeSpasm waits for the server. The sound of their own jump plays at once if it's the one of id's game, and another sound comes when the server says so. `cl_nopred 1` waits for the server with both.
+- The player's weapons fire [at once](#weapons-that-fire-at-once) on our own servers, in any mod. Other engines leave that to the mod.
 - Pings are on the list in Quake's own games too.
 - A server's program for players runs only with `cl_download_csprogs 1`, as in FTEQW, but with [limits](../qcclient/README.md#what-it-cant-do). On FTEQW's servers, it [can't talk](../qw/README.md#differences) to the game's program.
 - Missing files come only with `cl_downloads 1`, and go into a folder beside the saves that only counts on this server. `cl_downloads_mb` says how much those of all servers may take on the disk. FTEQW takes them by default, and puts them among the game's own files. Quake's own protocol can't give any, though DarkPlaces and FTEQW added a way.

@@ -50,6 +50,17 @@ It goes back 200 ms at most. Otherwise players with a slow connection would hit 
 
 It works for players of Quake's own protocol too, since each of their moves says the time of the last message that they had. In a test with our client at 100 ms there and back, a player shot at whoever was in the middle of the screen. By either protocol, 42 of 100 shots hit with 0, and all of them with 2.
 
+### Weapons that fire at once
+
+Our own clients [run the game's program](../play/README.md#weapons-that-fire-at-once) ahead of the server, for their player alone. The [server's part](qw/foresight.blood) is to tell them when they're wrong:
+
+- **Each packet says what the player's machine takes for the program's state**, in two bytes. The server compares that with its own before it takes the step. If it's the same, nobody says anything.
+- **Otherwise the answer has the words that differ**: fields of the player's entity and globals of the program. The next one builds on what surely arrived, as with the things in sight.
+- **Such a player has a clock of their own.** Programs ask for the time at every turn, so a shot only falls into the same step at both ends if both have the same. The clock goes by the lengths of the player's steps, and never gets further than 150 ms from the server's.
+- **The server's dice stay its own.** Whoever knew how they fall could foresee where a shot spreads to.
+
+Players who don't ask for it have none of that, and the same clock as everything else.
+
 ### Slow lines
 
 QuakeWorld's protocol says how much a player's line takes. Quake's own doesn't, so the server sends every frame, and goes by the answers. If frames come later and later and go on doing so, more goes out than the line takes. Then the player gets every second frame, every fourth or every eighth, but at least ten a second. When all has gone well for a while, the server tries more again. If that's too much each time, it waits longer before the next try, up to 80 seconds.

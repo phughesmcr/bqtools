@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 227 |
+| Settings here | 1375 | 301 | 293 | 1426 | 228 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -1900,6 +1900,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_predict_extrapolate` | "" | - | - | - | - | If 1, enables prediction based upon partial input frames which can change over time resulting in a swimmy feel but does not |
 | `cl_predict_players` | `1` | - | - | - | - | Clear this cvar to see ents exactly how they are on the server |
 | `cl_predict_players_frac` | `0.9` | - | - | - | - | How much of other players to predict |
+| `cl_predict_weapons` | - | - | - | - | `1` | Your weapons [fire with the key](../playing/with-others.md#weapons-that-fire-at-once) in a game on another machine |
 | `cl_predict_players_latency` | `1.0` | - | - | - | - | Push the player back according to your latency, to give a smooth consistent simulation of the server |
 | `cl_predict_players_nudge` | `0.02` | - | - | - | - | An extra nudge of time, to cover video latency |
 | `cl_predict_timenudge` | `0` | - | - | - | - | A debug feature |

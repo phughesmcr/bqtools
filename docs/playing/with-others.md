@@ -10,7 +10,7 @@ How to join a game on another machine, talk to your team and choose what you loo
 
 In the console, `connect ADDRESS` joins, with a port if the server has another than usual, such as `connect 192.168.1.20:26001`. An address of IPv6 needs brackets for that, as in `connect [2001:db8::5]:26001`. `slist` lists the games at home, `disconnect` leaves and `reconnect` goes back. Servers of Quake and of QuakeWorld both work. You need the same game files as the server. If a QuakeWorld server sends you away because its level is another one, the console names the file that yours comes from.
 
-You move at once, however far away the server is. bqplay works out where a key takes you, and the server's answer puts it right. A mod can move players in a way that nobody can work out. On Quake's own servers bqplay notices that, and you move as late as the server answers until it fits again. `cl_nopred 1` always waits for the server, and so does **Walk at once** in the menu when it's off. The sound of your own jump plays at once too. A weapon key gets there even if packets get lost. Doors, shots and whatever else you do always take as long as a packet goes there and back.
+You move at once, however far away the server is. bqplay works out where a key takes you, and the server's answer puts it right. A mod can move players in a way that nobody can work out. On Quake's own servers bqplay notices that, and you move as late as the server answers until it fits again. `cl_nopred 1` always waits for the server, and so does **Walk at once** in the menu when it's off. The sound of your own jump plays at once too. A weapon key gets there even if packets get lost. Doors and whatever else you do take as long as a packet goes there and back.
 
 If nothing comes from the server for two seconds, the screen says for how long that has been so. After a minute the game is over.
 
@@ -30,6 +30,17 @@ If nothing comes from the server for two seconds, the screen says for how long t
 A password goes over the network as it is, so don't take one that you use elsewhere. Only the server that you join next hears it. No config keeps it. If you mistype `password` or `rcon_password`, nothing goes to the server.
 
 Some games ask which team you want. Press the digit of an answer, or choose with the arrows, the wheel or the d-pad and fire.
+
+## Weapons that fire at once
+
+Your weapons fire with the key too, in any mod, if the server is bqserver or a game that bqplay hosts. You hear the shot, see the flash and the kick, and have a round less in the same picture. Your machine runs the mod's own program for that, ahead of the server.
+
+- **What you hit is up to the server.** Blood, damage, rockets and nails show as soon as it says so.
+- **Now and then a shot wasn't one.** If something happened that your machine couldn't know yet, such as that you were hit and died, it has shown a shot that the server never fired.
+- **You need the same version of the mod** as the server. If yours is another one, your weapons fire once the server says so, and the console tells you. That's also so when somebody changes the game while you play. Get the same version and join again.
+- **Some games stay as they were**: Hexen II, and mods that draw their own weapon or predict it themselves.
+
+`cl_predict_weapons 0` waits for the server with every shot, and so does **Shoot at once** in the menu when it's off.
 
 ## Talking to your team
 

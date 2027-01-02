@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 227 |
+| Settings | 1375 | 301 | 293 | 1426 | 228 |
 | Commands | 580 | 176 | 170 | 274 | 199 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -326,6 +326,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 |---|---|---|---|---|---|---|
 | Player movement prediction | Yes | Off | No | Off | Yes | QSS `sv_nqplayerphysics 1` by default, so no prediction. bqtools: also on NQ servers without extensions, and in Hexen II between its own programs. Alone with a mod for Quake, only bqtools does it: FTEQW's `sv_nqplayerphysics auto` turns it off there. DarkPlaces `cl_movement` 0 on DP servers; on for QW servers |
 | `cl_nopred` | Yes | Yes | No | Yes | Yes | DarkPlaces: QW servers only |
+| Weapons that fire with the key, whatever the mod | No | No | No | No | Yes | bqtools `cl_predict_weapons`, between its own programs. Elsewhere a mod has to predict its weapons itself, in a `csprogs.dat` |
 | Prediction of other players / extrapolation | Yes | No | No | No | Partial | FTEQW `cl_predict_players`, `cl_predict_extrapolate`. bqtools: at most 50 ms on after a lost packet |
 | Entity interpolation | Yes | Yes | Yes | Yes | Yes | `cl_nolerp`, but in bqtools `r_lerpmove`, which QSS and Ironwail have too |
 | Server antilag (`sv_antilag`) | Yes | No | No | No | Yes | Default 1 (the program chooses). bqtools goes back 200 ms at most, for NQ clients too, and 3 acts as 2; FTEQW 3 also recalculates trace starts |
