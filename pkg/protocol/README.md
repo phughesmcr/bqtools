@@ -32,7 +32,7 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 - **`Deltas` are FTEQW's other way to say what's in sight**, its replacement deltas. They name only what has changed since the message before, and a server that hears of a lost packet says again what was in it. A `Scene` takes them in, and has all the `Seen` things after each. It also knows when something is missing, so that nothing is built on it. This package reads them. Nothing but its [tests](testing/deltas_writer.blood), and those of other packages, writes any.
 - **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
-Some values are here because all the packages of the network share them: `ServerAddress` is where a server is, as somebody types it, `Datagram` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
+`ClientEvent` is what the half of a game's program on a player's machine asks of the one on the server. Only QuakeWorld has a message for it, which [qw](../qw/README.md) writes. What carries the messages, such as packets and addresses, is in [wire](../wire/README.md).
 
 ## Bytes from strangers
 
