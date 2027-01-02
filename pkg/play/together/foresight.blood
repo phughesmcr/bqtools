@@ -25,11 +25,17 @@ struct Foresight {
     priv cues: Vec<Cue> = []
     /// The last step that the server had taken by the last snapshot.
     priv heard: u32 = 0
-    /// Whether the gun has lit up since it was shown last, and whether any step has run.
-    priv flashes: bool = false
-    priv is_new: bool = false
-    /// How often the program has failed.
+    /// What the gun has done since it was shown last, if any step has run.
+    priv deeds: Option<Deeds> = .None
+    /// How often the program has failed on this level, and whether the player knows why the gun waits for the server.
     priv faults: u64 = 0
+    priv has_said: bool = false
+}
+
+priv struct Deeds {
+    /// Whether it has lit up.
+    fires: bool = false
+    sounds: Vec<seen.Event> = []
 }
 
 /// Something about the gun that the player sees or hears once.
@@ -67,17 +73,34 @@ const SHOOTS_AT_ONCE: str = "cl_predict_weapons"
 
 /// Whether this machine runs the game's program ahead of the server. If not, it forgets what the server has told.
 fn Round.may_foresee(mut r: Round, mut link: netclient.Link) -> bool {
-    if !link.takes_forecasts() { return false }
-    if r.is_on(SHOOTS_AT_ONCE) && !r.waits_for_body() && !r.abroad.foresight.is_off { return true }
+    if !link.takes_forecasts() || link.is_spectator() { return false }
+    // Hexen II's classes fight in ways that take more of the game than this machine has.
+    let is_able = !r.abroad.foresight.is_off && !r.game.server.is_hexen() && !r.waits_for_body()
+    let sees_to_gun = r.seat.program is .Some(program) && program.sees_to_gun()
+    if is_able && !sees_to_gun && r.is_on(SHOOTS_AT_ONCE) { return true }
     let _ = link.take_corrections()
-    r.abroad.foresight.rest()
+    r.abroad.foresight.forget()
     false
 }
 
-priv fn Foresight.rest(mut f: Foresight) {
+/// Goes on without what the server has told, which then tells all of it again.
+priv fn Foresight.forget(mut f: Foresight) {
     f.is_running = false
     f.known.clear()
-    f.cues.clear()
+}
+
+/// Starts over for the next level.
+fn Foresight.start_level(mut f: Foresight) { f = Foresight { has_said: f.has_said } }
+
+/// Has the program go by these rules of the server's.
+fn Foresight.heed(mut f: Foresight, rules: words.Info) {
+    slot.change(mut f.twin) { mut twin => twin.sv.go_by(rules.clone()) }
+}
+
+/// Says in the console why the gun waits for the server, once for each game.
+priv fn Round.explain_wait(mut r: Round, mut f: Foresight, why: str) {
+    if std.mem.replace(mut f.has_said, true) { return }
+    r.note(lettering.readable("Your weapons may fire only once the server says so: $why"))
 }
 
 /// Takes in what the server has put right, and runs all steps that haven't run since.
@@ -85,24 +108,33 @@ fn Round.foresee(mut r: Round, mut link: netclient.Link) {
     let f = std.mem.replace(mut r.abroad.foresight, Foresight {})
     for (step, correction) in move link.take_corrections() { r.correct(mut f, step, correction) }
     if f.is_running {
-        for taken in link.steps_since(f.done) { f.run(taken, r.seat.client.player, mut r.seat.echoes) }
+        for taken in link.steps_since(f.done) {
+            if f.run(taken, r.seat.client.player) is .Some(failure) {
+                r.explain_wait(mut f, "the game's program failed here with ${failure.fault.kind.message()}")
+                break
+            }
+        }
         f.forget_unsure()
+    }
+    // The next one starts from nothing.
+    if f.twin is .Some(twin) && twin.is_full() {
+        f.twin = .None
+        f.forget()
     }
     r.abroad.foresight = f
 }
 
 /// Goes back to the state that the server had after this step.
 priv fn Round.correct(mut r: Round, mut f: Foresight, step: u32, correction: qw.Correction) {
-    if f.twin is .None {
+    if !(f.twin is .Some(old) && old.layout().program == correction.program) {
+        f.forget()
         f.twin = r.start_twin(correction.program)
-        if f.twin is .None { f.is_off = true }
     }
-    let .Some(twin) = f.twin.take() else { return }
-    defer { f.twin = .Some(twin) }
-    if twin.layout().program != correction.program {
+    let .Some(twin) = f.twin.take() else {
         f.is_off = true
-        return
+        return r.explain_wait(mut f, "it runs another version of the game's program")
     }
+    defer { f.twin = .Some(twin) }
     let words = if correction.base == qw.NO_MARK {
         twin.first_state()
     } else if f.known.find({ one => one.0 == correction.base }) is .Some(base) {
@@ -129,7 +161,10 @@ priv fn Round.start_twin(r: Round, program: u32) -> Option<qcserver.Twin> {
     let started = try qcserver.Twin.start(
         server.vm.program().to_owned(), r.game.map, server.level()?, server.model_names()
     )
-    started.ok()?
+    let twin = (started.ok()?)?
+    let _ = twin.sv.copy_settings(server, .None)
+    twin.sv.go_by(r.abroad.rules.clone() ?? words.Info.new())
+    .Some(twin)
 }
 
 /// What to tell the server before the next step.
@@ -141,32 +176,35 @@ fn Foresight.forecast(f: Foresight) -> qw.Forecast {
     }
 }
 
-/// Runs a step, and shows what the gun does in it.
-priv fn Foresight.run(mut f: Foresight, taken: qw.Taken, player: qcvm.Entity, mut echoes: Vec<Echo>) {
-    let .Some(twin) = f.twin.take() else { return }
+/// Runs a step, and notes what the gun does in it. After a failure nothing runs until the server has said how things
+/// are. It notices that by this machine's clock, which has stopped.
+priv fn Foresight.run(mut f: Foresight, taken: qw.Taken, player: qcvm.Entity) -> Option<qcserver.Failure> {
+    let twin = f.twin.take()?
     defer { f.twin = .Some(twin) }
     let qw.Taken { packet, step, before, after } = taken
     f.done = packet
-    if step.milliseconds == 0 { return }
-    let result = provide { qcvm.Outside.Null } { try twin.step(step, f.clock, before, after) }
-    f.clock += step.milliseconds.to_u32()
-    f.is_new = true
+    if step.milliseconds == 0 { return .None }
     let is_new = packet > f.newest
     f.newest = std.num.max(f.newest, packet)
-    let .Ok(foreseen) = result else {
-        f.faults += 1
-        if f.faults >= GIVES_UP_AFTER { f.is_off = true }
-        return
+    let foreseen = try { provide { qcvm.Outside.Null } { twin.step(step, f.clock, before, after)? } } catch {
+        failure => {
+            f.is_running = false
+            f.faults += 1
+            if f.faults >= GIVES_UP_AFTER { f.is_off = true }
+            return .Some(failure)
+        }
     }
+    f.clock = f.clock.saturating_add(step.milliseconds.to_u32())
     let ammo = if (try twin.status()) is .Ok(status) { status.ammo } else { 0 }
-    if foreseen.flashes && f.cue(packet, .Flash, ammo, is_new) { f.flashes = true }
+    let deeds = f.deeds.take() ?? Deeds {}
+    if foreseen.flashes && f.cue(packet, .Flash, ammo, is_new) { deeds.fires = true }
     for event in move foreseen.events {
         let .Sound { to, entity, channel, name, volume, attenuation, origin, options } = move event else { continue }
         if channel != WEAPON_CHANNEL || !f.cue(packet, .Sound(name.clone()), ammo, is_new) { continue }
-        echoes.push(Echo {
-            events: [.Sound { to, entity: player, channel, name, volume, attenuation, origin, options }], sounds: []
-        })
+        deeds.sounds.push(.Sound { to, entity: player, channel, name, volume, attenuation, origin, options })
     }
+    f.deeds = .Some(deeds)
+    .None
 }
 
 /// Notes what the gun does, and says whether the player should see or hear it now.
@@ -192,21 +230,21 @@ priv fn Cue.is_same(c: Cue, step: u32, kind: CueKind, ammo: i32) -> bool {
 /// What ran once more and came to something else has been shown anyway, and the server won't.
 priv fn Foresight.forget_unsure(mut f: Foresight) { for cue in mut f.cues { cue.is_sure = true } }
 
-/// Shows at once what the gun did in the steps that have just run.
+/// Shows at once what the gun did in the steps that have just run, and plays its sounds.
 fn Camera.show_gun(mut c: Camera, mut r: Round, now: f64) {
+    let .Some(Deeds { fires, sounds }) = r.abroad.foresight.deeds.take() else { return }
     let .Some(view) = r.seat.client.view.take() else { return }
-    if r.abroad.foresight.take_gun(view.status) is .Some((status, fires)) {
-        slot.change(mut c.senses.inside.stage) { mut stage => stage.hold(status, fires, now) }
-        view.status = status
+    if r.abroad.foresight.status_over(view.status) is .Some(status) { view.status = status }
+    slot.change(mut c.senses.inside.stage) { mut stage =>
+        stage.hold(view.status, fires, now)
+        stage.hear_all(sounds)
     }
+    let eye = view.camera.eye
     r.seat.client.view = .Some(move view)
-}
-
-/// What the player has after the steps that ran since the last call, if any did, and whether the gun lit up in them.
-priv fn Foresight.take_gun(mut f: Foresight, told: seen.Status) -> Option<(seen.Status, bool)> {
-    if !std.mem.replace(mut f.is_new, false) { return .None }
-    let fires = std.mem.replace(mut f.flashes, false)
-    .Some((f.status_over(told)?, fires))
+    if sounds.is_empty() { return }
+    let player = r.seat.client.player
+    slot.change(mut c.ears) { mut ears => ears.hear(sounds, player) }
+    c.feel(r, sounds, eye)
 }
 
 /// What the player has, with the gun as it is here.
@@ -222,8 +260,9 @@ priv fn Foresight.status_over(f: Foresight, told: seen.Status) -> Option<seen.St
 
 /// Has a snapshot show the gun as it is here, and nothing twice.
 fn Foresight.show_in(mut f: Foresight, mut snapshot: seen.Snapshot) {
-    let .Some(status) = f.status_over(snapshot.view.status) else { return }
     let told = snapshot.view.status.ammo
+    if f.status_over(snapshot.view.status) is .Some(status) { snapshot.view.status = status }
+    if f.cues.is_empty() { return f.heard = snapshot.heard }
     let (since, heard) = (f.heard, snapshot.heard)
     f.heard = heard
     let player = snapshot.player
@@ -238,7 +277,6 @@ fn Foresight.show_in(mut f: Foresight, mut snapshot: seen.Snapshot) {
         }
     }
     f.cues.retain { cue => cue.step + CLOSE_ENOUGH >= heard }
-    snapshot.view.status = status
 }
 
 /// Whether the player has had this already, which the server did in one of the steps after `since` and up to `heard`.
