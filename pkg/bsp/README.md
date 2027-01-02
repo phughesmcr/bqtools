@@ -1,6 +1,6 @@
 # bsp
 
-The formats of levels for Quake, Quake 64, Hexen II, Half-Life and Quake II. It takes bytes and gives bytes, and never touches a file.
+The formats of levels for Quake, Quake 64, Hexen II, Half-Life and Quake II, and the questions about a level that need one answer for all tools. It takes bytes and gives bytes, and never touches a file.
 
 ```text
 let level = bsp.Level.from_bytes(bytes)?    // every lump, as lists to read or change
@@ -14,10 +14,11 @@ let map = level.light_map(i)                // where a face's light samples lie:
 level.samples(level.lit_face(i), map, 0)    // the samples for its first light style, or `None`
 bsp.read_lit(lit, level.light.len())        // their colours, from a `.lit` file
 bsp.unpack_row(level.visibility, level.row(leaf), mut row)
-level.game.matter(contents)                 // what fills a leaf, whatever the game's number for it is
+level.game.contents(contents)               // what fills a leaf, whatever the game's number for it is
 bsp.Portals.from_prt(prt)?                  // the openings between leaves, from a `.prt` file
 bsp.read_extended_tex_info(json, level.tex_infos.len())?    // what is asked for some faces, from a `.texinfo.json` file
 bsp.with_external_vis(bytes, vis, "e1m1")   // the file with the visibility from a `.vis` file, or `None`
+level.check()?                              // after a change: fails with the lump that names something that isn't there
 level.to_bytes(level.game.format())?        // fails with `TooBig` if the format has no room for it
 
 let file = bsp.File.from_bytes(bytes)?      // or only what you need: this borrows the bytes
@@ -38,6 +39,19 @@ bsp.entities_place { start, size => .. }    // where the entities are, for whoev
 | Quake II | `IBSP` 38 | Brushes in place of clip nodes, areas, and the names of textures in files |
 | | `QBSP` 38, Qbism's | The same with 32 bits |
 
+Besides the lumps of a level, it has:
+
+| What | Where |
+|---|---|
+| Entities and their values, which `.map` files write the same way | `read_entities`, `entities_text`, `read_numbers` |
+| How tools spell the keys that they look for | `meant_key` |
+| Where a face's samples of light lie, and the files with their colours | `light_map`, `read_lit` |
+| What a leaf sees and hears | `row`, `hearing_row`, `unpack_row`, `pack_row`, `Seen` |
+| The files that compilers pass to each other | `Portals`, `ExtendedTexInfo` |
+| What fills a place, and whether a player would be stuck there | `Game.contents`, `Level.is_stuck_at` |
+| Planes with the precision that compilers need | `PlaneF64` |
+| Which folder is a game's own | `Game.folder`, `is_game_folder` |
+
 A file for Hexen II starts like one for Quake, so the models tell them apart, as in FTEQW. The levels of Quake III and later games are refused. So are those of version 28, from before Quake came out, which FTEQW reads.
 
 The levels of Blue Shift, an add-on for Half-Life, have their planes where the entities should be, and the other way round. They're read as FTEQW does it, but that was only tried with a level made for the test, and with none of the game's own.
@@ -54,7 +68,9 @@ The re-release has the levels of Quake 64 as an add-on. They are Quake's but for
 
 ## One level for all games
 
-A `Level` is the same for every game, and `level.game` says whose numbers it has. What a game doesn't have is empty or 0. Where the games say the same thing in different ways, one question fits all: `Level.row` and `Level.cluster` for what a leaf sees, `Game.matter` for what fills it, `Level.light_map` and `Level.samples` for the light, and `Textures.get` for a texture, which is only a name in Quake II.
+A `Level` is the same for every game, and `level.game` says whose numbers it has. What a game doesn't have is empty or 0. Where the games say the same thing in different ways, one question fits all: `Level.row` and `Level.cluster` for what a leaf sees, `Level.hearing_row` for what it hears, `Game.contents` for what fills it, `Level.light_map` and `Level.samples` for the light, and `Textures.get` for a texture, which is only a name in Quake II.
+
+Only Quake II's levels say what can be heard from a leaf. In the others `hearing_row` is -1, which `unpack_row` takes for everything.
 
 [layout.blood](layout.blood) lists each entry's fields once, for reading and writing, with the rules for a sound entry.
 
@@ -76,9 +92,9 @@ What `entities_text` writes reads back the same, without the old spaces and comm
 
 Quake II's levels have no lump of textures. Here `level.textures` has each name once, without a picture, and a `TexInfo` has its number as in the other games.
 
-A missing texture doesn't make a level damaged, since some of Quake's own have them, and neither does a number that no texture has. `Textures.get` returns `None` for both, and for a texture whose pictures run past the end of the lump, and the caller decides what to draw. FTEQW draws a chequered picture for a missing texture, and one of the others for a number that is too high.
+A missing texture doesn't make a level damaged, since some of Quake's own have them, and neither does a number that no texture has. `Textures.get` returns `None` for both, and for a texture whose pictures run past the start of the next one, and the caller decides what to draw. FTEQW draws a chequered picture for a missing texture, and one of the others for a number that is too high.
 
-Half-Life's textures have a `palette` of 256 colours each. What some tools put after the pictures of a texture, such as a picture in more colours, stays in the lump, but `Textures.get` doesn't show it, and `Textures.from_list` makes a new lump without it.
+Half-Life's textures have a `palette` of 256 colours each, and one that says another number is damaged. What some tools put after the pictures of a texture, such as a picture in more colours, stays in the lump, but `Textures.get` doesn't show it, and `Textures.from_list` makes a new lump without it.
 
 ## Light
 
@@ -111,9 +127,13 @@ A level that is read and written again has the same lumps, though not always the
 
 The old formats have 16 bits for most numbers. Writing a level that needs more fails and names the lump or the extra lump, and `Format.wider` names the format with more room, if the game has one. Only `BSP2` and Qbism's format have fractions in the bounds of nodes and leaves. In the others the bounds grow to the next whole number.
 
+`Level.to_bytes` doesn't look at what the numbers name. If you changed a level, `Level.check` holds it to the rules that files are read by: whatever it refuses, `Level.from_bytes` would refuse too. It looks at every entry, so call it once at the end.
+
 ## Extra lumps
 
 The extra lumps that later tools put after the lumps, called BSPX, are kept as they are. If you change the faces or the light, take the extra lumps that go with them out of `level.extra_lumps`. A damaged list of extra lumps counts as none, as in FTEQW. So does one of more than 64 extra lumps, or one whose extra lumps are larger together than the file.
+
+`ExtraLump.from_brush_list`, `from_face_grids` and `from_light_grid` make one, and fail with `TooBig` if a number doesn't fit.
 
 Any extra lump can be read as bytes. For these there is more:
 

@@ -18,7 +18,7 @@ wad.lumps_to_bytes([lump, face])                            // the bytes of a WA
 ```
 
 - **Capitals make no difference in a name**, as in Quake. If a name is there twice, the first one counts.
-- **A damaged picture counts as missing.**
+- **A damaged picture counts as missing.** A texture or a picture ends where the WAD's list says, so a damaged one never shows the next one's texels.
 - **In a picture 255 is a hole**, and among the letters it's 0.
 - **`WAD2` is Quake's kind, and `WAD3` Half-Life's**, where every texture has a palette of its own. `has_palettes` tells them apart. It writes `WAD3` if the textures have palettes.
 - **Quake's last 32 colours shine in the dark.** `to_texture` uses them only if its last argument is `.All`. In the smaller sizes each texel is then a hole, a lamp or a wall, whichever most of its pixels are, and never a mix.
