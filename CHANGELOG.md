@@ -10,6 +10,7 @@ Your weapons fire with the key in a game on another machine, in any mod. And a g
 
 - **Weapons that fire at once.** With others, a shot waited until the server had said so. Now you [hear it, see the flash and have a round less](docs/playing/with-others.md#weapons-that-fire-at-once) in the picture after the key, however far away the server is. It works in any mod, and nobody has to change one for it. What you hit still comes from the server. Now and then you see a shot that it never fired, because you had just been killed. Both ends need this version, and the same version of the mod. Hexen II waits as before. `cl_predict_weapons 0` turns it off, and so does **Shoot at once** in the menu.
 - **A shot that gets lost is heard.** If the packet with your own shot didn't arrive, the shot was silent. With weapons that fire at once, it isn't.
+- **Files that a mod writes.** What a mod had written to a file without closing it was lost when you quit, went to another server, or came to a level with another program. Now it's kept.
 
 **For those who make things.**
 
@@ -18,6 +19,12 @@ Your weapons fire with the key in a game on another machine, in any mod. And a g
 - **`__inout` with `--std=qcc`.** What a call passed there never arrived, and of a struct only the first three words did. `bqcc` passes all of it now.
 - **Structs on entities, from QuakeC to Blood.** [`bqcc --emit=blood`](docs/reference/quakec-to-blood.md) takes `.Loadout loadout;`, `__inout`, and `__out` for a result. So Horde can go to QuakeC and back, and plays the same afterwards.
 - **When a part of a struct is read.** In a game in Blood, `f(w.gun.kick, g(mut w))` passes the vector as `g` leaves it. Compiled, it passed the one from before, and now both do the same.
+- **Sums of whole numbers.** With two global `int`s that have a first value, `N + M` came out wrong if a function had put both into a `float` before. `bqcc` says now, as it does without that, that the sum takes instructions that FTEQW added.
+- **`sizeof(self.many[i])`** compiles however long the array is.
+- **`bqcc --engines --json`** has `"has_all":false` for an engine that runs nothing of the program. For one that refuses it, there's only the reason.
+- **Notes about recursion** from `bqcc --emit=blood` follow loops that may not run, `break` and `continue`. Some were missing, and some were wrong.
+- **`bqcvm decompile`** gives up only on the function if sums nest too deep behind a pointer, and not on the whole program. If it can't write to a folder, it says which.
+- **A full disk.** `bqcc` ended without a word if what it prints couldn't be written. It says so now, unless somebody has only stopped reading.
 
 ## 0.1.6
 
