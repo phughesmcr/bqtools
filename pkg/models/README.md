@@ -28,6 +28,7 @@ As in every engine, the background of a skin gets the colours next to it, so tha
 **Texts beside a model** can change it:
 
 - `model.add_skins(files)` gives an `.md3` or an `.iqm` the skins from the files that `models.skin_files` names, such as `progs/gun.md3_0.skin`. A line such as `body,textures/red.tga` or `replace "body" "textures/red"` says which picture a part has, and `nodraw` hides it. A picture of an `.md3` that is clear in places still hides what's behind it, unless the model's flags say that it has holes: `model.has_clear_pictures` is only for an `.iqm`.
+- `model.dress(Outfit.from_bytes(text))` has one thing wear such a file, which a program names while the game runs. Lines such as `qwskin "base"`, `q1upper 4` or `q1lower 0xff0000` stand for a player's skin, shirt and trousers.
 - `.framegroups` puts the poses of any model together into frames: `0 15 10 1 hover` has the first pose, how many there are, how many a second, and whether they start again.
 - `.events` says what happens in a frame, such as a step that can be heard.
 

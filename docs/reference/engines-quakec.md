@@ -409,7 +409,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `ambientsound` | 74 | SC | SC | S | SC | Yes |
 | `anglemod` | 102 | SC | SC | - | - | Yes |
 | `anglesub` |  | SC | - | - | - | Yes |
-| `applycustomskin` | 378 | C | - | - | - | Nothing |
+| `applycustomskin` | 378 | C | - | - | - | Yes |
 | `argc` |  | C | SCM | SC | - | Yes |
 | `argescape` | 295 | SCM | - | - | - | Yes |
 | `argv` | 442 | SCM | SCM | SC | SCM | Yes |
@@ -754,7 +754,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `lightstylestatic` | 5 | H | - | - | - | H |
 | `lightstylevalue` | 71 | H | - | - | - | H |
 | `loadcubemap` | 358 | - | - | - | C | - |
-| `loadcustomskin` | 377 | C | - | - | - | Nothing |
+| `loadcustomskin` | 377 | C | - | - | - | Yes |
 | `loadfont` | 357 | CM | - | - | CM | Yes |
 | `loadfromdata` | 529 | SCM | - | - | SCM | Yes |
 | `loadfromfile` | 530 | SCM | - | - | SCM | Yes |
@@ -922,7 +922,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `registercvar` | 93 | SCM | SC | - | SCM | Yes |
 | `registertempent` | 208 | C | - | - | - | Nothing |
 | `RegisterTempEnt` | 208 | S | - | - | - | Nothing |
-| `releasecustomskin` | 379 | C | - | - | - | Nothing |
+| `releasecustomskin` | 379 | C | - | - | - | Yes |
 | `remapshader` |  | C | - | - | - | Nothing |
 | `remove` | 15 | SCM | SCM | S | SCM | Yes |
 | `removeentity` |  | C | - | - | - | Yes |
@@ -962,7 +962,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `setclass` | 66 | H | - | - | - | H |
 | `setcolor` | 401 | SC | S | - | S | Yes |
 | `setcursormode` | 343 | CM | CM | - | C | Yes |
-| `setcustomskin` | 376 | CM | - | - | - | Nothing |
+| `setcustomskin` | 376 | CM | - | - | - | Yes |
 | `sethostcachemasknumber` | 617 | CM | Nothing | - | M | Nothing |
 | `sethostcachemaskstring` | 616 | CM | Nothing | - | M | Nothing |
 | `sethostcachesort` | 619 | CM | CM | - | M | Nothing |
@@ -1475,7 +1475,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `FTE_QC_CHECKCOMMAND` | Yes | Yes | Yes | - | Yes | Provides a way to test if a console command exists, and whether its a command/alias/cvar |
 | `FTE_QC_CHECKPVS` | Yes | - | - | Yes | Yes |  |
 | `FTE_QC_CROSSPRODUCT` | Yes | Yes | - | - | Yes |  |
-| `FTE_QC_CUSTOMSKINS` | Yes | - | - | - | - | The engine supports the use of q3 skins, as well as the use of such skin 'files' to specify rich top+bottom colours, qw skins, |
+| `FTE_QC_CUSTOMSKINS` | Yes | - | - | - | Yes | The engine supports the use of q3 skins, as well as the use of such skin 'files' to specify rich top+bottom colours, qw skins, |
 | `FTE_QC_DIGEST_SHA1` | Yes | - | - | - | Yes |  |
 | `FTE_QC_DIGEST_SHA224` | Yes | - | - | - | - |  |
 | `FTE_QC_DIGEST_SHA384` | Yes | - | - | - | Yes |  |

@@ -42,6 +42,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | It can ask | [`getstatf` and its relatives, and about players](../qcvm/table/clients.blood). `sendevent` asks the game's own program |
 | It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off, and text in lines that fit a box. A picture can be a frame of a sprite, or the program's own, from its memory or the bytes of a file |
 | It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and dynamic lights. One of those can stay until the program changes it, and a model can have light of its own, from all around or more of it from one side |
+| It can dress | Its things in [pictures, skins and colours](outfits.blood) other than those of their models, with `setcustomskin` or `loadcustomskin`. The lines are those of a `.skin` file, and `qwskin`, `q1upper` and `q1lower` |
 | It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
 | It can set off | [Effects of a mod](../scene/README.md#effects-of-a-mod) by their names, at a place, along a way or all over a box |
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
@@ -89,6 +90,7 @@ What the page looks like:
 What the views look like:
 
 - **Lines and ribbons turn to the eye that the view has in the end**, and a ribbon is as wide from every side. In FTEQW it gets thin when seen along its length.
+- **A thing that wears pictures of the program's shows the model that it names**, and no newer one in its place. A colour such as `0xff0000` becomes the nearest row of the palette that a player can wear. The lines `compose`, `geomset` and `h2class` count for nothing. A level has room for 64 models in other clothes, those of players among them.
 - **A shape shows from its front**, unless its flags ask for both sides. Scripts for a picture, which can ask for that in FTEQW, aren't read.
 - **A shape whose picture is missing doesn't show.** FTEQW shows a pattern in its place.
 - **`particleeffectquery` gives the name of an effect**, but not the text that describes it.
