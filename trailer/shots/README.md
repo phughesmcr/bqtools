@@ -8,7 +8,6 @@ level e1m3
 first skill 2
 before 4
 lasts 5
-best 2.5
 -1   say give 7; give r 50; impulse 7
 -0.5 hunt ogre
 0    down MOUSE1
