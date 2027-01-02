@@ -35,7 +35,7 @@ has() {
 }
 
 has_horde() {
-    for file in progs.dat horde.wad maps/start.bsp maps/start.lit maps/start.lux; do
+    for file in progs.dat csprogs.dat horde.wad maps/start.bsp maps/start.lit maps/start.lux; do
         [ -s "$1/$file" ] || fail "$name has no $file of horde"
     done
 }
