@@ -1,0 +1,199 @@
+/// `bqbench guns`: players who shoot on bad lines, and how their guns sound to them.
+///
+/// A player's machine runs the game's program ahead of the server, so a shot shows with the key. This plays such a game
+/// with all of it, but the window, the speakers and the network: what the players' machines and the server send goes
+/// from one to the other in here. Then it compares each shot that a player heard with those that the server fired.
+namespace bqbench
+
+@derive(cli.Command)
+struct GunsOptions {
+    @cli.Command(
+        positional: true, value_name: "MAP", help: "the level to play, beside its game's files"
+    ) map: std.path.OsPath
+    @cli.Command(default: "2", value_name: "N", help: "how many players, up to 16") players: u64
+    @cli.Command(default: "60", value_name: "N", help: "for how long, in seconds of the game") seconds: u64
+    @cli.Command(default: "5", value_name: "PERCENT", help: "how many packets get lost each way") loss: u64
+    @cli.Command(default: "1", value_name: "N", help: "how many of them get lost in a row") row: u64
+    @cli.Command(default: "75", value_name: "MS", help: "how long a packet takes one way") delay: u64
+    @cli.Command(default: "5", value_name: "MS", help: "how much longer some take by chance") sway: u64
+    @cli.Command(default: "1", value_name: "N", help: "another number gives another game") seed: u64
+    @cli.Command(help: "play against each other, and not together") deathmatch: bool
+    @cli.Command(value_name: "COMMAND", help: "what each player types first (can be repeated)") command: Vec<str>
+}
+
+/// Plays, and prints how it sounded.
+fn GunsOptions.measure(o: GunsOptions) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, qcvm.Outside, play.Printed
+} fails { std.sys.IoError, tool.CliError } {
+    let .Some(places) = qcserver.Places.check(o.players) else {
+        fail tool.CliError { why: "--players has to be from 1 to 16" }
+    }
+    if o.seconds == 0 { fail tool.CliError { why: "--seconds has to be at least 1" } }
+    if o.loss > 99 { fail tool.CliError { why: "--loss has to be less than 100" } }
+    if o.row == 0 { fail tool.CliError { why: "--row has to be at least 1" } }
+    let range = Range {
+        places, seconds: o.seconds, seed: o.seed, is_deathmatch: o.deathmatch, commands: o.command.clone()
+        line: Line {
+            loss: o.loss, row: o.row, delay: o.delay.to_f64() / 1000.0, sway: o.sway.to_f64() / 1000.0
+        }
+    }
+    let heard = range.play(o.map)?
+    std.sys.Stdio.write_out(heard.to_text(range))?
+}
+
+/// Who shoots, and for how long.
+struct Range {
+    places: qcserver.Places
+    seconds: u64
+    seed: u64
+    line: Line
+    is_deathmatch: bool
+    /// What each player types first.
+    commands: Vec<str>
+}
+
+/// How long they have to come in before anything counts.
+priv const COMES_IN: u64 = 4
+
+/// How long after the last shot the last packets arrive.
+priv const RINGS_OUT: f64 = 1.5
+
+/// How often the server gives everybody health, guns and ammunition, in frames. In between they run out of some.
+priv const SUPPLIES: u64 = 8 * FRAME_RATE
+
+fn Range.play(r: Range, map: std.path.OsPath) -> Heard
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, qcvm.Outside, play.Printed } fails { tool.CliError }
+{
+    try { r.shoot(map)? } catch {
+        play.CantStart { why } => fail tool.CliError { why }
+        tool.CliError { why } => fail tool.CliError { why }
+        error => fail tool.CliError { why: error.message() }
+    }
+}
+
+priv fn Range.shoot(r: Range, map: std.path.OsPath) -> Heard
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, qcvm.Outside, play.Printed }
+    fails { engine.Error, tool.CliError, play.CantStart }
+{
+    let rules = if r.is_deathmatch { [("deathmatch", "1")] } else { [("coop", "1")] }
+    let server = Crowded.open(game_on(map)?, r.places, RANGE_AT, r.seed, rules)?
+    let shooters: Vec<Shooter> = []
+    for i in 0..r.places {
+        shooters.push(Shooter.new(i, map, r.line, r.seed * 100 + i, r.commands, wire.SECOND.to_f64())?)
+    }
+    let heard = Heard {}
+    let random = std.rand.seeded(r.seed)
+    let starts = COMES_IN * FRAME_RATE
+    for i in 0..starts + r.seconds * FRAME_RATE {
+        // No clock of a server's starts at 0.
+        let now = wire.SECOND + i * wire.SECOND / FRAME_RATE
+        let seconds = in_seconds_of(now)
+        for shooter in mut shooters {
+            for parcel in shooter.going.take_due(seconds) {
+                server.service.host.receive(now, shooter.address, parcel.bytes)
+            }
+        }
+        if i >= starts && i % SUPPLIES == 0 {
+            supply(mut server.game.server, mut random) catch {
+                kind => fail engine.Error.Program { map: server.game.map.clone(), kind }
+            }
+        }
+        let (events, datagrams) = server.run_frame(now)
+        for shooter in mut shooters {
+            for event in events { shooter.note(event, seconds) }
+            for datagram in datagrams {
+                if datagram.to == shooter.address { shooter.coming.carry(RANGE_AT, datagram.bytes, seconds) }
+            }
+        }
+        let places = places_of(server.game.server) catch {
+            kind => fail engine.Error.Program { map: server.game.map.clone(), kind }
+        }
+        for shooter in mut shooters { shooter.play(seconds, i >= starts, places)? }
+    }
+    let from = in_seconds_of(wire.SECOND) + COMES_IN.to_f64()
+    for shooter in shooters { heard.add(shooter.compare(from, from + r.seconds.to_f64() - RINGS_OUT, r.line.delay)) }
+    heard
+}
+
+priv const RANGE_AT: std.sys.SocketAddr = std.sys.SocketAddr.localhost(26_000)
+
+/// Who is in the game, and where.
+priv fn places_of(server: qcserver.Server) -> Vec<(qcvm.Entity, vec.Vec3)> fails { qcvm.Fault.Kind } {
+    let places: Vec<(qcvm.Entity, vec.Vec3)> = []
+    for player in server.joined_players() { places.push((player, server.vm.vector(player, .Origin)?)) }
+    places
+}
+
+/// All guns of id's game in `items`.
+priv const ALL_GUNS: i32 = 0x107f
+
+/// Everybody is well again, and has all guns but never the same ammunition.
+priv fn supply(mut server: qcserver.Server, mut random: std.rand.Rng) fails { qcvm.Fault.Kind } {
+    for player in server.joined_players() {
+        if server.vm.float(player, .Health)? <= 0.0 { continue }
+        server.vm.set_float(player, .Health, 250.0)?
+        server.vm.set_float(player, .Items, (server.whole(player, .Items)? | ALL_GUNS).to_f32())?
+        for (ammo, most) in [(qcvm.Field.AmmoShells, 40u64), (.AmmoNails, 120), (.AmmoRockets, 12), (.AmmoCells, 30)] {
+            server.vm.set_float(player, ammo, random.below(most).to_f32())?
+        }
+    }
+}
+
+/// How it all sounded.
+@derive(std.Default)
+struct Heard {
+    /// What the server fired.
+    fired: u64 = 0
+    /// Those of them that the player heard with the key.
+    at_once: u64 = 0
+    /// Those that the player heard only when the server said so.
+    late: u64 = 0
+    twice: u64 = 0
+    missing: u64 = 0
+    /// What the player heard, and the server never fired.
+    never: u64 = 0
+    /// How many bytes came and went, and for how many seconds.
+    came: u64 = 0
+    went: u64 = 0
+    seconds: f64 = 0.0
+    /// How long the players' machines worked for a picture as a rule, and at the slowest hundredth, in nanoseconds.
+    usual: u64 = 0
+    slow: u64 = 0
+}
+
+fn Heard.add(mut h: Heard, more: Heard) {
+    h.fired += more.fired
+    h.at_once += more.at_once
+    h.late += more.late
+    h.twice += more.twice
+    h.missing += more.missing
+    h.never += more.never
+    h.came += more.came
+    h.went += more.went
+    h.seconds += more.seconds
+    h.usual = std.num.max(h.usual, more.usual)
+    h.slow = std.num.max(h.slow, more.slow)
+}
+
+fn Heard.to_text(h: Heard, range: Range) -> str {
+    let places: u64 = range.places
+    """
+    $places players for ${range.seconds} s. ${range.line.loss}% get lost each way, ${range.line.row} in a row.
+    The server fired ${h.fired} shots.
+    With the key:     ${h.share(h.at_once)}
+    Late:             ${h.share(h.late)}
+    Twice:            ${h.share(h.twice)}
+    Missing:          ${h.share(h.missing)}
+    Never fired:      ${h.share(h.never)}
+    Each player gets ${h.rate(h.came)} and sends ${h.rate(h.went)}.
+    A picture takes ${in_milliseconds(h.usual)}, and one in a hundred over ${in_milliseconds(h.slow)}.
+
+    """
+}
+
+/// So many of the shots, and how many of a hundred that is.
+priv fn Heard.share(h: Heard, count: u64) -> str {
+    "$count (${std.text.fmt_f64_fixed(count.to_f64() * 100.0 / std.num.max(h.fired, 1).to_f64(), 2)}%)"
+}
+
+priv fn Heard.rate(h: Heard, bytes: u64) -> str { "${(bytes.to_f64() / h.seconds).round().to_u64()} bytes/s" }

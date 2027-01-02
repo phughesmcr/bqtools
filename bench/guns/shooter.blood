@@ -1,0 +1,183 @@
+/// A player with a gun, for `bqbench guns`.
+namespace bqbench
+
+/// A player's whole machine, without a window or speakers.
+struct Shooter {
+    address: std.sys.SocketAddr
+    session: play.Session
+    coming: Way
+    going: Way
+    priv random: std.rand.Rng
+    /// Until when they go on with what they do.
+    priv changes: f64 = 0.0
+    /// What the server fired, what this machine fired by itself, and what it heard from the server.
+    priv fired: Vec<Bang> = []
+    priv own: Vec<Bang> = []
+    priv told: Vec<Bang> = []
+    priv came: u64 = 0
+    priv went: u64 = 0
+    /// How long each picture took, in nanoseconds.
+    priv work: Vec<u64> = []
+}
+
+/// The sound of a shot, and when it began.
+@derive(Eq)
+priv struct Bang {
+    name: str
+    at: f64
+}
+
+priv fn Bang.is_in(b: Bang, from: f64, to: f64) -> bool { b.at >= from && b.at < to }
+
+/// The channel on which a player's weapon sounds.
+priv const WEAPON_CHANNEL: i32 = 1
+
+fn Shooter.new(number: u64, map: std.path.OsPath, line: Line, seed: u64, commands: [str], now: f64) -> Shooter
+    needs { std.sys.Env, std.sys.Fs, qcvm.Outside, play.Printed } fails { play.CantStart }
+{
+    let typed = commands.to_vec()
+    typed.push("_cl_name guest$number")
+    typed.push("connect $RANGE_AT")
+    let options = play.StartOptions {
+        app: play.App { hears: true, goes_on: true, is_repeatable: true }, level: .Some(map.clone()), commands: typed
+    }
+    let session = play.Session.open(options, .OnlyView, now)?
+    Shooter {
+        address: std.sys.SocketAddr.localhost((40_000 + number).to_u16()), session
+        coming: Way.new(line, seed + COMING), going: Way.new(line, seed + GOING), random: std.rand.seeded(seed)
+    }
+}
+
+/// Notes what this player's gun did on the server.
+fn Shooter.note(mut s: Shooter, event: seen.Event, now: f64) {
+    let player = s.session.round.seat.client.player
+    if event is .Sound { entity, channel, name, .. } && entity == player && channel == WEAPON_CHANNEL {
+        s.fired.push(Bang { name: name.clone(), at: now })
+    }
+}
+
+/// Runs the machine for a picture.
+fn Shooter.play(mut s: Shooter, now: f64, shoots: bool, others: [(qcvm.Entity, vec.Vec3)])
+    needs { std.sys.Clock, std.sys.Fs, qcvm.Outside, play.Printed } fails { engine.Error }
+{
+    for parcel in s.coming.take_due(now) {
+        s.came += parcel.bytes.len()
+        s.session.receive(parcel.address, parcel.bytes, now)
+    }
+    if shoots { s.decide(now, others) }
+    let start = std.sys.Clock.now()
+    let _ = s.session.advance(now)?
+    let middle = std.sys.Clock.now()
+    s.told.append_move(s.take_bangs(now))
+    let end = std.sys.Clock.now()
+    s.session.act_afar(now)
+    s.work.push(std.sys.Clock.now() - end + middle - start)
+    s.own.append_move(s.take_bangs(now))
+    for datagram in s.session.take_datagrams() {
+        if datagram.to != RANGE_AT { continue }
+        s.went += datagram.bytes.len()
+        s.going.carry(RANGE_AT, datagram.bytes, now)
+    }
+}
+
+/// What has begun to sound of this player's gun since the last time.
+priv fn Shooter.take_bangs(mut s: Shooter, now: f64) -> Vec<Bang> {
+    let player = s.session.round.seat.client.player.index
+    let .Some(ears) = s.session.camera.ears.take() else { return [] }
+    let noises = std.mem.take(mut ears.noises)
+    ears.start_frame()
+    s.session.camera.ears = .Some(move ears)
+    let bangs: Vec<Bang> = []
+    for noise in noises {
+        if noise.source.owner != player || noise.source.channel != WEAPON_CHANNEL { continue }
+        bangs.push(Bang { name: noise.name.clone(), at: now })
+    }
+    bangs
+}
+
+/// Has the player do something else from time to time: run at somebody, turn, shoot, jump, or take another weapon. The
+/// dead come back with the same keys.
+priv fn Shooter.decide(mut s: Shooter, now: f64, others: [(qcvm.Entity, vec.Vec3)]) {
+    if now < s.changes { return }
+    s.changes = now + s.random.range_f64(0.2, 1.5)
+    let seat = s.session.round.seat
+    let yaw = s.random.range_f32(0.0, 360.0)
+    if s.random.below(2) == 0 && others.find({ other => other.0 == seat.client.player }) is .Some(own) {
+        let way = nearest_way(own.1, others)
+        if way.length() > 0.0 { yaw = way.yaw() }
+    }
+    s.session.round.seat.client.controls.yaw = yaw
+    let choices = [("attack", 3u64), ("forward", 3), ("jump", 1)]
+    for (key, often) in choices {
+        let sign = if s.random.below(4) < often { "+" } else { "-" }
+        s.session.round.seat.commands.add("$sign$key", .Player)
+    }
+    if s.random.below(3) == 0 {
+        s.session.round.seat.commands.add("impulse ${s.random.range_u64(1, 9)}", .Player)
+    }
+}
+
+/// The way to whoever is next to this place, and not in it.
+priv fn nearest_way(from: vec.Vec3, others: [(qcvm.Entity, vec.Vec3)]) -> vec.Vec3 {
+    let nearest = vec.ZERO
+    for (_, place) in others {
+        let way = place.sub(from)
+        if way.length() > 0.0 && (nearest == vec.ZERO || way.length() < nearest.length()) { nearest = way }
+    }
+    nearest
+}
+
+/// How far two sounds of the same shot are from when they should be, in seconds. The nearest find each other first.
+priv const REACHES: [f64; 4] = [0.015, 0.04, 0.1, 0.25]
+
+/// Compares what the player heard with what the server fired between two times, with this delay one way.
+fn Shooter.compare(s: Shooter, from: f64, to: f64, delay: f64) -> Heard {
+    // The server fires a shot later than the player's own machine, and is heard later still.
+    let own = pairs(s.fired, s.own, -delay)
+    let told = pairs(s.fired, s.told, delay)
+    let work = s.work.clone()
+    work.sort()
+    let heard = Heard {
+        came: s.came, went: s.went, seconds: to - from
+        usual: work[work.len() / 2], slow: work[work.len() * 99 / 100]
+    }
+    for i in 0..s.fired.len() {
+        if !s.fired[i].is_in(from, to) { continue }
+        heard.fired += 1
+        match (own.contains(.Some(i)), told.contains(.Some(i))) {
+            (true, false) => heard.at_once += 1
+            (false, true) => heard.late += 1
+            (true, true) => {
+                heard.at_once += 1
+                heard.twice += 1
+            }
+            (false, false) => heard.missing += 1
+        }
+    }
+    for i in 0..s.own.len() { if s.own[i].is_in(from, to) && own[i] is .None { heard.never += 1 } }
+    heard
+}
+
+/// Which shot each of these sounds is of, if they're heard `after` it.
+priv fn pairs(fired: [Bang], heard: [Bang], after: f64) -> Vec<Option<u64>> {
+    let found: Vec<Option<u64>> = Vec.filled(heard.len(), .None)
+    let is_taken = Vec.filled(fired.len(), false)
+    for reach in REACHES {
+        let first = 0u64
+        for i in 0..heard.len() {
+            if found[i] is .Some(_) { continue }
+            let due = heard[i].at - after
+            while first < fired.len() && fired[first].at < due - reach { first += 1 }
+            let at = first
+            while at < fired.len() && fired[at].at <= due + reach {
+                if !is_taken[at] && fired[at].name == heard[i].name {
+                    is_taken[at] = true
+                    found[i] = .Some(at)
+                    break
+                }
+                at += 1
+            }
+        }
+    }
+    found
+}
