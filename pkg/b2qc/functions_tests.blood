@@ -1,0 +1,410 @@
+/// Functions, what they call their own entity, and functions as values.
+namespace b2qc
+
+test "a function changes only what it's given as `mut`" {
+    let bump = "fn bump(mut x: f32) { x += 1.0 }\n"
+    assert complaint_about("${bump}fn f() { let n: f32 = 1.0\n bump(mut n) }") == "transpiled"
+    let one_sided = "there's no QuakeC for a `mut` that only the call has, or only the function"
+    assert complaint_about("${bump}fn f() { let n: f32 = 1.0\n bump(n) }") == "3:7: $one_sided"
+    assert complaint_about("fn show(x: f32) {}\nfn f() { let n: f32 = 1.0\n show(mut n) }") == "3:11: $one_sided"
+    assert complaint_about("${bump}fn f() { bump(mut 1.0) }")
+        .ends_with("only a variable, or a field, can be assigned")
+    assert complaint_about("${WORLD}fn f(mut act: Option<fn(mut World, qc.Entity)>) {}")
+        .ends_with("there's no QuakeC for a function as a `mut` parameter")
+    let world = "struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> }\nstruct Edict { health: f32 }\n"
+    assert complaint_about("$world${bump}fn f(mut w: World, e: qc.Entity) { bump(mut w.ents[e].health) }")
+        == "4:45: there's no QuakeC for changing an entity's field through a `mut`, which Blood's arenas refuse: change a copy, and store that"
+    assert complaint_about("${WORLD}fn g(act: fn(mut World, qc.Entity, mut f32)) {}")
+        .ends_with("there's no QuakeC for a function value that changes what it's given")
+}
+
+test "a function value is refused where QuakeC can't put one" {
+    assert complaint_about("struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict>\n act: Option<fn(mut World, qc.Entity)> = .None } struct Edict {}")
+        == "2:2: there's no QuakeC for a function kept in the world: keep it on an entity"
+    assert complaint_about(
+        "${WORLD}fn f(w: World, e: qc.Entity) -> Option<fn(mut World, qc.Entity)> { w.ents[e].think }"
+    )
+        == "2:1: there's no QuakeC for returning a function"
+}
+
+test "a function that's moved into a field is an argument like any other" {
+    assert functions("""
+        fn finish(mut w: World, me: qc.Entity, move what: Option<fn(mut World, qc.Entity)>) { w.ents[me].think = what }
+        fn wait(mut w: World, me: qc.Entity) {
+            let think = w.ents[me].think
+            finish(mut w, me, move think)
+        }
+        """)? == """
+        void() think_2_held =
+        {
+        };
+
+        void(entity me, void() what) finish =
+        {
+        \tme.think = what;
+        };
+
+        void() wait =
+        {
+        \tthink_2_held = self.think;
+        \tfinish(self, think_2_held);
+        };
+
+        """
+}
+
+test "a function on an enum is called with a dot, and is a plain one in QuakeC" {
+    let game = """
+        enum SuperGun { Axe, Nailgun }
+        struct Kit { guns: f32 = 0.0 }
+        fn SuperGun.at(key: u32) -> SuperGun { if key == 2 { .Nailgun } else { .Axe } }
+        fn SuperGun.damage(gun: SuperGun, times: f32, bonus: f32 = 1.0) -> f32 {
+            match gun {
+                .Axe => times
+                .Nailgun => gun.next().damage(times) + bonus
+            }
+        }
+        fn SuperGun.next(gun: SuperGun) -> SuperGun { if gun == .Axe { .Nailgun } else { .Axe } }
+        fn super_gun_at(key: u32) -> bool { key == 1 }
+        fn Kit.new() -> Kit { Kit {} }
+        fn f(mut w: World, gun: SuperGun) {
+            w.score = gun.damage(2.0) + SuperGun.at(2).damage(3.0, bonus: 4.0) + SuperGun.damage(.Axe, 5.0)
+            if super_gun_at(1) { w.score = SuperGun.Nailgun.next().damage(6.0) }
+        }
+        """
+    let program = functions(game)?
+    assert program.contains("float(float gun, float times, float bonus) super_gun_damage =")
+    assert program.contains("return super_gun_damage(super_gun_next(gun), times, 1) + bonus;")
+    assert program.contains("t2 = t1 + super_gun_damage(super_gun_at(2), 3, 4);")
+    assert program.contains("score = t2 + super_gun_damage(SUPER_GUN_AXE, 5, 1);")
+    // A plain function of the game's can have the name already.
+    assert program.contains("if (super_gun_at_2(1))")
+    assert program.contains("score = super_gun_damage(super_gun_next(SUPER_GUN_NAILGUN), 6, 1);")
+
+    // What's wrong with a call is said as for a plain function, without counting what's before the dot.
+    let gun = "enum Gun { Axe }\nfn Gun.name(gun: Gun) -> str { \"Axe\" }\nfn Gun.at(key: f32) -> Gun { .Axe }\n"
+    assert complaint_about("${gun}fn f(gun: Gun) { gun.name(1.0) }")
+        == "4:18: wrong number of arguments to `name`: expected 0, found 1"
+    assert complaint_about("${gun}fn f() { Gun.name() }")
+        == "4:10: wrong number of arguments to `name`: expected 1, found 0"
+    assert complaint_about("${gun}fn f(gun: Gun) { gun.at() }") == "4:18: unknown method `at`"
+    assert complaint_about("${gun}fn f(gun: Gun) -> f32 { gun.name() }") == "4:25: expected `f32`, found `str`"
+    assert complaint_about("${gun}fn Gun.name(gun: Gun) {}") == "4:1: `Gun.name` is defined twice"
+    assert complaint_about("${gun}fn Gun.first() -> Gun fails { E } { .Axe }").contains("a QuakeC function can't fail")
+}
+
+test "a function on an enum may leave `self` different, and is a value like any other" {
+    let game = """
+        enum Mood { Calm, Angry }
+        fn Mood.think(mut w: World, me: qc.Entity) { w.ents[me].think = .None }
+        fn Mood.stir(mood: Mood, mut w: World, me: qc.Entity) { Mood.think(mut w, me) }
+        fn start(mut w: World, me: qc.Entity) { w.ents[me].think = .Some(Mood.think) }
+        fn twice(mut w: World, me: qc.Entity, other: qc.Entity) {
+            Mood.Calm.stir(mut w, other)
+            Mood.Angry.stir(mut w, me)
+        }
+        fn last(mut w: World, me: qc.Entity) {
+            w.score = 1.0
+            Mood.Calm.stir(mut w, me)
+        }
+        """
+    let program = functions(game)?
+    assert program.contains("\tself.think = mood_think;")
+    assert program.contains("\tme = self;\n\tother_2 = other;\n\tmood_stir(MOOD_CALM, other_2);\n\tmood_stir(MOOD_ANGRY, me);")
+    assert program.contains("\tscore = 1;\n\tmood_stir(MOOD_CALM, self);")
+}
+
+test "whether an `Option` has a function is a number wherever QuakeC wants one" {
+    let game = """
+        fn f(w: World, me: qc.Entity) -> bool { w.ents[me].think is .Some(_) || w.score > 1.0 }
+        fn g(w: World, me: qc.Entity) -> bool { !(w.ents[me].think is .Some(_)) && w.score > 1.0 }
+        fn h(mut w: World, me: qc.Entity) {
+            if w.ents[me].think is .Some(_) { w.score = 2.0 }
+        }
+        """
+    let program = functions(game)?
+    assert program.contains("return !!me.think || score > 1;")
+    assert program.contains("return !me.think && score > 1;")
+    assert program.contains("\tif (self.think)\n")
+}
+
+test "a function that starts with animate has a state line" {
+    let game = """
+        const RUN: f32 = 4.0
+        fn run1(mut w: World, me: qc.Entity) { w.animate(me, RUN + 1.0, run2) }
+        fn run2(mut w: World, me: qc.Entity) {
+            w.animate(me, 6.0, run1)
+            w.score = 1.0
+        }
+        """
+    assert functions(game)? == "void() run1 = [5, run2]\n{\n};\n\nvoid() run2 = [6, run1]\n{\n\tscore = 1;\n};\n"
+}
+
+test "a frame that QuakeC can't write as a number is animated at length" {
+    let quakec = functions("""
+        const HUGE: f32 = 1000000000000000000.0
+        fn run(mut w: World, me: qc.Entity) {}
+        fn f(mut w: World, me: qc.Entity) { w.animate(me, HUGE * HUGE * HUGE, run) }
+        """)?
+    assert quakec.contains("self.frame = HUGE * HUGE * HUGE;")
+    assert !quakec.contains("inf")
+}
+
+test "anything but a function's own entity, or a frame that's worked out, is animated at length" {
+    let game = """
+        fn stop(mut w: World, me: qc.Entity) {}
+        fn f(mut w: World, me: qc.Entity) { w.animate(me, w.score, stop) }
+        fn g(mut w: World, me: qc.Entity, other: qc.Entity) { w.animate(other, 1.0, stop) }
+        """
+    let program = functions(game)?
+    assert program.contains("self.frame = score;\n\tself.nextthink = time + 0.1;\n\tself.think = stop;")
+    assert program.contains("other.frame = 1;")
+}
+
+test "a function uses `self` as it is up to its last call" {
+    let game = """
+        fn a(mut w: World, me: qc.Entity) {}
+        fn b(mut w: World, me: qc.Entity, other: qc.Entity) {
+            w.score = 1.0
+            if w.ents[me].think is .Some(think) { think(mut w, me) } else { b(mut w, other, me) }
+        }
+        """
+    assert functions(game)?.contains("""
+        	score = 1;
+        	if (self.think)
+        		self.think();
+        	else
+        	{
+        		t1 = self;
+        		self = other;
+        		other = t1;
+        		b();
+        	}
+        """)
+}
+
+test "a function keeps its entity where a call may leave `self` different" {
+    let game = """
+        fn a(mut w: World, me: qc.Entity) { w.ents[me].think = .None }
+        fn b(mut w: World, me: qc.Entity, other: qc.Entity) {
+            a(mut w, other)
+            a(mut w, me)
+        }
+        """
+    let program = functions(game)?
+    assert program.contains("\tself.think = world.no_function;")
+    assert program.contains("\tme = self;\n\tother_2 = other;\n\tself = other_2;\n\ta();\n\tself = me;\n\ta();")
+}
+
+test "a function value that has to last gets a local, which id's compiler doesn't have" {
+    assert functions("""
+        fn a() {}
+        fn b(mut w: World, me: qc.Entity) {
+            let f = w.ents[me].think
+            a()
+            if f is .Some(g) { g(mut w, me) }
+        }
+        fn c(mut w: World, me: qc.Entity) {
+            let next: Option<fn(mut World, qc.Entity)> = .Some(b)
+            for _ in 0..3 { w.ents[me].think = next }
+        }
+        """)? == """
+        void() a =
+        {
+        };
+
+        void() b =
+        {
+        \tlocal entity me;
+        \tlocal void() f;
+        \tme = self;
+        \tf = me.think;
+        \ta();
+        \tif (f)
+        \t{
+        \t\tself = me;
+        \t\tf();
+        \t}
+        };
+
+        void() c =
+        {
+        \tlocal void() next;
+        \tlocal float i;
+        \tnext = b;
+        \ti = 0;
+        \twhile (i < 3)
+        \t{
+        \t\tself.think = next;
+        \t\ti = i + 1;
+        \t}
+        };
+
+        """
+}
+
+test "a function value isn't lost to one that a call makes before it's used" {
+    assert functions("""
+        fn set(mut w: World, me: qc.Entity, f: Option<fn(mut World, qc.Entity)>, n: f32) { w.ents[me].think = f }
+        fn a(mut w: World, me: qc.Entity) {}
+        fn b(mut w: World, me: qc.Entity) {}
+        fn pick(mut w: World, me: qc.Entity) -> f32 {
+            set(mut w, me, if w.score > 0.0 { .Some(a) } else { .Some(b) }, 1.0)
+            2.0
+        }
+        fn f(mut w: World, me: qc.Entity) {
+            set(mut w, me, if w.score < 0.0 { .Some(a) } else { .Some(b) }, pick(mut w, me))
+        }
+        """)? == """
+        void(entity me, void() f_2, float n) set =
+        {
+        \tme.think = f_2;
+        };
+
+        void() a =
+        {
+        };
+
+        void() b =
+        {
+        };
+
+        float(entity me) pick =
+        {
+        \tlocal void() t1;
+        \tif (score > 0)
+        \t\tt1 = a;
+        \telse
+        \t\tt1 = b;
+        \tset(me, t1, 1);
+        \treturn 2;
+        };
+
+        void() f =
+        {
+        \tlocal entity me;
+        \tlocal void() t1;
+        \tlocal float t2;
+        \tme = self;
+        \tif (score < 0)
+        \t\tt1 = a;
+        \telse
+        \t\tt1 = b;
+        \tt2 = pick(me);
+        \tset(me, t1, t2);
+        };
+
+        """
+}
+
+test "a function value can take more than its entities, and give something back" {
+    assert functions("""
+        fn always(mut _w: World, _me: qc.Entity, _e: qc.Entity) -> bool { true }
+        fn ask(mut w: World, me: qc.Entity, e: qc.Entity, test_it: fn(mut World, qc.Entity, qc.Entity) -> bool) -> bool {
+            let is_so = test_it(mut w, me, e)
+            is_so && test_it(mut w, e, me)
+        }
+        fn f(mut w: World, me: qc.Entity) -> bool { ask(mut w, me, qc.WORLD, always) || always(mut w, me, me) }
+        """)? == """
+        float(entity _e) always =
+        {
+        \treturn 1;
+        };
+
+        float(entity me, entity e, float(entity v1) test_it) ask =
+        {
+        \tlocal float is_so, t1;
+        \tself = me;
+        \tis_so = test_it(e);
+        \tt1 = is_so;
+        \tif (t1)
+        \t{
+        \t\tself = e;
+        \t\tt1 = test_it(me);
+        \t}
+        \treturn t1;
+        };
+
+        float(entity me) f =
+        {
+        \tlocal float t1;
+        \tt1 = ask(me, world, always);
+        \tif (!t1)
+        \t{
+        \t\tself = me;
+        \t\tt1 = always(me);
+        \t}
+        \treturn t1;
+        };
+
+        """
+    let world = "struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> } struct Edict { hurt: Option<fn(mut World, qc.Entity, f32) -> ()> }\n"
+    let plain =
+        "$world\nfn f(mut w: World, me: qc.Entity) { if w.ents[me].hurt is .Some(hurt) { hurt(mut w, me, 3.0) } }"
+    assert complaint_about(plain) == "transpiled"
+    assert complaint_about(plain.replace("-> ()", "-> f32")).ends_with("expected `()`, found `f32`")
+}
+
+test "a function value takes a world, then an entity" {
+    assert complaint_about("fn g() {}\nfn f() { let x = g }")
+        == "2:18: there's no QuakeC for `g` as a value: the game has no function type that it fits"
+    assert complaint_about("fn f(g: fn(f32) -> f32) {}")
+        .ends_with("there's no QuakeC for this function type: a function value takes a world, then an entity")
+    assert complaint_about("fn f() { let x = .None }")
+        == "1:18: there's no QuakeC for `.None` here, where its type isn't known: name the enum"
+}
+
+test "what a `mut` changes is read before the call or after it, as Blood reads it" {
+    let calls = functions("""
+        fn bump(mut x: f32) -> f32 {
+            x += 1.0
+            x
+        }
+        fn add(a: f32, b: f32) -> f32 { a + b }
+        fn f() -> f32 {
+            let n: f32 = 1.0
+            add(n, bump(mut n)) + n
+        }
+        fn count() {
+            for i in 0..3 { let _ = bump_u32(mut i) }
+        }
+        fn bump_u32(mut x: u32) -> u32 {
+            x += 1
+            x
+        }
+        """)?
+    assert calls.contains("\tt1 = n;\n\tt2 = bump(n);\n\treturn add(t1, t2) + n;")
+    assert calls.contains("\t\ti = count_2;\n\t\tbump_u32(i);\n\t\tcount_2 = count_2 + 1;")
+}
+
+test "an argument that's left out is the parameter's default" {
+    let say = "const LOUD: f32 = 2.0\nfn say(text: str, volume: f32 = LOUD, who: qc.Entity = qc.WORLD) {}"
+    let calls = functions("$say\nfn f(volume: f32) { say(\"a\")\n say(\"b\", volume)\n say(\"c\", who: qc.WORLD) }")?
+    assert calls.contains("\tsay(\"a\", LOUD, world);\n\tsay(\"b\", volume, world);\n\tsay(\"c\", LOUD, world);")
+    assert complaint_about("$say\nfn f() { say() }")
+        .ends_with("wrong number of arguments to `say`: expected 1, found 0")
+    assert complaint_about("$say\nfn f() { say(\"a\", 1.0, qc.WORLD, 2.0) }")
+        .ends_with("wrong number of arguments to `say`: expected 3, found 4")
+}
+
+test "a function that an `if` binds stays the same when the branch gives its variable another" {
+    let program = functions("""
+        fn a(mut w: World, me: qc.Entity) {}
+        fn b(mut w: World, me: qc.Entity) {}
+        fn f(mut w: World, me: qc.Entity) {
+            let next: Option<fn(mut World, qc.Entity)> = .Some(a)
+            if next is .Some(g) {
+                next = .Some(b)
+                g(mut w, me)
+            }
+        }
+        """)?
+    assert program.contains("""
+        	g_held = next_held;
+        	if (g_held)
+        	{
+        		next_held = b;
+        		g_held();
+        	}
+        """)
+}
