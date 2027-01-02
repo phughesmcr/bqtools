@@ -185,6 +185,8 @@ struct Compiler {
     frames: quakec.Frames
     /// The file being compiled.
     file: CurrentFile = CurrentFile {}
+    /// The one that included it, and so on, the nearest last.
+    outer: Vec<CurrentFile> = []
     /// Whether the program has the `itof` or the `ftoi` that makes an `int` a `float` or the other way round, which
     /// takes a call unless FTEQW's instructions do it.
     has_converter: bool
@@ -282,6 +284,10 @@ priv fn conclude(
     Compiled { warnings, ..compiled }
 }
 
+/// The checker found something wrong, so there's nothing to compile.
+@derive(Copy)
+priv struct NotRight {}
+
 /// Compiles files that are checked, or will be: before each definition, `wait` gets how many have to be, and says
 /// whether they're right.
 priv fn compile_checked(
@@ -298,15 +304,22 @@ priv fn compile_checked(
         constants: Map.new(),
         frames: quakec.Frames.new(),
     }
-    for file in files {
-        if !c.source_file(file, wait) { return .None }
-    }
-    if !wait(ALL) { return .None }
-    if c.scope.has_classes() {
-        for file in files {
-            c.makers(file)
+    let walked = try quakec.walk(files) { step =>
+        match step {
+            .Start(file) => c.start_file(file)
+            .Define(definition) => {
+                c.started += 1
+                if !wait(c.started) { fail NotRight {} }
+                c.definition(definition)
+            }
+            .End(file) => {
+                c.scope.end_file(file)
+                c.leave_file()
+            }
         }
     }
+    if walked.is_err() || !wait(ALL) { return .None }
+    if c.scope.has_classes() { c.makers(files) }
     // One of these can need another.
     while !c.added.is_empty() {
         for (i, added) in std.mem.take(mut c.added) {
@@ -316,48 +329,34 @@ priv fn compile_checked(
     .Some(finish(move c)?)
 }
 
-/// Compiles a file, or stops where one isn't right.
-priv fn Compiler.source_file(mut c: Compiler, file: quakec.File, wait: u64 -> bool) -> bool {
-    let current = CurrentFile {
-        name: file.name.clone(),
-        name_at: c.name_at(file.name),
-        places: if c.extras.has_lines || c.extras.checks_indices { file.places.clone() } else { [] },
-    }
-    let outer = std.mem.replace(mut c.file, current)
+/// Goes on in this file until `leave_file`.
+fn Compiler.enter_file(mut c: Compiler, move file: CurrentFile) { c.outer.push(std.mem.replace(mut c.file, file)) }
+
+/// Goes back to the file that the last one was entered from.
+fn Compiler.leave_file(mut c: Compiler) { c.file = c.outer.pop() ?? CurrentFile {} }
+
+priv fn Compiler.start_file(mut c: Compiler, file: quakec.File) {
+    c.enter_file(
+        CurrentFile {
+            name: file.name.clone(),
+            name_at: c.name_at(file.name),
+            places: if c.extras.has_lines || c.extras.checks_indices { file.places.clone() } else { [] },
+        }
+    )
     c.frames.start_file(c.dialect)
-    let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
-    for definition in file.definitions {
-        c.started += 1
-        if !wait(c.started) { return false }
-        match definition {
-            .Frames(names) => c.frames.add(names, c.file.name_at)
-            .FrameCount(_, count) => { let _ = c.frames.count(count) }
-            .Declare(declaration) => c.declaration(declaration)
-            .Enum(e) => {
-                c.scope.name_enum(e, c.dialect.target)
-                c.declaration(e.constants(c.dialect.target))
-            }
-            .Struct(structure) => { let _ = c.scope.name_struct(structure) }
-            .Class(class) => c.class(class)
-            .Accessor(accessor) => {
-                for function in c.scope.name_accessor(accessor) {
-                    c.declaration(function)
-                }
-            }
-            .Alias(alias) => { let _ = c.scope.name_alias(alias) }
-            .Include(_, other) => if !c.source_file(other, wait) { return false }
-            .Flags(_, names, is_on) => {
-                for name in names {
-                    c.dialect = c.dialect.with_flag(name, is_on) ?? c.dialect
-                }
-            }
-            .Noref(is_on) => c.dialect.noref = is_on
-            .Target(target) => c.dialect.target = target
+    c.scope.start_file(file)
+}
+
+priv fn Compiler.definition(mut c: Compiler, definition: quakec.Definition) {
+    match definition {
+        .Declare(declaration) => c.declaration(declaration)
+        .Frames(names) => c.frames.add(names, c.file.name_at)
+        .FrameCount(_, count) => { let _ = c.frames.count(count) }
+        // `quakec.check` has made sure that nothing is wrong with the others.
+        _ => for declaration in c.scope.define(definition, mut c.dialect) ?? [] {
+            c.declaration(declaration)
         }
     }
-    if outer_unit is .Some(unit) { c.scope.unit = unit }
-    c.file = outer
-    true
 }
 
 /// Notes that what follows comes from where `id` is. What the compiler adds goes with what's before it.

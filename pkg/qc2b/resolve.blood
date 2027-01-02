@@ -15,6 +15,8 @@ struct Resolver {
     frames: Map<str, FileId> = Map.new()
     /// The file being read.
     file: FileId = FileId {}
+    /// The one that included it, and so on, the nearest last.
+    priv outer: Vec<FileId> = []
     /// The function being read, and its parameters and locals.
     function: FunctionId = FunctionId {}
     locals: Map<str, SlotId> = Map.new()
@@ -46,8 +48,12 @@ priv fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
         engine: Engine.new(),
     }
     let r = Resolver { program, dialect, scope: quakec.Scope.new(files, dialect.target) }
-    for file in files {
-        r.source_file(file)
+    quakec.walk(files) { step =>
+        match step {
+            .Start(file) => r.start_file(file)
+            .Define(definition) => r.definition(definition)
+            .End(file) => r.end_file(file)
+        }
     }
     r.fill_templates()
     r.add_engine_fields()
@@ -60,59 +66,57 @@ priv fn resolve(files: [quakec.File], dialect: quakec.Dialect) -> Program {
     r.program
 }
 
-/// Reads a file, and where it includes another, that one. Each is a file of the program's.
-priv fn Resolver.source_file(mut r: Resolver, file: quakec.File) {
-    let own = r.program.files.alloc(File { name: file.name.clone(), places: file.places.clone() })
-    let outer = std.mem.replace(mut r.file, own)
-    let outer_unit: Option<quakec.Unit> = if file.is_unit { .Some(r.scope.start_unit(file)) } else { .None }
-    for definition in file.definitions {
-        match definition {
-            .Declare(declaration) => r.declaration(declaration)
-            .Enum(e) => {
-                r.scope.name_enum(e, r.dialect.target)
-                r.declaration(e.constants(r.dialect.target))
+/// Starts on a file. Each that another includes is a file of the program's too.
+priv fn Resolver.start_file(mut r: Resolver, file: quakec.File) {
+    r.outer.push(r.file)
+    r.file = r.program.files.alloc(File { name: file.name.clone(), places: file.places.clone() })
+    r.scope.start_file(file)
+}
+
+priv fn Resolver.end_file(mut r: Resolver, file: quakec.File) {
+    r.scope.end_file(file)
+    r.file = r.outer.pop() ?? FileId {}
+}
+
+priv fn Resolver.definition(mut r: Resolver, definition: quakec.Definition) {
+    match definition {
+        .Declare(declaration) => r.declaration(declaration)
+        .Class(class) => r.refuse(class.id, "a `class`")
+        .Accessor(accessor) => r.refuse(accessor.id, "an `accessor` with properties")
+        .Frames(names) => {
+            for name in names {
+                r.frames.insert(name.clone(), r.file)
             }
-            .Struct(structure) => {
-                let _ = r.scope.name_struct(structure)
-                for member in structure.members {
-                    let ty = r.scope.type_of_member(member) ?? .Void
-                    if ty is .Array(_, _) { r.refuse(member.id, "an array in a `struct`") }
-                    r.refuse_type(member.id, "a member", ty)
-                }
-                if structure.is_union { r.refuse(structure.id, "a `union`") }
-                let members = [
-                    r.program.add_slot(Slot {
-                        name: member.name.clone(), ty: r.scope.resolve(member.ty), home: .Member, at: r.spot(member.id)
-                    })
-                    for member in structure.members
-                ]
-                r.program.structs.push(Struct { name: structure.name.clone(), at: r.spot(structure.id), members })
+            r.program.files.update_at(r.file) { file => file.frames.append_cloned(names) }
+        }
+        // A `$$flush` ahead of every `$$frame` line changes nothing.
+        .FrameCount(id, count) => if count != .From(0) || !r.program.files[r.file].frames.is_empty() {
+            r.refuse(id, "a line that changes how frames count")
+        }
+        _ => {
+            for declaration in r.scope.define(definition, mut r.dialect) ?? [] {
+                r.declaration(declaration)
             }
-            .Class(class) => r.refuse(class.id, "a `class`")
-            .Accessor(accessor) => r.refuse(accessor.id, "an `accessor` with properties")
-            .Alias(alias) => { let _ = r.scope.name_alias(alias) }
-            .Frames(names) => {
-                for name in names {
-                    r.frames.insert(name.clone(), own)
-                }
-                r.program.files.update_at(own) { file => file.frames.append_cloned(names) }
-            }
-            // A `$$flush` ahead of every `$$frame` line changes nothing.
-            .FrameCount(id, count) => if count != .From(0) || !r.program.files[own].frames.is_empty() {
-                r.refuse(id, "a line that changes how frames count")
-            }
-            .Flags(_, names, is_on) => {
-                for name in names {
-                    r.dialect = r.dialect.with_flag(name, is_on) ?? r.dialect
-                }
-            }
-            .Noref(is_on) => r.dialect.noref = is_on
-            .Target(target) => r.dialect.target = target
-            .Include(_, other) => r.source_file(other)
+            if definition is .Struct(structure) { r.structure(structure) }
         }
     }
-    if outer_unit is .Some(unit) { r.scope.unit = unit }
-    r.file = outer
+}
+
+/// Keeps a `struct`, whose name the scope has by now.
+priv fn Resolver.structure(mut r: Resolver, structure: quakec.Struct) {
+    for member in structure.members {
+        let ty = r.scope.type_of_member(member) ?? .Void
+        if ty is .Array(_, _) { r.refuse(member.id, "an array in a `struct`") }
+        r.refuse_type(member.id, "a member", ty)
+    }
+    if structure.is_union { r.refuse(structure.id, "a `union`") }
+    let members = [
+        r.program.add_slot(Slot {
+            name: member.name.clone(), ty: r.scope.resolve(member.ty), home: .Member, at: r.spot(member.id)
+        })
+        for member in structure.members
+    ]
+    r.program.structs.push(Struct { name: structure.name.clone(), at: r.spot(structure.id), members })
 }
 
 /// Declares the fields that the engine can't do without, if the program leaves them out.

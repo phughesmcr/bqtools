@@ -33,6 +33,8 @@ fn Declared.is_field(d: Declared) -> bool { d.ty is .Field(_) && !d.is_var && !d
 /// What there is to know of a file while what it declares is checked.
 priv struct CurrentFile {
     name: str = ""
+    /// Which it is of those in an `Index`.
+    number: u32 = 0
     /// Where its nodes are.
     places: Vec<Place> = []
     /// What it says of warnings.
@@ -48,6 +50,8 @@ struct Checker {
     frames: Frames
     /// The file being checked.
     file: CurrentFile = CurrentFile {}
+    /// The one that included it, and so on, the nearest last.
+    outer: Vec<CurrentFile> = []
     problems: Vec<Diagnostic>
     warnings: Vec<Diagnostic> = []
     /// The sounds and models that the program precaches, and those that it uses.
@@ -123,78 +127,84 @@ fn Checker.new(files: [File], dialect: Dialect) -> Checker {
 }
 
 fn Checker.program(mut c: Checker, files: [File], note: u64 -> ()) {
-    for file in files {
-        c.source_file(file, note)
-    }
-    if c.scope.has_classes() {
-        // These say nothing that the classes don't.
-        let was_noting = std.mem.replace(mut c.is_noting, false)
-        for file in files {
-            c.makers(file)
+    walk(files) { step =>
+        match step {
+            .Start(file) => c.start_file(file)
+            .Define(definition) => {
+                if c.started % NOTED == 0 && c.problems.is_empty() { note(c.started) }
+                c.started += 1
+                c.definition(definition)
+            }
+            .End(file) => {
+                c.scope.end_file(file)
+                c.leave_file()
+            }
         }
-        c.is_noting = was_noting
     }
+    if c.scope.has_classes() { c.makers(files) }
     c.undefined_functions()
     c.unprecached()
 }
 
-priv fn Checker.source_file(mut c: Checker, file: File, note: u64 -> ()) {
-    let outer_number = c.note_file(file)
-    let current = CurrentFile { name: file.name.clone(), places: file.places.clone(), advice: file.advice.clone() }
-    let outer = std.mem.replace(mut c.file, current)
-    let outer_unit: Option<Unit> = if file.is_unit { .Some(c.scope.start_unit(file)) } else { .None }
+/// Goes on in this file until `leave_file`.
+priv fn Checker.enter_file(mut c: Checker, move file: CurrentFile) { c.outer.push(std.mem.replace(mut c.file, file)) }
+
+/// Goes back to the file that the last one was entered from.
+priv fn Checker.leave_file(mut c: Checker) { c.file = c.outer.pop() ?? CurrentFile {} }
+
+priv fn Checker.start_file(mut c: Checker, file: File) {
+    c.enter_file(
+        CurrentFile {
+            name: file.name.clone(),
+            number: c.note_file(file),
+            places: file.places.clone(),
+            advice: file.advice.clone(),
+        }
+    )
+    c.scope.start_file(file)
     c.frames.start_file(c.dialect)
     for remark in file.remarks {
         // To `qcc`, `010` is ten too.
         if c.dialect.is_qcc && remark.problem is .Octal { continue }
         c.warn_of(Diagnostic { file: c.file.name.clone(), place: remark.place, problem: remark.problem.clone() })
     }
-    for definition in file.definitions {
-        if c.started % NOTED == 0 && c.problems.is_empty() { note(c.started) }
-        c.started += 1
-        match definition {
-            .Declare(declaration) => c.declaration(declaration)
-            .Enum(e) => {
-                c.scope.name_enum(e, c.dialect.target)
-                c.declaration(e.constants(c.dialect.target))
-            }
-            .Struct(structure) => c.structure(structure)
-            .Class(class) => c.class(class)
-            .Accessor(accessor) => {
-                for function in c.scope.name_accessor(accessor) {
-                    c.declaration(function)
-                }
-            }
-            .Alias(alias) => {
-                if c.scope.name_alias(alias) is .Some(problem) { c.report(alias.id, problem) }
-                let ty = c.scope.resolve(.Named(alias.name.clone()))
-                let can_wait = alias.says_struct && ty is .Named(_)
-                if !ty.is_open() && !can_wait && ty.problem() is .Some(problem) {
-                    c.report_type(alias.id, alias.mentions, problem)
-                }
-            }
-            // Whichever numbers they get, the names are what counts here.
-            .Frames(names) => c.frames.add(names, 0)
-            .FrameCount(id, count) => if !c.frames.count(count) && count is .Restore(name) {
-                c.report(id, .Unknown { what: "saved frame", name: name.clone() })
-            }
-            .Flags(id, names, is_on) => c.flags(id, names, is_on)
-            .Noref(is_on) => c.dialect.noref = is_on
-            .Target(target) => c.dialect.target = target
-            .Include(_, other) => c.source_file(other, note)
-        }
-    }
-    c.file = outer
-    c.notes.file = outer_number
-    if outer_unit is .Some(unit) { c.scope.unit = unit }
 }
 
-/// Checks a class, and all that it declares.
-priv fn Checker.class(mut c: Checker, class: Class) {
-    let made = c.scope.name_class(class) catch {
+priv fn Checker.definition(mut c: Checker, definition: Definition) {
+    match definition {
+        .Declare(declaration) => c.declaration(declaration)
+        // Whichever numbers they get, the names are what counts here.
+        .Frames(names) => c.frames.add(names, 0)
+        .FrameCount(id, count) => if !c.frames.count(count) && count is .Restore(name) {
+            c.report(id, .Unknown { what: "saved frame", name: name.clone() })
+        }
+        .Struct(structure) => {
+            c.members(structure)
+            c.define(structure.id, definition)
+        }
+        .Alias(alias) => {
+            c.define(alias.id, definition)
+            let ty = c.scope.resolve(.Named(alias.name.clone()))
+            let can_wait = alias.says_struct && ty is .Named(_)
+            if !ty.is_open() && !can_wait && ty.problem() is .Some(problem) {
+                c.report_type(alias.id, alias.mentions, problem)
+            }
+        }
+        .Flags(id, names, is_on) => {
+            c.flags(id, names, is_on)
+            c.define(id, definition)
+        }
+        .Enum(Enum { id, .. }) | .Class(Class { id, .. }) | .Accessor(Accessor { id, .. }) => c.define(id, definition)
+        .Noref(_) | .Target(_) | .Include(_, _) => c.define(UNWRITTEN, definition)
+    }
+}
+
+/// Has what follows know of a definition, whose name is at `id`, and checks what that declares.
+priv fn Checker.define(mut c: Checker, id: u64, definition: Definition) {
+    let made = c.scope.define(definition, mut c.dialect) catch {
         problem => {
-            c.report(class.id, problem)
-            []
+            c.report(id, problem)
+            return
         }
     }
     for declaration in made {
@@ -202,28 +212,28 @@ priv fn Checker.class(mut c: Checker, class: Class) {
     }
 }
 
-/// Checks what `spawn` calls for each class in a file, now that nothing more can say what that does.
-priv fn Checker.makers(mut c: Checker, file: File) {
-    let outer = std.mem.replace(mut c.file, CurrentFile { name: file.name.clone(), places: file.places.clone() })
-    for definition in file.definitions {
-        match definition {
-            .Class(class) if class.members is .Some(_) => c.declaration(c.scope.maker(class))
-            .Include(_, other) => c.makers(other)
-            .Declare | .Enum | .Struct | .Class | .Alias | .Accessor | .Frames | .FrameCount | .Flags | .Target
-                | .Noref => {}
+/// Checks what `spawn` calls for each class, now that nothing more can say what that does.
+priv fn Checker.makers(mut c: Checker, files: [File]) {
+    // These say nothing that the classes don't.
+    let was_noting = std.mem.replace(mut c.is_noting, false)
+    walk(files) { step =>
+        match step {
+            .Start(file) => c.enter_file(CurrentFile { name: file.name.clone(), places: file.places.clone() })
+            .Define(.Class(class)) if class.members is .Some(_) => c.declaration(c.scope.maker(class))
+            .Define(_) => {}
+            .End(_) => c.leave_file()
         }
     }
-    c.file = outer
+    c.is_noting = was_noting
 }
 
-/// Changes the dialect for what follows.
+/// Says which flags there are none of, and which do nothing.
 priv fn Checker.flags(mut c: Checker, id: u64, names: [str], is_on: bool) {
     for name in names {
-        if c.dialect.with_flag(name, is_on) is .Some(changed) {
-            c.dialect = changed
-            if is_idle_flag(name, is_on) { c.warn(id, .Pragma { why: "the flag `$name` changes nothing here" }) }
-        } else {
+        if c.dialect.with_flag(name, is_on) is .None {
             c.report(id, .Unknown { what: "flag", name: name.clone() })
+        } else if is_idle_flag(name, is_on) {
+            c.warn(id, .Pragma { why: "the flag `$name` changes nothing here" })
         }
     }
 }
@@ -454,8 +464,8 @@ priv fn Checker.undefined_functions(mut c: Checker) {
     c.problems.append_move(move undefined)
 }
 
-/// Gives a `struct` its name, if it holds only what one can.
-priv fn Checker.structure(mut c: Checker, structure: Struct) {
+/// Checks the members of a `struct`.
+priv fn Checker.members(mut c: Checker, structure: Struct) {
     for member in structure.members {
         let .Some(ty) = c.scope.type_of_member(member) else {
             c.report(member.id, .NoLength { name: member.name.clone() })
@@ -467,7 +477,6 @@ priv fn Checker.structure(mut c: Checker, structure: Struct) {
             c.report(member.id, .WrongPlace { what: "`${member.name}`", got: ty })
         }
     }
-    if c.scope.name_struct(structure) is .Some(problem) { c.report(structure.id, problem) }
 }
 
 fn Checker.declaration(mut c: Checker, d: Declaration) {
