@@ -68,6 +68,18 @@ let renderer = render.Renderer.new(next)
 
 A `World` and a `Scene` don't say how they get drawn. `Renderer.list` fills a `Listing` for other renderers, without any pixels: which triangles can be in sight, where each door and monster is, how bright the light styles are, and what can be looked through, from the back to the front.
 
+A graphics card needs a copy of what those triangles are made of. That's all it reads of a `World`:
+
+| | |
+|---|---|
+| `stock(.Level)`, `stock(.Models)` | Faces, corners, textures and light. A `Listing` counts through both halves, and each says at which number its own begin |
+| `textures.count()`, `textures.next()` | The texels of both halves, in batches: [some can come later](#pictures-that-come-later) |
+| `figures` | The vertices and triangles of the models, by the number in `What.Model` |
+| `films`, `films_turn` | The pictures of sheets and of some sprites. The number goes up when there's another |
+| `sky`, `brightest` | The pictures around the level, and how bright a pixel can get |
+
+A copy is good until `Listing.world_turn` goes up, or `films_turn` for the films. The texels are good until `Listing.world_number` does, and until then there can only be more of them. [drawcalls](../drawcalls/README.md) makes the lists for a card out of all this.
+
 ### Shadows of moving lights
 
 In Quake, the light of an explosion shines through walls. `Scene.shadows` says whether it does here:
