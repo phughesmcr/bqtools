@@ -104,7 +104,7 @@ To run as Blood too, each field needs a default, and the world needs `@derive(qc
 
 - **A field with an engine field's name is the engine's.** `classname` is, and `speed` becomes `.float speed;`. QuakeC's `use` is `use_it`, as `use` is a word of Blood's. A field of the engine's with another type is refused.
 - **A game's globals are fields of the world**, `w.kills`. The engine's are its own, `w.engine.time`, and a world that has a `time` as well is refused.
-- **What's on an entity starts at zero**, as in QuakeC, so a default there can only be that. A field of the world can start as any constant.
+- **What's on an entity starts at zero**, as in QuakeC, so a default there can only be that. Anything else is for the game to set, as in `put_client_in_server`. A field of the world can start as any constant.
 
 A function takes the world, then QuakeC's `self`, then its `other`:
 
@@ -124,8 +124,71 @@ void() stand1 = [0, stand2]
 ```
 
 - **Its entity comes in `self`** if one of the game's function types is right for it, so it can be a `think`, and be called by name too. A second one comes in `other`, as for a `touch`, if it takes nothing else and returns nothing. Any other function has them as parameters.
-- **A function on an enum** is called with a dot, as `gun.name()` is for `fn Gun.name(gun: Gun) -> str`. In QuakeC it's a plain `gun_name`. [Horde's weapons](../../examples/horde/weapons.blood) have several.
+- **A function on an enum or a struct** is called with a dot, as `gun.name()` is for `fn Gun.name(gun: Gun) -> str`. In QuakeC it's a plain `gun_name`. [Horde's weapons](../../examples/horde/weapons.blood) have several.
 - **`w.animate(me, frame, next)`** is QuakeC's `[frame, next]`, and is written that way when it comes first. `w.hold(me, frame)` leaves `think` as it is, for a frame that leads back to itself.
+
+## A struct on an entity
+
+What belongs together can be a struct of its own. Here that's all that a player shoots with, and a function that works out one frame of it:
+
+```rust
+@derive(Copy)
+pub struct Loadout {
+    pub shells: f32 = 0.0
+    pub ready_at: f32 = 0.0
+}
+
+/// One frame of them. Returns whether a shot went off.
+pub fn Loadout.step(mut loadout: Loadout, time: f32, is_shooting: bool) -> bool {
+    if !is_shooting || time < loadout.ready_at || loadout.shells < 1.0 { return false }
+    loadout.shells -= 1.0
+    loadout.ready_at = time + 0.5
+    true
+}
+```
+
+With a `loadout: Loadout = Loadout {}` on each entity, a player gets 25 shells as they come in, and shoots with them:
+
+```rust
+pub fn put_client_in_server(mut w: World, me: qc.Entity) {
+    w.ents[me].loadout = Loadout { shells: 25.0, ready_at: 0.0 }
+}
+
+pub fn use_gun(mut w: World, me: qc.Entity) {
+    let loadout = w.ents[me].loadout
+    if loadout.step(w.engine.time, w.ents[me].button0) { w.engine.sound(me, "weapons/guncock.wav") }
+    w.ents[me].loadout = loadout
+}
+```
+
+In QuakeC the field is `.Loadout loadout;`, and the function changes what it's given with fteqcc's `__inout`:
+
+```c
+float(__inout Loadout loadout_2, float time_2, float is_shooting) loadout_step =
+{
+	if (!is_shooting || time_2 < loadout_2.ready_at || loadout_2.shells < 1)
+		return 0;
+	loadout_2.shells = loadout_2.shells - 1;
+	loadout_2.ready_at = time_2 + 0.5;
+	return 1;
+};
+
+void() use_gun =
+{
+	local entity me;
+	local Loadout loadout_2;
+	me = self;
+	loadout_2 = me.loadout;
+	if (loadout_step(loadout_2, time, me.button0))
+		sound(me, CHAN_VOICE, "weapons/guncock.wav", 1, ATTN_NORM);
+	me.loadout = loadout_2;
+};
+```
+
+- **Take a copy, change it, and put it back.** Blood lends nothing that's in an arena as `mut`, so `w.ents[me].loadout.step(…)` is refused. A single part can be set in place, as in `w.ents[me].loadout.shells = 5.0`.
+- **`Loadout.step` doesn't take the world**, so a test needs no game for it: make a `Loadout`, call `step`, and look at what's left.
+
+[Horde](../../examples/horde/weapons.blood) has all eight guns this way.
 
 ## In Quake
 

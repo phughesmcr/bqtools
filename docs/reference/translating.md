@@ -67,6 +67,7 @@ Its message says what to write instead, for what real programs have most:
 
 - Classes, an `accessor` with properties, a `union`, `int` and `__variant`
 - Arrays in a function or on an entity
+- A `struct` on an entity, and a parameter with `__inout` or `__out`, although bqcc [writes both](blood-to-quakec.md) for a game in Blood
 - `$flush` after a `$frame` line
 - A field worked out as the game runs, or held in a variable
 - Two function fields compared, a function field set from a variable and then compared, and a function copied between `think` and `use`, `touch` or `blocked`. The field that's set from a variable is only named once nothing else is refused, as it takes longest to find

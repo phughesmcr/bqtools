@@ -27,10 +27,13 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 | `e.solid.number()`, `qc.Solid.from_number(x)` | `e.solid`, `x`. The same goes for the engine's other enums, but for `Channel` and `Attenuation` |
 | `qc.Channel.Custom(6.0)`, `qc.Attenuation.Custom(x)` | `6`, `x`. QuakeC has only the number, so a pattern can't ask for one |
 | Structs, and arrays such as `[f32; 4]` | `struct`, and `float a[4]` |
+| A struct on an entity, `w.ents[e].loadout.shells` | `.Loadout loadout;`, and `e.loadout.shells` |
+| `fn refill(mut loadout: Loadout, mut left: f32)` | `void(__inout Loadout loadout, __inout float left) refill` |
+| `fn full() -> Loadout` | `void(__out Loadout result) full`, as a function can't return a struct |
 | `w.counts[i.to_u64()]`, `w.counts.len()` | `counts[i]`, `4` |
 | `w.counts[std.num.min(i.to_u64(), w.counts.len() - 1)]` | `counts[i]`, which stays in the array by itself |
 | `fn f(n: f32 = 1.0)`, `f()` | `f(1)` |
-| `fn Gun.name(gun: Gun) -> str` on an enum of the game's, `gun.name()` | `string(float gun) gun_name`, `gun_name(gun)` |
+| `fn Gun.name(gun: Gun) -> str` on an enum or a struct of the game's, `gun.name()` | `string(float gun) gun_name`, `gun_name(gun)` |
 | `w.ents[e].health` | `e.health` |
 | `w.kills`, `w.engine.time` | `kills`, `time` |
 | `Option<fn(mut World, qc.Entity)>`, and with a second `qc.Entity` | A `void()` function, or none |
@@ -46,13 +49,13 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 
 The engine is all of [`qc`](../../pkg/qc/engine.blood): what its `Engine` and [`Game`](../../pkg/qc/game.blood) do, its functions, constants and enums, and the engine's globals. An entity can have any of the engine's fields.
 
-Functions can have up to 8 parameters besides the world, and can recurse. One that can go in a field has an entity in `self`, and maybe one in `other`, and those don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
+Functions can have up to 8 parameters besides the world, and can recurse. A struct counts as one for every three words in it, and so does one that's returned. One that can go in a field has an entity in `self`, and maybe one in `other`, and those don't count. A game can be any number of files, in one namespace, and they can use each other in any order.
 
 All the files in a game's folder can be given, as `examples/slice/*.blood`, although some of what's in them is only for running as Blood. bqcc leaves that out:
 
 - files named `package.blood` or `*_tests.blood`, and `test` blocks
 - every `impl` and `@derive`, such as `@derive(qc.Game)`
-- functions on any type but an enum, such as `World.new`
+- functions on the world, such as `World.new`, and on the struct that it keeps for each entity
 - functions with a `needs`, such as `main`
 
 Anything else is refused, with a message that points at it, and so is a call of something left out. bqcc checks only what it needs, so run `blood check` too.
@@ -66,8 +69,9 @@ Anything else is refused, with a message that points at it, and so is a call of 
 - **The VM's limits apply.** Calls go 1024 deep at most, the locals and temporaries of the calls in progress share 1,048,576 words, and a call from the host is stopped as a runaway after 100 million statements.
 - Expressions nest 500 deep at most, counting each term of a long chain.
 - Write numbers in decimal, without a suffix: not `0x10` or `5u32`.
-- **Structs and arrays** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
-- **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local. Neither an array nor a struct can be on an entity, a parameter or a result, and a struct can't hold an array or a function.
+- **Structs, arrays and `mut`** are `fteqcc`'s QuakeC. `bqcc` takes them, and id's own compiler doesn't.
+- **An array has a length**, so there's no `Vec`. It can be a `const` or in the world, but not a local, on an entity, a parameter or a result. A struct can be any of these, but can't hold an array or a function.
+- **What's on an entity can't go to a `mut` parameter**, as Blood's arenas refuse that. Change a copy, and store it. What's in the world can, and so can a local.
 - **`..` isn't taken**, neither in a struct nor after a call's options. Write each of them.
 - **An index past the end** gives QuakeC the last element, and stops the program natively.
 - **`for` goes through a range or an enum's `values()`**, and nothing else. `~` only goes after `&`.
