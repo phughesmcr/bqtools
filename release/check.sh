@@ -70,10 +70,8 @@ check_folder() {
     # By their ending: archives, levels, models, pictures, sounds, music and programs of a game. Our own is in `horde`.
     games=$(find "$1" -type f ! -path '*/horde/*' | grep -iE '\.(pak|pk3|kpf|wad|bsp|map|lit|mdl|md[235]|spr|lmp|tga|pcx|wav|ogg|mp3|flac|opus|mid|dat|dem|sav)$' || true)
     [ -z "$games" ] || fail "$name has files of a game: $games"
-    # Others built wgpu-native as root, and it names that folder.
-    me=/$(id -un)/
-    [ "$me" != /root/ ] || me=$HOME
-    for secret in "$HOME" "$root" "$me" /Users/ /home/ /private/ /var/folders/; do
+    # Others built wgpu-native as root, and it names that folder. A name alone proves nothing: bqagent has `/agent/` in it.
+    for secret in "$HOME" "$root" /Users/ /home/ /private/ /var/folders/; do
         if grep -rlaF -- "$secret" "$1"; then fail "$name names $secret"; fi
         [ $system = windows ] || continue
         # Its own programs write the same folders in another way.
@@ -91,8 +89,10 @@ for archive in bqtools-*"$version"*; do
     case $name in *"-$system-"* | bqtools-web-*) ;; *) continue ;; esac
     case $archive in
     *.tar.gz)
-        # They all belong to root, who may be the one that packs them.
-        if [ "$(id -un)" != root ] && tar -tvzf "$archive" | grep -qw "$(id -un)"; then fail "$archive names who packed it"; fi
+        # They all belong to root, who may be the one that packs them. The names of files come after those of owners.
+        if [ "$(id -un)" != root ] && tar -tvzf "$archive" | awk '{ print $2, $3, $4 }' | grep -qw "$(id -un)"; then
+            fail "$archive names who packed it"
+        fi
         ;;
     esac
     unpack "$archive" "$work/$name"
