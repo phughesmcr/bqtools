@@ -21,6 +21,8 @@ It does as much of the engine's part as the example games need:
 - A player only moves when a test moves it.
 - `random` gives the numbers that a test puts in `randoms`, over and over.
 - What a player would see and hear is written down in `events`, and what's printed in `console`.
+- There are no models, so `setmodel` gives a door or a wall no size. A test calls `setsize` as well.
+- An entity that's removed leaves its place empty. Quake may give the place to the next one that's spawned.
 - `checkextension` says yes to what a test puts in `extensions`. That's none at first, as in Quake's own engine.
 
 To run a game on Quake's own levels, compile it and use [bqserver](../../apps/bqserver/README.md) or an engine.
