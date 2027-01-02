@@ -14,7 +14,7 @@ part_of() {
     case $1 in
     bench | examples/forge | examples/mason | pkg/bsp | pkg/mapc | pkg/mapfile | pkg/vis) echo levels ;;
     pkg/gles | pkg/light | pkg/metal | pkg/render) echo levels ;;
-    pkg/b2qc | pkg/bsp2map | pkg/compat | pkg/decompiler | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec) echo language ;;
+    pkg/b2qc | pkg/bsp2map | pkg/classes | pkg/compat | pkg/decompiler | pkg/progs | pkg/qc | pkg/qc2b | pkg/qcc | pkg/qcvm | pkg/quakec) echo language ;;
     apps/* | examples/* | vendor/*) echo programs ;;
     pkg/play | pkg/qcserver) echo play ;;
     *) echo rest ;;
