@@ -9,8 +9,10 @@ program.list_function(names, f, show)?              // lines such as "      1  M
 
 let file = progs.Writer.new()
 file.push_statement(..)
-file.finish()                                       // a progs.dat
+file.into_bytes()?                                  // a progs.dat
 ```
+
+`Opcode` says what each instruction is called, what it does and what its operands mean. A definition has 16 bits for its place, and `into_bytes` fails if one lies further on.
 
 It reads two versions, and writes both:
 
