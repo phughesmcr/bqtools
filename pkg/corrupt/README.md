@@ -1,6 +1,6 @@
 # corrupt
 
-Damages a file at random, for the tests of what reads it. It changes a few numbers, mostly to ones that sums go wrong with, and sometimes cuts the end off.
+Damages a file at random, for the tests of what reads it. It changes a few numbers, half of them near the start, where the header is. Many become ones that sums go wrong with. Now and then it cuts the end off.
 
 ```text
 verify.property(seed: seed * 1000, trials: 1000) { mut t =>
