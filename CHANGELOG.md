@@ -4,7 +4,7 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.6
 
-Not released yet.
+Hold a key to go back in time, play on from a replay, and see a map of where you've been. Captions say what there is to hear. Save a level in TrenchBroom, and the running game goes on in it. Large levels draw faster, and on Windows the graphics card can draw too. If you play a mod that has a `csprogs.dat` with others, please update together: the server and all players need this version.
 
 **The game and its server.**
 
