@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tries what's in dist/ as somebody who has just downloaded it: each archive for this system is unpacked in a new
-# folder, its programs start and say their version, a small game compiles and runs, and nothing in there comes from a
-# game or names the computer that it was built on.
+# folder, it has what that download has to have, its programs start and say their version, a small game compiles and
+# runs, and nothing in there comes from a game or names the computer that it was built on.
 #
 #     sh release/check.sh
 set -eu
@@ -25,6 +25,15 @@ fail() {
     exit 1
 }
 
+# Each of the files after the folder has to be in it, with something in it.
+has() {
+    folder=$1
+    shift
+    for file in "$@"; do
+        [ -s "$folder/$file" ] || fail "$name has no $file"
+    done
+}
+
 has_horde() {
     for file in progs.dat horde.wad maps/start.bsp maps/start.lit maps/start.lux; do
         [ -s "$1/$file" ] || fail "$name has no $file of horde"
@@ -39,6 +48,15 @@ says_version() {
 # A new Windows doesn't have it, and then no program that wants it starts.
 needs_no_vcruntime() {
     if grep -laiF vcruntime "$@"; then fail "$name wants Microsoft's VCRUNTIME140.dll"; fi
+}
+
+# Puts what's in an archive into a new folder.
+unpack() {
+    mkdir "$2"
+    case $1 in
+    *.zip) unzip -q "$1" -d "$2" ;;
+    *) tar -xzf "$1" -C "$2" ;;
+    esac
 }
 
 check_folder() {
@@ -71,15 +89,13 @@ for archive in bqtools-*"$version"*; do
     name=${archive%.zip}
     name=${name%.tar.gz}
     case $name in *"-$system-"* | bqtools-web-*) ;; *) continue ;; esac
-    mkdir "$work/$name"
     case $archive in
-    *.zip) unzip -q "$archive" -d "$work/$name" ;;
-    *)
+    *.tar.gz)
         # They all belong to root, who may be the one that packs them.
         if [ "$(id -un)" != root ] && tar -tvzf "$archive" | grep -qw "$(id -un)"; then fail "$archive names who packed it"; fi
-        tar -xzf "$archive" -C "$work/$name"
         ;;
     esac
+    unpack "$archive" "$work/$name"
     check_folder "$work/$name"
     case $name in
     bqtools-game-*-macos-*)
@@ -96,24 +112,37 @@ for archive in bqtools-*"$version"*; do
         has_horde "$work/$name/$name/horde"
         ;;
     bqtools-game-*)
+        id=io.github.phughesmcr.bqtools
+        has "$work/$name" bin/bqplay share/applications/$id.desktop share/doc/bqtools/GPL-3.txt
         says_version "$work/$name/bin/bqplay"
         has_horde "$work/$name/share/bqtools/games/horde"
         ;;
     bqtools-cli-*)
         cli=$work/$name/$name
-        for program in "$cli"/b*; do says_version "$program"; done
+        ending=
+        [ $system != windows ] || ending=.exe
+        for program in bqagent bqbsp bqcc bqcvm bqlevel bqlight bqpack bqserver bqvis; do
+            has "$cli" $program$ending
+            says_version "$cli/$program$ending"
+        done
         [ $system != windows ] || needs_no_vcruntime "$cli"/b*
         "$cli/bqcc" "$root/examples/hello/progs.src" -o "$work/hello.dat"
         "$cli/bqcvm" run "$work/hello.dat" main | grep -qx '6 \* 7 = 42' || fail "hello says something else"
         ;;
     bqtools-web-*)
-        # Plays a level in Node as the page does. The programs that make it are those of the archive before this.
-        [ -n "${cli:-}" ] || fail "to try the page, dist/ also has to have the programs for the command line"
+        page=$work/$name/$name
+        has "$page" index.html bqweb.js card.js touch.js bqtools.svg icon.svg page.jpg sounds.txt bqweb.wasm \
+            horde/pak0.pk3
+        # Plays a level in Node as the page does. The programs for the command line, of this system, make the level.
+        set -- bqtools-cli-"$version"-"$system"-*
+        [ -f "$1" ] || fail "to try the page, dist/ also has to have the programs for the command line"
+        unpack "$1" "$work/tools"
+        tools=${1%.zip}
+        cli=$work/tools/${tools%.tar.gz}
         "$cli/bqcc" "$root"/examples/horde/*.blood -o "$work/horde.dat"
         "$cli/bqbsp" "$root/examples/horde/arena.map" -o "$work/arena.bsp" > "$work/log" 2>&1
         "$cli/bqvis" "$work/arena.bsp" > "$work/log"
         "$cli/bqlight" "$work/arena.bsp" > "$work/log"
-        page=$work/$name/$name
         # Everyone who opens the page loads this, on a phone too.
         [ "$(wc -c < "$page/horde/pak0.pk3")" -lt 16000000 ] || fail "$name has 16 MB of horde or more"
         node --no-warnings "$root/apps/bqweb/test.mjs" "$page/bqweb.wasm" "$work/horde.dat" "$work/arena.bsp" "$page/horde/pak0.pk3"
