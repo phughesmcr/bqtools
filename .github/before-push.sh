@@ -4,7 +4,8 @@
 #
 #     sh .github/before-push.sh [--text]
 #
-# With --text it leaves out Blood, for changes to text alone. It pushes nothing.
+# With --text it leaves out Blood, for changes to text alone. The tests that read a page are in .github/pages.sh then.
+# It pushes nothing.
 #
 # What's private is different for everybody, so it isn't written here. This keeps an expression for it in the settings
 # of your clone, which all its worktrees share:
@@ -41,7 +42,9 @@ strangers=$(git log --format='%ae %h' $new | grep -vF "$(git config user.email) 
 
 # Where this computer keeps things, and what its owner calls private, in what's added and in what commits say.
 private=$(git config bqtools.private || true)
-said=$({ git log --format=%B $new && git diff origin/main HEAD | grep '^+'; } || true)
+commits=$(git log --format=%B $new)
+changes=$(git diff origin/main HEAD)
+said=$(printf '%s\n' "$commits" && { printf '%s\n' "$changes" | grep '^+' || true; })
 for secret in "$HOME" "$(pwd)"; do
     if printf '%s\n' "$said" | grep -nF -- "$secret"; then fail "that names a folder of this computer"; fi
 done
@@ -52,24 +55,25 @@ elif printf '%s\n' "$said" | grep -niE -- "$private"; then
 fi
 
 # Files that only a game has, and any above 1 MB, need a person to look.
-git diff --name-only --diff-filter=A origin/main HEAD | while read -r file; do
+added=$(git diff --name-only --diff-filter=A origin/main HEAD)
+while read -r file; do
+    [ -n "$file" ] || continue
     case $file in
     *.pak | *.pk3 | *.kpf | *.wad | *.bsp | *.mdl | *.md[235] | *.spr | *.lmp | *.wav | *.ogg | *.mp3 | *.flac | *.opus | *.dem | *.sav)
         fail "$file looks like a game's. If it's ours, push it by hand"
         ;;
     esac
     [ "$(wc -c <"$file")" -le 1000000 ] || fail "$file is above 1 MB"
-done
+done <<END
+$added
+END
 
 python3 .github/links.py
 
 if [ "${1:-}" != --text ]; then
     blood pkg fetch
     blood check
-    # What's in vendor/ stays as its authors wrote it.
-    lint=$(blood lint) || fail "blood lint: $lint"
-    advice=$(printf '%s\n' "$lint" | grep -E '^[^ ]+\.blood:[0-9]+' | grep -v '^vendor/' || true)
-    [ -z "$advice" ] || fail "blood lint: $advice"
+    sh .github/lint.sh
     sh .github/trailer.sh
     sh -c "$(git config bqtools.test || echo 'blood test --all-reaching')"
 fi
