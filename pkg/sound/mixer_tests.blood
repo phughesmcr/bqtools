@@ -20,6 +20,9 @@ priv fn Mixer.next(mut m: Mixer, frames: u64) -> Vec<f32> {
 /// How many sounds play, heard or not.
 priv fn Mixer.count(m: Mixer) -> u64 { m.voices.len() }
 
+/// The next frames, until whatever fades has faded.
+priv fn Mixer.settle(mut m: Mixer) { let _ = m.next(FADE) }
+
 /// What's on the left of each frame.
 priv fn lefts(all: [f32]) -> Vec<f32> { [all[i * 2] for i in 0..all.len() / 2] }
 
@@ -91,8 +94,9 @@ test "a thing plays one sound at a time on a channel, and any number on channel 
     m.play(loud, Source { owner: 3, channel: 2 })
     let _ = m.next(1)
     m.play(quiet, Source { owner: 3, channel: 2 })
-    // The old one fades out over a piece, and doesn't break off.
-    assert lefts(m.next(4)) == [0.75, 0.625, 0.5, 0.375]
+    // The old one fades out, and doesn't break off.
+    let both = lefts(m.next(FADE))
+    assert both[0] == 0.75 && both[FADE / 2] == 0.5 && both[FADE - 1] > 0.25
     assert m.next(1) == [0.25, 0.25] && m.count() == 1
     m.play(quiet, Source { owner: 3, channel: 1 })
     m.play(loud, Source { owner: 4, channel: 2 })
@@ -126,7 +130,7 @@ test "sounds repeat when somebody asks for it, or when the file does" {
     m.repeat(once, Source {})
     assert lefts(m.next(7)) == [0.125, 0.25, 0.375, 0.125, 0.25, 0.375, 0.125]
     m.stop()
-    let _ = m.next(1)
+    m.settle()
     assert m.count() == 0
     m.play(own, Source {})
     assert lefts(m.next(6)) == [0.125, 0.25, 0.375, 0.25, 0.375, 0.25]
@@ -137,10 +141,11 @@ test "a sound goes on where nobody hears it" {
     let clip = m.add(Clip { samples: [i.to_i16() * 1024 for i in 0..16], rate: RATE })
     m.repeat(clip, Source { place: .Some(vec.vec3(5000.0, 0.0, 0.0)), owner: 2 })
     assert m.next(37).all { x => x == 0.0 }
-    // Now the listener comes close. The loudness gets there over the piece.
+    // Now the listener comes close. The loudness gets there bit by bit.
     let to: Vec<f32> = Vec.filled(4, 0.0)
     m.mix([Ear { place: vec.vec3(5000.0, 0.0, 0.0), ..EAR }], 1.0, mut to)
-    assert to == [0.0, 0.0, 6.0 / 32.0 * 0.5, 6.0 / 32.0 * 0.5]
+    let step = 1.0 / FADE.to_f32()
+    assert to == [0.0, 0.0, 6.0 / 32.0 * step, 6.0 / 32.0 * step]
 }
 
 test "ambient sound is all around, and there's one of each clip" {
@@ -148,10 +153,11 @@ test "ambient sound is all around, and there's one of each clip" {
     let clip = m.add(flat(0.5, 10))
     m.play_ambient(clip, 1.0)
     m.play_ambient(clip, 0.5)
-    assert m.count() == 1 && lefts(m.next(4)) == [0.0, 0.0625, 0.125, 0.1875]
+    let first = lefts(m.next(FADE))
+    assert m.count() == 1 && first[0] == 0.0 && first[FADE / 2] == 0.125
     assert m.next(30).all { x => x == 0.25 }
     m.play_ambient(clip, 0.0)
-    let _ = m.next(1)
+    m.settle()
     assert m.next(1) == [0.0, 0.0] && m.count() == 1
 }
 
@@ -206,6 +212,47 @@ test "the size of the pieces makes no difference" {
     for i in 0..whole.len() { assert (whole[i] - found[i]).abs() < 0.0001 }
 }
 
+test "a change of loudness takes as long in pieces of any size, and goes on from where it is" {
+    let sizes: [Vec<u64>; 3] = [[100, 700], [99, 1, 700], [60, 40, 3, 500, 1, 196]]
+    let all: Vec<Vec<f32>> = []
+    for pieces in sizes {
+        let m = Mixer {}
+        let clip = m.add(flat(0.5, 2000))
+        m.repeat(clip, Source { owner: 3, channel: 1 })
+        let _ = m.next(10)
+        let found: Vec<f32> = []
+        for size in pieces {
+            // It should be silent at first, and as loud as before after 100 frames.
+            m.change(.None, Source { owner: 3, channel: 1, volume: if found.len() < 200 { 0.0 } else { 1.0 } }, true)
+            found.append_move(m.next(size))
+        }
+        all.push(lefts(found))
+    }
+    for found in all {
+        for i in 0..800 { assert (found[i] - all[0][i]).abs() < 0.0001 }
+        assert found[0] == 0.5 && (found[100] - 0.5 * (1.0 - 100.0 / 256.0)).abs() < 0.0001
+        assert found[355] < 0.5 && found[356] == 0.5
+        // It never jumps.
+        for i in 1..800 { assert (found[i] - found[i - 1]).abs() < 0.0021 }
+    }
+}
+
+test "a sound that stops fades out in short pieces too, and then it's gone" {
+    let m = Mixer {}
+    let clip = m.add(flat(0.5, 2000))
+    m.play(clip, Source { owner: 3, channel: 1 })
+    let _ = m.next(1)
+    m.silence(3, 1)
+    let last = 0.5f32
+    for _ in 0..32 {
+        assert m.count() == 1
+        let piece = lefts(m.next(8))
+        assert piece[0] > 0.0 && (piece[0] - last).abs() < 0.0021
+        last = piece[7]
+    }
+    assert m.count() == 0 && last < 0.0021
+}
+
 /// A mixer with a few sounds at all rates.
 priv fn noisy_mixer() -> Mixer {
     let m = Mixer {}
@@ -229,7 +276,7 @@ test "one that waits for its turn never sounds either, if another takes its plac
         let _ = m.next(1)
         for owner in 3u32..=4 { m.play(quiet, Source { owner, channel: 2 }) }
         // One was heard already, and fades. The other had to wait.
-        assert m.next(2)[0] <= 0.75
+        assert m.next(FADE)[0] <= 0.75
         assert m.next(APART).all { x => x <= 0.5 }
     }
 }
@@ -328,13 +375,13 @@ test "what a thing plays on a channel can stop, or go on from another place" {
     let _ = m.next(1)
     m.silence(3, 1)
     m.silence(4, 2)
-    let _ = m.next(1)
+    m.settle()
     assert m.count() == 1
     m.carry(3, 1, vec.vec3(5000.0, 0.0, 0.0))
-    let _ = m.next(1)
+    m.settle()
     assert m.next(1) == [0.5, 0.5]
     m.carry(3, 2, vec.vec3(5000.0, 0.0, 0.0))
-    let _ = m.next(1)
+    m.settle()
     assert m.next(1) == [0.0, 0.0] && m.count() == 1
 }
 
@@ -358,7 +405,7 @@ test "a sound follows its owner, and stays where that was last" {
 
 test "a sound changes while it plays, and another takes its place" {
     let m = Mixer {}
-    let (first, second) = (m.add(stairs(100)), m.add(flat(0.5, 100)))
+    let (first, second) = (m.add(stairs(100)), m.add(flat(0.5, 1000)))
     let mine = Source { owner: 3, channel: 2 }
     m.change(.None, mine)
     assert m.count() == 0
@@ -369,10 +416,10 @@ test "a sound changes while it plays, and another takes its place" {
     let on = [x * 1024.0 for x in lefts(m.next(2))]
     assert m.count() == 1 && (on[0] - 24.0).abs() < 0.01 && (on[1] - 26.0).abs() < 0.01
     m.change(.Some(second), mine)
-    let _ = m.next(1)
+    m.settle()
     assert m.next(1)[0] == 0.5 && m.count() == 1
     m.silence(3, 2)
-    let _ = m.next(1)
+    m.settle()
     assert m.count() == 0
 }
 

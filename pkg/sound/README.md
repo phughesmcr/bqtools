@@ -25,6 +25,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. What comes out de
 
 - **`play`** starts a clip once and **`repeat`** over and over. A clip whose file marks a loop repeats anyway.
 - **`change`** has what a thing plays go on in another way, louder, faster or from another moment on, and **`silence`** stops it.
+- **Loudness takes 256 frames to change**, some 5 ms, whatever the size of the pieces. That goes for a sound that stops too, which is gone once it's silent.
 - **`Source.skips` counts seconds as they pass while the sound plays**, for `play` and for `change`: at a speed of 2, it's twice as much of the clip. Below 0 the sound goes back by as much, and waits for what would be before its start.
 - **If several people listen**, a sound is as loud as for the one who hears it loudest, both sides together. That's found out before either side is cut off at 1, so a sound beside one of them counts for more than the same one further off and in the middle.
 - **`play_ambient`** is for what's all around, such as wind. Each call says how loud it is from now on.
@@ -45,7 +46,7 @@ All sounds are mixed on one thread. A 60th of a second takes 3 to 7 µs on an M4
 
 The loudness, the sides and the loops are those of FTEQW and Quake, but:
 
-- **Nothing clicks.** Loudness glides from one piece to the next, and a sound that gives way to another fades out. In the engines both jump.
+- **Nothing clicks.** Loudness glides, and a sound that gives way to another fades out. In the engines both jump.
 - **Music keeps its high notes.** The `Converter` weighs 64 frames for each new one. FTEQW repeats a frame here and there, unless a setting has it draw straight lines.
 - **A sound with two channels has both on each side** if it comes from a place in the level. FTEQW gives each side its own channel there too, so what's to the left loses the right one.
 - **A sound with a pitch keeps it** as it moves. FTEQW's `s_doppler`, which is off by default, changes it.

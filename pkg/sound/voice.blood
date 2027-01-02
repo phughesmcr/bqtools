@@ -53,11 +53,15 @@ struct Voice {
     repeats: bool
     /// How far it is, in the clip's own samples. Below 0 it still waits for its start.
     priv at: f64 = 0.0
-    /// How loud it was at the end of the last piece. Before the first, there's nothing to go on from.
-    priv heard: Option<Loudness> = .None
+    /// Whether nobody has heard anything of it yet. Then there's no loudness to go on from.
+    priv is_new: bool = true
+    /// How loud it is now, how loud it should be, and how many frames it takes to get there.
+    priv now: Loudness = Loudness {}
+    priv goal: Loudness = Loudness {}
+    priv fades: u64 = 0
     /// Whether it's a sound all around the listener, such as the wind.
     is_ambient: bool = false
-    /// Whether it goes away with the next piece, as another took its place.
+    /// Whether it goes away once it has faded out, as another took its place.
     is_leaving: bool = false
     /// Whether it has come to its end.
     is_over: bool = false
@@ -118,41 +122,51 @@ priv const MAX_SPEED: f32 = 1000.0
 /// Whether the same thing makes a sound on the same channel.
 fn Voice.shares_channel(v: Voice, source: Source) -> bool { v.source.is_on(source.owner, source.channel) }
 
-/// Whether nobody has heard anything of it yet.
-fn Voice.is_new(v: Voice) -> bool { v.heard is .None }
-
 /// Whether both start now with the same clip, and from the same place in it.
-fn Voice.starts_like(v: Voice, other: Voice) -> bool { v.is_new() && v.clip == other.clip && v.at == other.at }
+fn Voice.starts_like(v: Voice, other: Voice) -> bool { v.is_new && v.clip == other.clip && v.at == other.at }
 
-/// How loud it was on both sides together, or nothing if nobody has heard it yet.
-fn Voice.loudness(v: Voice) -> f32 { if v.heard is .Some(heard) { heard.left + heard.right } else { 0.0 } }
+/// How loud it is on both sides together, or nothing if nobody has heard it yet.
+fn Voice.loudness(v: Voice) -> f32 { v.now.sum() }
+
+/// Whether there's nothing to hear of it now.
+fn Voice.is_silent(v: Voice) -> bool { v.at < 0.0 || v.now.is_silent() }
+
+/// How many frames a sound takes to get louder or quieter, whatever the size of the pieces. That's some 5 ms, and a
+/// much shorter fade would click.
+priv const FADE: u64 = 256
 
 /// Adds the voice's next piece to `to`, which has a left and a right number for each frame. Its loudness gets to
-/// `goal` over the piece, so that it never jumps.
+/// `goal` bit by bit, so that it never jumps. Another goal on the way there has it go on from where it is.
 fn Voice.add_to(mut v: Voice, clip: Clip, goal: Loudness, between: Between, mut to: [f32]) {
-    let step = v.step(clip)
-    let first = v.wait(step, to.len() / 2)
-    if first == to.len() / 2 { return }
-    // A sound begins at once, but ambient sound was always there.
-    let from = v.heard ?? if v.is_ambient { Loudness {} } else { goal }
-    v.heard = .Some(goal)
-    let count = to.len() / 2 - first
-    if from.is_silent() && goal.is_silent() { return v.skip(clip, count.to_f64() * step) }
-    let length = clip.len().to_f64()
-    let (left, right, apart) = (from.left, from.right, from.apart)
-    let (more_left, more_right) = ((goal.left - left) / count.to_f32(), (goal.right - right) / count.to_f32())
-    let more_apart = (goal.apart - apart) / count.to_f32()
-    for frame in first..first + count {
-        if v.at >= length { v.skip(clip, 0.0) }
-        if v.is_over { return }
-        let sample = v.sample(clip, clip.samples, between)
-        let difference = if clip.apart.is_empty() { 0.0 } else { v.sample(clip, clip.apart, between) * apart }
-        to[frame * 2] += sample * left + difference
-        to[frame * 2 + 1] += sample * right - difference
-        apart += more_apart
-        left += more_left
-        right += more_right
-        v.at += step
+    let (step, frames) = (v.step(clip), to.len() / 2)
+    let first = v.wait(step, frames)
+    if first == frames { return }
+    if v.is_new {
+        v.is_new = false
+        // A sound begins at once, but ambient sound was always there.
+        if !v.is_ambient {
+            v.now = goal
+            v.goal = goal
+        }
+    }
+    if goal != v.goal {
+        v.goal = goal
+        v.fades = FADE
+    }
+    if v.now.is_silent() && goal.is_silent() { return v.skip(clip, (frames - first).to_f64() * step) }
+    let even = first + std.num.min(v.fades, frames - first)
+    if v.fades > 0 {
+        let share = 1.0 / v.fades.to_f32()
+        let more = Loudness {
+            left: (goal.left - v.now.left) * share, right: (goal.right - v.now.right) * share
+            apart: (goal.apart - v.now.apart) * share
+        }
+        v.paint(clip, step, more, between, mut to[first * 2..even * 2])
+        v.fades -= even - first
+    }
+    if v.fades == 0 {
+        v.now = goal
+        v.paint(clip, step, Loudness {}, between, mut to[even * 2..])
     }
     v.skip(clip, 0.0)
 }
@@ -167,6 +181,25 @@ priv fn Voice.wait(mut v: Voice, step: f64, frames: u64) -> u64 {
     }
     v.at = 0.0
     waits
+}
+
+/// Adds its next samples to `to`. With each frame it's `more` louder.
+priv fn Voice.paint(mut v: Voice, clip: Clip, step: f64, more: Loudness, between: Between, mut to: [f32]) {
+    let length = clip.len().to_f64()
+    let now = v.now
+    for frame in 0..to.len() / 2 {
+        if v.at >= length { v.skip(clip, 0.0) }
+        if v.is_over { return }
+        let sample = v.sample(clip, clip.samples, between)
+        let difference = if clip.apart.is_empty() { 0.0 } else { v.sample(clip, clip.apart, between) * now.apart }
+        to[frame * 2] += sample * now.left + difference
+        to[frame * 2 + 1] += sample * now.right - difference
+        now.left += more.left
+        now.right += more.right
+        now.apart += more.apart
+        v.at += step
+    }
+    v.now = now
 }
 
 /// Goes on by so many samples, and starts over or stops at the end.
