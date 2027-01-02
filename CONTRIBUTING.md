@@ -60,11 +60,11 @@ If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/
 This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it. `sh release/version.sh` prints it, and fails if the two differ. Before step 1, take out the line "Not released yet." in `CHANGELOG.md`: `release/notes.sh` refuses it, and so does the workflow.
 
 1. Try it: once the tests of the last push to `main` have passed, start the workflow "Release" by hand there. It builds everything for Linux, Windows and the web page, tries it, and keeps the files for a week. It makes no release. If the tests haven't passed yet, it runs them too.
-2. Push the tag: `git tag -s v0.1.6 -m "bqtools 0.1.6" && git push origin v0.1.6`. GitHub makes a draft with the files of step 1, which only those see who can write to the repository. If that commit has no trial that went well, or its files are gone, it does all of step 1 first.
-3. On a Mac, check out the tag, test it, and fetch the draft's files: `git switch --detach v0.1.6`, `blood test --all-reaching`, and `rm -rf dist && gh release download v0.1.6 -D dist`.
+2. Push the tag: `git tag -s v0.1.7 -m "bqtools 0.1.7" && git push origin v0.1.7`. GitHub makes a draft with the files of step 1, which only those see who can write to the repository. If that commit has no trial that went well, or its files are gone, it does all of step 1 first.
+3. On a Mac, check out the tag, test it, and fetch the draft's files: `git switch --detach v0.1.7`, `blood test --all-reaching`, and `rm -rf dist && gh release download v0.1.7 -D dist`.
 4. Build those for the Mac beside them: `sh release/build.sh game cli`.
 5. Sign them, as the start of `release/sign.sh` says, and try them: `sh release/check.sh`.
-6. Add them to the draft: `gh release upload v0.1.6 dist/*macos* dist/SHA256SUMS --clobber`.
+6. Add them to the draft: `gh release upload v0.1.7 dist/*macos* dist/SHA256SUMS --clobber`.
 7. Read the draft, and publish it. From then on neither its files nor its tag can change, and the version can't be used again, even if you delete the release. A mistake takes a new version.
 8. Put the page online: start the workflow "Pages" by hand, on `main`. It takes the page from the newest release.
 

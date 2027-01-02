@@ -4,13 +4,13 @@
 
 Where to download bqtools, and how to start what's in it. To make the programs yourself, see [Build from source](building.md).
 
-The [releases page](https://github.com/phughesmcr/bqtools/releases) has three things to choose from. `0.1.6` stands for the version:
+The [releases page](https://github.com/phughesmcr/bqtools/releases) has three things to choose from. `0.1.7` stands for the version:
 
 | Archive | For | What's in it |
 |---|---|---|
-| `bqtools-game-0.1.6-…` | Players | **bqplay**, which plays Quake and Hexen II in a window |
-| `bqtools-cli-0.1.6-…` | Modders and mappers | [The tools](reference/programs.md) for the command line, the server, and **bqagent**, which plays by lines of text |
-| `bqtools-web-0.1.6.zip` | Your own website | [The page](playing/browser.md) that plays in a browser, with Horde, our own game, in it |
+| `bqtools-game-0.1.7-…` | Players | **bqplay**, which plays Quake and Hexen II in a window |
+| `bqtools-cli-0.1.7-…` | Modders and mappers | [The tools](reference/programs.md) for the command line, the server, and **bqagent**, which plays by lines of text |
+| `bqtools-web-0.1.7.zip` | Your own website | [The page](playing/browser.md) that plays in a browser, with Horde, our own game, in it |
 
 The first two are there for these systems:
 

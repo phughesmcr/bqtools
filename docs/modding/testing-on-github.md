@@ -23,7 +23,7 @@ Try it on your own computer first:
 
 ## 2. What GitHub does
 
-Put this into `.github/workflows/test.yml` of your mod. It's for a repository with the code in `src`, and the map, its pictures and the script in `maps`. `0.1.6` is the version of bqtools:
+Put this into `.github/workflows/test.yml` of your mod. It's for a repository with the code in `src`, and the map, its pictures and the script in `maps`. `0.1.7` is the version of bqtools:
 
 ```yaml
 name: Test
@@ -31,7 +31,7 @@ on: [push, pull_request]
 permissions:
   contents: read
 env:
-  BQTOOLS: 0.1.6
+  BQTOOLS: 0.1.7
 jobs:
   test:
     runs-on: ubuntu-24.04
