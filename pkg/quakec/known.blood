@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_comp.c in id's qcc. Copyright id Software and others: see COPYRIGHT.
+
+/// What a program's constants are, before it runs: the first values of globals, the lengths of arrays, and what can be
+/// worked out from those.
+namespace quakec
+
+/// Works out the first value of a global of this type and keeps it, for those that are worked out from it. There is
+/// none if it takes a running program to know.
+pub fn Scope.set_value(mut s: Scope, name: str, value: Expr, ty: Type) -> Option<Literal> {
+    let literal = s.known(value)?.converted(ty)
+    s.values.insert(s.key(name, .Value), literal.clone())
+    .Some(literal)
+}
+
+/// Keeps the length of an array, which is known from then on, and how many bytes it takes.
+pub fn Scope.set_length(mut s: Scope, name: str, ty: Type) {
+    let .Array(_, count) = ty else { return }
+    s.values.insert(s.key(name, .Length), .Number(count.to_f32()))
+    s.values.insert(s.key(name, .Size), s.size_in_bytes(ty))
+}
+
+/// What's kept of a name: several can have the same one if they're `static`, or a function's.
+@derive(Eq, Hash)
+priv struct Key {
+    name: str
+    /// Which of those it is, by its place in the list, or none for a global that all files know.
+    own: Option<u64>
+    facet: Facet
+}
+
+/// The value of what has a name, or an array's `.length` or `sizeof`.
+@derive(Copy, Eq, Hash)
+priv enum Facet { Value, Length, Size }
+
+priv fn global_value(name: str) -> Key { Key { name: name.clone(), own: .None, facet: .Value } }
+
+priv fn Scope.key(s: Scope, name: str, facet: Facet) -> Key {
+    let own: Option<u64> = if s.find_local(name, 0) is .Some(i) { .Some(i) } else { s.unit.find(name) }
+    Key { name: if own is .Some(_) { name.clone() } else { s.plain(name).to_owned() }, own, facet }
+}
+
+/// What it comes to that a name is declared as a constant.
+@derive(Copy)
+pub enum Again {
+    /// It's new, or `find_declared` has more to say of it.
+    New
+    /// It has the same number already, but of another type, as headers from different places do. Then the first stays.
+    Known
+    /// With `lax`, it's new though it had another value, which is forgotten.
+    Changed
+    /// With `lax`, it's the same variable, and another value takes the place of its first.
+    Replaced
+}
+
+/// Whether something with a value that's known is declared again.
+pub fn Scope.declared_again(mut s: Scope, d: Declaration, declarator: Declarator, dialect: Dialect) -> Again {
+    let name = declarator.name
+    let is_const = d.has(.Const)
+    if !is_const && !dialect.lax || s.is_in_function() || !s.globals.contains_str(name) { return .New }
+    let .Some(.Expr(e)) = declarator.value else { return .New }
+    let .Some(value) = s.known(e) else { return .New }
+    let was_const = s.expected(name) is .Some(first) && first.is_const
+    if is_const && s.expected(name) is .Some(first) && first.is_const {
+        let was = s.resolve(first.ty)
+        let ty = s.resolve(d.ty)
+        if was != ty && was.is_number() && ty.is_number() {
+            if !first.is_set && value.is_true() == .Some(false) { let _ = s.set_value(name, e, was) }
+            if s.values.get_cloned(global_value(name)) == .Some(value.converted(was)) { return .Known }
+        }
+    }
+    let .Some(was) = s.values.get_cloned(global_value(name)) else { return .New }
+    if !dialect.lax || value.converted(was.type_of()) == was { return .New }
+    // Functions have set it, and go on to.
+    if !is_const && !was_const { return .Replaced }
+    let _ = s.globals.remove(name)
+    let _ = s.values.remove(global_value(name))
+    .Changed
+}
+
+/// Whether `e` is known, and is the first value that a global of this type already has.
+pub fn Scope.has_value(s: Scope, name: str, e: Expr, ty: Type) -> bool {
+    s.known(e) is .Some(value) && s.values.get_cloned(s.key(name, .Value)) == .Some(value.converted(ty))
+}
+
+/// The value of `e` if that's always the same, where `is_constant` says whether a global is.
+pub fn Scope.fixed(s: Scope, e: Expr, is_constant: str -> bool) -> Option<Literal> {
+    // The name of an array only says which it is. A call is made, whatever it's sure to give.
+    if e.any(
+        {
+            inner => inner.kind is .Call(_, _)
+                || inner.kind is .Name(name) && !is_constant(name) && !s.values.contains(s.key(name, .Length))
+        }
+    ) {
+        .None
+    } else {
+        s.known(e)
+    }
+}
+
+/// The value of `e` before the program starts.
+pub fn Scope.known(s: Scope, e: Expr) -> Option<Literal> {
+    match e.kind {
+        .Literal(literal) => .Some(literal.clone())
+        .Name(name) => {
+            if s.implied(e.id, name) is .Some(meant) { return s.known(meant) }
+            s.values.get_cloned(s.key(name, .Value))
+        }
+        .Vector(parts) => {
+            let v: [f32; 3] = [0.0, 0.0, 0.0]
+            for i in 0..parts.len() {
+                v[i] = s.known(parts[i])?.to_number()?
+            }
+            .Some(.Vector(v))
+        }
+        .Binary(op, left, right) => op.combine(s.known(left)?, s.known(right)?)
+        .Call(callee, arguments) =>
+            if s.is_used_file(callee, arguments) { s.known(arguments[0]) } else { s.worked_out(callee, arguments) }
+        .Member(Expr { kind: .Name(array), .. }, Expr { kind: .Name("length"), .. }) =>
+            s.values.get_cloned(s.key(array, .Length))
+        .Member(array, Expr { kind: .Name("length"), .. }) =>
+            if s.type_in_globals(array)? is .Array(_, count) { .Some(.Number(count.to_f32())) } else { .None }
+        .Cast(ty, value) => .Some(s.known(value)?.converted(s.resolve(ty.view())))
+        .Not(operand) => {
+            let value = s.known(operand)?
+            .Some(Literal.Number(truth(!value.is_true()?)).converted(if value is .Number(_) { .Float } else { .Int }))
+        }
+        .Negate(operand) => {
+            let value = s.known(operand)?
+            if value is .Vector(v) { return .Some(.Vector([0.0 - v[0], 0.0 - v[1], 0.0 - v[2]])) }
+            Op.Sub.combine(Literal.Number(0.0).converted(value.type_of()), value)
+        }
+        .Complement(operand) => {
+            let value = s.known(operand)?
+            Op.Sub.combine(Literal.Int(-1).converted(value.type_of()), value)
+        }
+        .Ternary(condition, yes, no) => s.known(if s.known(condition)?.is_true()? { yes } else { no })
+        .Otherwise(value, other) => {
+            let first = s.known(value)?
+            if first.is_true()? { .Some(first) } else { s.known(other) }
+        }
+        .SizeOfType(ty) => .Some(s.size_in_bytes(ty.view()))
+        .SizeOf(Expr { kind: .Name(name), .. }) => if s.has_type(name) {
+            .Some(s.size_in_bytes(.Named(name.clone())))
+        } else {
+            s.values.get_cloned(s.key(name, .Size))
+        }
+        .SizeOf(Expr { kind: .Index(Expr { kind: .Name(name), .. }, _), .. }) => {
+            Op.Div.combine(
+                s.values.get_cloned(s.key(name, .Size))?, s.values.get_cloned(s.key(name, .Length))?.converted(.Int)
+            )
+        }
+        _ => .None
+    }
+}
+
+/// What one of the engine's functions for numbers gives, before there's an engine to ask.
+priv fn Scope.worked_out(s: Scope, callee: Expr, arguments: [Expr]) -> Option<Literal> {
+    let .Name(name) = callee.kind else { return .None }
+    if !s.expected(name)?.is_builtin || arguments.is_empty() || arguments.len() > 2 { return .None }
+    let x = s.known(arguments[0])?.to_number()?.to_f64()
+    let found: f64 = if arguments.len() == 1 {
+        match name {
+            "floor" => x.floor()
+            "ceil" => x.ceil()
+            // Halves go away from zero.
+            "rint" => if x > 0.0 { (x + 0.5).trunc() } else { (x - 0.5).trunc() }
+            "fabs" => x.abs()
+            "sqrt" => x.sqrt()
+            "sin" => x.sin()
+            "cos" => x.cos()
+            "log" => x.ln()
+            _ => return .None
+        }
+    } else {
+        let y = s.known(arguments[1])?.to_number()?.to_f64()
+        match name {
+            "pow" => std.f64.pow(x, y)
+            "min" => std.f64.min(x, y)
+            "max" => std.f64.max(x, y)
+            // These take only whole numbers. Bits that go less than none to the left go to the right.
+            "mod" => {
+                let by = y.to_i64()
+                if by == 0 { return .None }
+                // Nothing is left of a division by -1, and `%` stops at the one whose result doesn't fit.
+                (if by == -1 { 0 } else { x.to_i64() % by }).to_f64()
+            }
+            "bitshift" => (
+                if y < 0.0 {
+                    Op.ShiftRight.apply(x.to_f32(), (0.0 - y).to_f32())
+                } else {
+                    Op.ShiftLeft.apply(x.to_f32(), y.to_f32())
+                }
+            ).to_f64()
+            _ => return .None
+        }
+    }
+    // The engine has its own ways with a number that there isn't.
+    if found.is_finite() { .Some(.Number(found.to_f32())) } else { .None }
+}
+
+/// The type of a global, or of a part of one, that isn't an array whose length its declaration leaves out.
+priv fn Scope.type_in_globals(s: Scope, e: Expr) -> Option<Type> {
+    match e.kind {
+        .Name(name) => if s.find_local(name, 0) is .None { .Some(s.find_ahead(name)?.1.ty) } else { .None }
+        .Member(whole, Expr { kind: .Name(name), .. }) => .Some(s.resolve(s.type_in_globals(whole)?.member(name)?.ty))
+        .Index(whole, _) => if s.type_in_globals(whole)? is .Array(of, _) { .Some(of.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether a type is called this, and nothing else is.
+pub fn Scope.has_type(s: Scope, name: str) -> bool { s.types.contains_str(name) && s.find(name) is .None }
+
+/// What `sizeof` gives.
+pub fn Scope.size_in_bytes(s: Scope, ty: Type) -> Literal { .Int((s.resolve(ty).words() * 4).to_i32()) }
