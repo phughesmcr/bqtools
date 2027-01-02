@@ -12,6 +12,7 @@ How loud everything is, where the music comes from, and what to type to play som
 | `bgmtype` | cd | Whether Hexen II plays recordings of its CD, `cd`, or its MIDI music, `midi` |
 | `ambient_level`, `ambient_fade` | 0.3, 100 | How loud water and wind are, and how fast that changes as you walk |
 | `snd_waterfx` | 1 | How much water muffles the sounds, from 0 to 2 |
+| `s_linearresample` | 1 | 0 makes the sounds rougher, [as in Quake](like-quake.md) |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters |
 | `s_inactive` | 0 | 1 plays on while another window is in front |
 | `cl_captions` | 0 | 1 says in words what sounds near you, and from where |

@@ -9,7 +9,7 @@ ears.hear(events, player)           // what happened in a frame around that play
 
 ears.begin_noises(game)             // reads what isn't here yet
 ears.follow { owner => place_of(owner) }
-ears.fill(game, hearing.Volumes.read(mut game.server), listeners, mut to)
+ears.fill(game, hearing.Volumes.read(mut game.server, .Line), listeners, mut to)
 for why in ears.take_failures() { .. }  // such as "There's no sound/misc/none.wav to play"
 ```
 
@@ -23,4 +23,4 @@ for why in ears.take_failures() { .. }  // such as "There's no sound/misc/none.w
 - **A player's own jump** on another machine's server sounds at once, and not again when the server says so.
 - **Captions** say in words what sounds near a player, and from where. They need no speakers: `Captions.hear` takes the same events as `Ears.hear`, and `told` has the lines to show. A game's [`captions.txt`](../../docs/modding/captions.md) comes before the words that we have for Quake's sounds.
 
-`DEFAULTS` has the settings: `volume`, `bgmvolume`, `bgmtype`, `ambient_level`, `ambient_fade`, `snd_waterfx`, `nosound` and `nomusic`.
+`DEFAULTS` has the settings: `volume`, `bgmvolume`, `bgmtype`, `ambient_level`, `ambient_fade`, `snd_waterfx`, `s_linearresample`, `nosound` and `nomusic`.

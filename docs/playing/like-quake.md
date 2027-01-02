@@ -24,9 +24,12 @@ A monster, a weapon or a trap does what the game's own program says, as in 1996.
 | Monsters and items | Have the light of the floor and walls around them, from its true side | Have that of one spot under them, always from the east | `r_light_quake` |
 | Clouds, water, slime and lava | Are calm | Have smaller clouds, which go twice as fast, and shorter waves | `r_flow_quake` |
 | Fire, lava and lamps | Glow into what's around them | Don't | `r_bloom` |
+| Sounds | Are smooth | Are rougher, as each value of a sound stays until the next | `s_linearresample` |
 | After a death | You go on from the last save | You begin the level again | `sv_autoload` |
 
 Your own values of these settings wait while it's on. They count again after `classic 0`.
+
+Classic also ends as Quake for DOS did: when you quit, the terminal that you started `bqplay` from shows the game's last page, in colours. It's in your own copy of the game, as `end1.bin` or `end2.bin`. Without that file nothing shows, and neither does it on Windows, where the terminal doesn't wait for a game with a window.
 
 ## What else you can have as it was
 
@@ -60,7 +63,6 @@ There's no setting for these:
 - The weapon always shows if you want it. In Quake it's gone if `fov` is over 90.
 - Quad damage glows blue and the pentagram red. In Quake both have the same light.
 - Each pixel chooses how fine its texture is. In Quake a whole face does.
-- Between two values of a sound we draw a line, and Quake repeats the nearer one. So its sounds are rougher.
 - Who runs ahead and to the side at once goes at 45 degrees. In Quake it depends: with Shift it's 60, as `cl_sidespeed` is 350 there and Shift doubles it, and with "Always Run" in its menu 41. The speed is the same everywhere, as the server allows 320.
 - At the end of a level, the time has thousandths.
 - A player who gets caught in a corner that's only a unit deep comes free.

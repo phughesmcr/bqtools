@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 226 |
+| Settings | 1375 | 301 | 293 | 1426 | 227 |
 | Commands | 580 | 176 | 170 | 274 | 199 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -671,7 +671,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | 3D spatialisation | Yes | Yes | Yes | Yes | Yes |  |
 | Speaker count / surround (`s_numspeakers`) | Yes | No | No | Yes | No | DarkPlaces `snd_channels`, up to 8 |
 | Stereo swap (`s_swapstereo`) | Yes | No | No | Yes | No | DarkPlaces `snd_swapstereo` |
-| Resampling options | Yes | Yes | Yes | Yes | No | FTEQW `linearresample`; QSS `snd_mixspeed`, `snd_filterquality`. Ironwail `snd_mixspeed`, `snd_filterquality`; DarkPlaces `snd_speed` |
+| Resampling options | Yes | Yes | Yes | Yes | Yes | FTEQW and bqtools `s_linearresample`; QSS `snd_mixspeed`, `snd_filterquality`. Ironwail `snd_mixspeed`, `snd_filterquality`; DarkPlaces `snd_speed` |
 | Ambient sounds (level/fade) | Yes | Yes | Yes | Yes | Yes | `ambient_level`, `ambient_fade` |
 | Underwater sound filter | Partial | No | Yes | Yes | Yes | FTEQW: reverb preset, OpenAL only. bqtools `snd_waterfx` 1. `snd_waterfx` 1 |
 | Reverb (environmental) | Partial | No | No | No | No | FTEQW OpenAL `s_al_use_reverb` 1 |

@@ -28,6 +28,7 @@ It has `caps: []`, so it can't open a file or reach a speaker. What comes out de
 - **`play_ambient`** is for what's all around, such as wind. Each call says how loud it is from now on.
 - **A thing plays one sound at a time on a channel**, except on channel 0. That's how a monster's scream ends its growl.
 - **A `Source` says how it plays** too: how fast, whether it starts late or leaves out its start, whether it's as loud on both sides, and whether it leaves a busy channel alone. One that `follows` goes where `Mixer.follow` says that its owner is. Any other stays where it began.
+- **Between two samples** there's a straight line. `mix(.., .Last)` has the last one again instead, which is rougher, as in Quake.
 - **Water muffles**, as much as `Ear.muffled` says, and takes a quarter of a second to get there. Music and what's `is_dry` stay as they are.
 - **A clip can play before all of it is there.** `Clip.to_come` makes one without samples, `Mixer.lacks` says how many it needs for the next piece, and `Mixer.append` adds them.
 - **Music has no place.** A recording with one channel is on both sides. With more than two, those in the middle and at the back go to the sides that they are nearest to.

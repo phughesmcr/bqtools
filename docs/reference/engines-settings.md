@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 226 |
+| Settings here | 1375 | 301 | 293 | 1426 | 227 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -1759,7 +1759,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `s_eax` | `0` | - | - | - | - |  |
 | `s_inactive` | `1` | - | - | - | `0` | Play sound while application is inactive (ie |
 | `s_khz` | set by the build | - | - | - | - | Sound speed, in kilohertz |
-| `s_linearresample` | `1` | - | - | - | - |  |
+| `s_linearresample` | `1` | - | - | - | `1` | 0 repeats the last value of a sound until the next, as Quake does |
 | `s_linearresample_stream` | `0` | - | - | - | - |  |
 | `s_loadas8bit` | `0` | `0` as `loadas8bit` | `0` as `loadas8bit` | - | - | Load sounds with 8 bits |
 | `s_localvolume` | `1` | - | - | - | - | Sound level for sounds local or originating from the player such as firing and pain sounds |

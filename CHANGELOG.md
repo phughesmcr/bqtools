@@ -18,6 +18,7 @@ Not released yet.
 - **Restart level** is in the menu. It takes you to the level's start, and `restart` in the console does too. Until now you were back at the last save, as after a death.
 - **`Q` does nothing now.** It opened the question whether to quit, right beside `W`.
 - **The picture page explains itself**: each line says what it does.
+- **More of 1996 with [`classic 1`](docs/playing/like-quake.md).** Sounds are as rough as in Quake, and after quitting, the terminal shows the game's last page, as DOS did. `s_linearresample 0` has the sounds alone.
 - **The time of a level** has thousandths at its end, for those who race. It was also 1/72 of a second short.
 - **Between levels the view sways** a little, as in Quake.
 - **Insert** can have something to do, as every other key that the window tells about.
