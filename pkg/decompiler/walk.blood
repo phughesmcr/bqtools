@@ -6,10 +6,11 @@ namespace decompiler
 /// Where one side is, and what it has worked out.
 struct State {
     at: u64
-    words: Map<u64, u64> = Map.new()
-    globals: Map<u64, u64> = Map.new()
+    words: Map<u64, NodeId> = Map.new()
+    /// What it has put in variables that all functions share, by their places in the first program.
+    globals: Map<u64, NodeId> = Map.new()
     /// What the cases of a `switch` are compared with, and how.
-    subject: Vec<u64> = []
+    subject: Vec<NodeId> = []
     equal: progs.Opcode = .EqF
     /// Whether several ways led to somewhere since the last thing that others can notice.
     is_joined: bool = false
@@ -19,13 +20,13 @@ struct State {
     is_met: bool = false
     asked: Option<Asked> = .None
     /// What jumps have settled on the way here: which values count as true, and which don't.
-    settled: Map<u64, bool> = Map.new()
+    settled: Map<NodeId, bool> = Map.new()
 }
 
 /// What the jump looks at that a side is before.
 @derive(Copy)
 struct Asked {
-    core: u64
+    core: NodeId
     /// Whether that's true if the jump goes the first way.
     is_so: bool
     /// The word that the jump reads, if it's a jump of the program's own, and whether that's true when `core` isn't.
@@ -35,8 +36,8 @@ struct Asked {
 
 priv struct Place {
     at: u64
-    words: Map<u64, u64>
-    globals: Map<u64, u64>
+    words: Map<u64, NodeId>
+    globals: Map<u64, NodeId>
 }
 
 fn State.place(s: State) -> Place { Place { at: s.at, words: s.words.clone(), globals: s.globals.clone() } }
@@ -55,31 +56,35 @@ priv fn State.twin(s: State) -> State {
 }
 
 struct Walker {
-    sides: view [Side]
+    sides: view Sides
     codes: [Code; 2]
     logic: Logic
-    nodes: Vec<Node> = []
+    nodes: std.arena.Arena<NodeId, Node> = std.arena.Arena.new()
     /// What's been compared already.
-    known: Map<(u64, u64), bool> = Map.new()
-    /// The nodes of words that a function hasn't written yet, and of globals since the last call.
-    first_words: Map<(u64, u64), u64> = Map.new()
+    known: Map<(NodeId, NodeId), bool> = Map.new()
+    first_nodes: Map<Origin, NodeId> = Map.new()
     /// By a number, the node of whether it's zero.
-    zeros: Map<u64, u64> = Map.new()
-    shared: Map<u64, u64> = Map.new()
+    zeros: Map<NodeId, NodeId> = Map.new()
+    /// The nodes of variables that all functions share, for those that no side has changed since the last call.
+    shared: Map<u64, NodeId> = Map.new()
     now: u64 = 0
     /// How much has been compared where ways met.
     compared: u64 = 0
     /// When something was last put in a field, as far as is known, and what.
     memory: u64 = 0
-    written: Option<LastWrite> = .None
+    written: Option<[Put; 2]> = .None
     /// How many values it's in that are made of each other, and whether any had more than it goes into.
     depth: u64 = 0
     is_too_deep: bool = false
 }
 
+fn Walker.side(w: Walker, side: Side) -> view Version { w.sides.of(side) }
+
+fn Walker.code(w: Walker, side: Side) -> view Code { w.codes[side.index()] }
+
 /// Ready to walk through function `f` of the first program and `g` of the second.
-fn Walker.new(sides: [Side], f: u64, g: u64, logic: Logic) -> Walker {
-    Walker { sides, codes: [Code.new(sides[0], f, logic), Code.new(sides[1], g, logic)], logic }
+fn Walker.new(sides: Sides, f: u64, g: u64, logic: Logic) -> Walker {
+    Walker { sides, codes: [Code.new(sides.first, f, logic), Code.new(sides.second, g, logic)], logic }
 }
 
 /// How `&&` and `||` are compared.
@@ -92,27 +97,51 @@ enum Logic {
     AsJumps
 }
 
-/// What's been the same whenever both sides were at two statements: a word of the first and one of the second. And the
-/// words that had nothing in them yet, each time. And with `Logic.AsJumps`, those that had the same number each time, so
-/// that what a jump has settled isn't asked again.
-priv struct Meeting {
-    pairs: Vec<(u64, u64)>
-    unset: [Set<u64>; 2]
-    settled: [Map<u64, u32>; 2]
+/// A statement of each side, or a word of each.
+@derive(Copy, Eq, Hash)
+priv struct Pair {
+    first: u64
+    second: u64
 }
 
-/// What went to a field, on both sides.
-priv struct LastWrite {
-    places: [u64; 2]
-    words: [Vec<u64>; 2]
+/// What's been so whenever both sides were at two statements.
+priv struct Meeting {
+    /// The words that had the same in them.
+    pairs: Vec<Pair>
+    words: [Words; 2]
+}
+
+/// What one side has where ways meet.
+priv struct Words {
+    /// The words that the rest of its code could still read.
+    needed: Vec<u64>
+    /// Those that have nothing in them yet.
+    unset: Set<u64> = Set.new()
+    /// With `Logic.AsJumps`, those that have the same number each time, so that what a jump has settled isn't asked again.
+    settled: Map<u64, u32> = Map.new()
+}
+
+/// Whether a word has something in it now, unlike each time before.
+fn Words.is_filled(now: Words, before: Words, word: u64) -> bool {
+    before.unset.contains(word) && !now.unset.contains(word)
+}
+
+fn Words.is_news(now: Words, before: Words) -> bool {
+    now.settled.len() < before.settled.len() || now.needed.any { word => now.is_filled(before, word) }
+}
+
+/// What one side put in a field.
+priv struct Put {
+    place: NodeId
+    words: Vec<NodeId>
 }
 
 /// Where both sides are at a jump, for the way that's looked at later.
 priv struct Later {
     states: [State; 2]
-    shared: Map<u64, u64> = Map.new()
+    shared: Map<u64, NodeId> = Map.new()
     memory: u64 = 0
-    written: Option<LastWrite> = .None
+    written: Option<[Put; 2]> = .None
 }
 
 /// How many times both sides can be looked at in the same two places, for code that no compiler makes.
@@ -136,10 +165,8 @@ priv enum Meets {
 
 /// Goes through all ways that the function can take, and says where the sides differ if they do.
 fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
-    // Which words have had the same in them each time that both sides were at these two statements.
-    let met: Map<(u64, u64), Meeting> = Map.new()
-    let start = [w.start(0), w.start(1)]
-    let queue: Vec<Later> = [Later { states: start }]
+    let met: Map<Pair, Meeting> = Map.new()
+    let queue: Vec<Later> = [Later { states: [w.start(.First), w.start(.Second)] }]
     let visits: u64 = 0
     while queue.try_pop() is .Some(later) {
         let Later { states, shared, memory, written } = later
@@ -150,87 +177,71 @@ fn Walker.walk(mut w: Walker, meets: Meets) -> Option<str> {
             visits += 1
             if visits > MAX_VISITS { return .Some(TOO_MUCH) }
             w.now += 1
-            let a = w.next_event(0, mut states[0])
-            let b = w.next_event(1, mut states[1])
-            let (x, y) = (states[0].at, states[1].at)
-            if w.difference(states, a, b) is .Some(why) { return .Some("$why at statement $x") }
+            let (a, b) = (w.next_event(.First, mut states[0]), w.next_event(.Second, mut states[1]))
+            let at = states[0].at
+            if w.difference(states, a, b) is .Some(why) { return .Some("$why at statement $at") }
             if states[0].is_joined || states[1].is_joined {
                 if w.differing_global(states) is .Some(name) {
-                    return .Some("another value in `$name` at statement $x")
+                    return .Some("another value in `$name` at statement $at")
                 }
-                if meets is .WhereTheyMet && w.go_back(mut states) {
-                    let (first, second) = (states[0].at, states[1].at)
-                    let .Some(is_news) = w.meet(mut met, mut states, first, second) else { return .Some(TOO_MUCH) }
-                    if !is_news { break }
-                    states[0].is_met = true
-                    states[1].is_met = true
+                let is_back = meets is .WhereTheyMet && w.go_back(mut states)
+                let .Some(is_news) = w.meet(mut met, mut states) else { return .Some(TOO_MUCH) }
+                if !is_news { break }
+                if is_back {
+                    for state in mut states { state.is_met = true }
                     continue
                 }
-                let .Some(is_news) = w.meet(mut met, mut states, x, y) else { return .Some(TOO_MUCH) }
-                if !is_news { break }
+            }
+            if w.global_noticed(states, a) is .Some(name) {
+                return .Some("another value in `$name` at statement $at")
             }
             match (a, b) {
-                (.Branch(_, yes, no), .Branch(_, other_yes, other_no)) => {
-                    let others = [states[0].twin(), states[1].twin()]
-                    others[0].at = no
-                    others[1].at = other_no
-                    w.settle(mut others, false)
-                    queue.push(Later {
-                        states: others,
-                        shared: w.shared.clone(),
-                        memory: w.memory,
-                        written: w.written.clone(),
-                    })
+                (.Branch { yes, no, .. }, .Branch { yes: other_yes, no: other_no, .. }) => {
+                    queue.push(w.later(states, [no, other_no]))
                     states[0].at = yes
                     states[1].at = other_yes
                     w.settle(mut states, true)
                 }
-                (.Call(callee, _), _) => {
-                    if w.differing_global(states) is .Some(name) {
-                        return .Some("another value in `$name` at statement $x")
-                    }
-                    w.forget_changed(mut states, callee)
+                (.Call { callee, .. }, _) => w.come_back(mut states, callee)
+                (.Special { code: .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2, .. }, _) =>
+                    w.take_random(mut states)
+                (.Special { .. }, _) => {
                     w.forget_fields()
-                    for side in 0..2 {
-                        for word in progs.RETURN..progs.RESERVED {
-                            let _ = states[side].words.remove(word)
-                        }
-                        w.give(mut states[side])
-                        states[side].at += 1
-                    }
+                    go_on(mut states)
                 }
-                (.Special(code, _), _) => {
-                    if code is .Rand0 | .Rand1 | .Rand2 | .RandV0 | .RandV1 | .RandV2 {
-                        w.take_random(mut states)
-                    } else {
-                        w.forget_fields()
-                        states[0].at += 1
-                        states[1].at += 1
-                    }
-                }
-                (.Write(place, words), .Write(other, others)) => {
-                    if !(w.nodes[place] is .Load(_, _, _, _)) {
-                        if w.differing_global(states, true) is .Some(name) {
-                            return .Some("another value in `$name` at statement $x")
-                        }
-                        w.forget_exposed(mut states)
-                    }
+                (.Write { place, words }, .Write { place: other, words: others }) => {
+                    if !(w.nodes[place] is .Load { .. }) { w.forget_exposed(mut states) }
                     w.memory = w.now
-                    w.written = .Some(LastWrite { places: [place, other], words: [words.clone(), others.clone()] })
-                    states[0].at += 1
-                    states[1].at += 1
-                }
-                (.Return(_), _) => {
-                    if w.differing_global(states) is .Some(name) {
-                        return .Some("another value in `$name` at statement $x")
-                    }
-                    break
+                    w.written = .Some([Put { place, words: words.clone() }, Put { place: other, words: others.clone() }])
+                    go_on(mut states)
                 }
                 _ => break
             }
         }
     }
     .None
+}
+
+/// Both sides at the statements where a jump goes if what it looks at is false.
+priv fn Walker.later(mut w: Walker, states: [State; 2], no: [u64; 2]) -> Later {
+    let others = [states[0].twin(), states[1].twin()]
+    for side in 0..2 { others[side].at = no[side] }
+    w.settle(mut others, false)
+    Later { states: others, shared: w.shared.clone(), memory: w.memory, written: w.written.clone() }
+}
+
+/// Takes both sides to the next statement.
+priv fn go_on(mut states: [State; 2]) {
+    for state in mut states { state.at += 1 }
+}
+
+/// The name of a global that has other values on both sides, of those that can be read because of what's noticed.
+priv fn Walker.global_noticed(mut w: Walker, states: [State; 2], event: Event) -> Option<str> {
+    match event {
+        .Call { .. } | .Return(_) => w.differing_global(states)
+        .Write { place, .. } if !(w.nodes[place] is .Load { .. }) => w.differing_global(states, true)
+        .Branch | .Write | .Special | .Never => .None
+    }
 }
 
 /// From here on, the fields can have any values that both sides agree on.
@@ -241,7 +252,7 @@ priv fn Walker.forget_fields(mut w: Walker) {
 
 /// Puts both sides back to where several ways met, if they had the same in all globals there.
 priv fn Walker.go_back(mut w: Walker, mut states: [State; 2]) -> bool {
-    let earlier = [w.start(0), w.start(1)]
+    let earlier = [w.start(.First), w.start(.Second)]
     for side in 0..2 {
         let .Some(from) = std.mem.replace(mut states[side].from, .None) else { return false }
         earlier[side].at = from.at
@@ -253,24 +264,23 @@ priv fn Walker.go_back(mut w: Walker, mut states: [State; 2]) -> bool {
     true
 }
 
-priv fn Walker.start(w: Walker, side: u64) -> State { State { at: w.codes[side].first } }
+priv fn Walker.start(w: Walker, side: Side) -> State { State { at: w.code(side).first } }
 
 /// From here on, the globals can have any values that both sides agree on.
 priv fn Walker.forget(mut w: Walker, mut states: [State; 2]) {
     w.shared = Map.new()
-    states[0].globals = Map.new()
-    states[1].globals = Map.new()
+    for state in mut states { state.globals = Map.new() }
 }
 
 /// The same for what a call can change.
-priv fn Walker.forget_changed(mut w: Walker, mut states: [State; 2], callee: u64) {
-    let l = w.sides[0].l
+priv fn Walker.forget_changed(mut w: Walker, mut states: [State; 2], callee: NodeId) {
+    let Version { p, l, .. } = w.side(.First)
     let function: Option<u64> = .None
-    if w.nodes[callee] is .Constant(0, at) {
-        let f = w.sides[0].p.globals()[at].to_u64()
+    if w.nodes[callee] is .Constant(Spot { side: .First, at }) {
+        let f = p.globals()[at].to_u64()
         if f > 0 && f < l.changes.len() { function = .Some(f) }
     }
-    let kept: Map<u64, u64> = Map.new()
+    let kept: Map<u64, NodeId> = Map.new()
     w.shared.for_each { place, node => if !l.can_change(function, place) { kept.insert(place, node) } }
     states[0].globals.for_each { place, node => if !l.can_change(function, place) { kept.insert(place, node) } }
     w.forget(mut states)
@@ -279,49 +289,57 @@ priv fn Walker.forget_changed(mut w: Walker, mut states: [State; 2], callee: u64
 
 /// The same for what a pointer can lead to.
 priv fn Walker.forget_exposed(mut w: Walker, mut states: [State; 2]) {
-    for place in 0..w.sides[0].l.is_exposed.len() {
-        if !w.sides[0].l.is_exposed[place] { continue }
+    for place in 0..w.side(.First).l.is_exposed.len() {
+        if !w.is_exposed(place) { continue }
         let _ = w.shared.remove(place)
-        let _ = states[0].globals.remove(place)
-        let _ = states[1].globals.remove(place)
+        for state in mut states { let _ = state.globals.remove(place) }
     }
 }
 
-/// Puts what a call returns where it goes.
-priv fn Walker.give(mut w: Walker, mut state: State) {
-    for i in 0..3 {
-        state.words.insert(progs.RETURN + i, w.node(.Given(w.now, i)))
+/// Goes on after a call: what it returns is the same on both sides, and so is all that it can have changed.
+priv fn Walker.come_back(mut w: Walker, mut states: [State; 2], callee: NodeId) {
+    w.forget_changed(mut states, callee)
+    w.forget_fields()
+    for state in mut states {
+        for word in progs.RETURN..progs.RESERVED {
+            let _ = state.words.remove(word)
+        }
+        for word in 0..3 {
+            state.words.insert(progs.RETURN + word, w.node(.Given { word, time: w.now }))
+        }
     }
+    go_on(mut states)
 }
 
 priv fn Walker.take_random(mut w: Walker, mut states: [State; 2]) {
-    for side in 0..2 {
-        let s = w.sides[side].p.statements()[states[side].at]
-        if target(s) is .Some(site) {
-            for i in 0..site.width {
-                let node = w.node(.Given(w.now, i))
-                w.set(side, mut states[side], site.at + i, node)
-            }
+    for side in BOTH {
+        let s = w.side(side).p.statements()[states[side.index()].at]
+        let .Some(site) = target(s) else { continue }
+        for word in 0..site.width {
+            let node = w.node(.Given { word, time: w.now })
+            w.set(side, mut states[side.index()], site.at + word, node)
         }
-        states[side].at += 1
     }
+    go_on(mut states)
 }
 
 /// What the two do otherwise, if anything.
 priv fn Walker.difference(mut w: Walker, states: [State; 2], a: Event, b: Event) -> Option<str> {
     match (a, b) {
-        (.Branch(x, _, _), .Branch(y, _, _)) => if !w.is_same(x, y) { return .Some("another condition") }
-        (.Call(f, count), .Call(g, others)) => {
-            if count != others { return .Some("another number of arguments") }
-            if !w.is_same(w.callee(f), w.callee(g)) { return .Some("a call of another function") }
-            for i in 0..count {
+        (.Branch { on, .. }, .Branch { on: other, .. }) =>
+            if !w.is_same(on, other) { return .Some("another condition") }
+        (.Call { callee, arguments }, .Call { callee: other, arguments: others }) => {
+            if arguments != others { return .Some("another number of arguments") }
+            if !w.is_same(w.callee(callee), w.callee(other)) { return .Some("a call of another function") }
+            for i in 0..arguments {
                 // Both take as much as the first program says.
-                if !w.has_same_words(w.argument(0, states[0], f, i), w.argument(1, states[1], f, i)) {
+                let words = w.argument(.First, states[0], callee, i)
+                if !w.has_same_words(words, w.argument(.Second, states[1], callee, i)) {
                     return .Some("another argument ${i + 1}")
                 }
             }
         }
-        (.Write(place, words), .Write(other, others)) => {
+        (.Write { place, words }, .Write { place: other, words: others }) => {
             if !w.is_same(place, other) { return .Some("a value for another field") }
             if words.len() != others.len() { return .Some("a value of another size") }
             for i in 0..words.len() {
@@ -329,10 +347,8 @@ priv fn Walker.difference(mut w: Walker, states: [State; 2], a: Event, b: Event)
             }
         }
         (.Return(words), .Return(others)) => if !w.has_same_words(words, others) { return .Some("another result") }
-        (.Special(code, words), .Special(other, others)) => {
-            if code != other || !w.has_same_words(words, others) {
-                return .Some("another ${code.name()}")
-            }
+        (.Special { code, words }, .Special { code: other, words: others }) => {
+            if code != other || !w.has_same_words(words, others) { return .Some("another ${code.name()}") }
         }
         (.Never, .Never) => {}
         _ => return .Some("something else to do")
@@ -341,43 +357,36 @@ priv fn Walker.difference(mut w: Walker, states: [State; 2], a: Event, b: Event)
 }
 
 /// How many words a function that's called takes for one of its parameters, if both that and the function are known.
-fn Walker.width_taken(w: Walker, callee: u64, i: u64) -> Option<u64> {
-    let .Constant(side, at) = w.nodes[callee] else { return .None }
-    w.sides[side].l.width_taken(w.sides[side].p, at, i)
+fn Walker.width_taken(w: Walker, callee: NodeId, i: u64) -> Option<u64> {
+    let .Constant(Spot { side, at }) = w.nodes[callee] else { return .None }
+    w.side(side).l.width_taken(w.side(side).p, at, i)
 }
 
 /// The name of a global that has other values on both sides, of all or only of those that a pointer can lead to.
 priv fn Walker.differing_global(mut w: Walker, states: [State; 2], is_exposed: bool = false) -> Option<str> {
-    let places: Vec<u64> = []
-    for side in 0..2 {
-        for place in states[side].globals.keys_view() { places.push(place) }
-    }
+    let places = states[0].globals.keys_view().to_vec()
+    places.append_copy(states[1].globals.keys_view().to_vec())
     places.sort()
     places.dedup()
     for place in places {
         if is_exposed && !w.is_exposed(place) { continue }
-        let nodes: Vec<u64> = [states[side].globals.lookup(place) ?? w.shared_node(place) for side in 0..2]
-        if !w.is_same(nodes[0], nodes[1]) {
-            let p = w.sides[0].p
-            return .Some(
-                if place < w.sides[0].l.parts.len() && w.sides[0].l.parts[place] is .Some(part) {
-                    p.label(p.global_defs()[part.def].name)
-                } else {
-                    "global $place"
-                }
-            )
-        }
+        if w.is_same(w.shared_in(states[0], place), w.shared_in(states[1], place)) { continue }
+        let Version { p, l, .. } = w.side(.First)
+        if place >= l.parts.len() { return .Some("global $place") }
+        let .Some(part) = l.parts[place] else { return .Some("global $place") }
+        return .Some(p.label(p.global_defs()[part.def].name))
     }
     .None
 }
 
 /// The words that the rest of a side's code could still read.
-priv fn Walker.needed(w: Walker, side: u64, at: u64) -> Vec<u64> {
-    let words = w.codes[side].crossing.clone()
+priv fn Walker.needed(w: Walker, side: Side, at: u64) -> Vec<u64> {
+    let code = w.code(side)
+    let words = code.crossing.clone()
     let i = at
-    while i < w.codes[side].end && (i == at || !w.codes[side].starts[i - w.codes[side].first]) {
-        for word in read_by(w.sides[side].p.statements()[i]) {
-            if w.codes[side].has_private(word) { words.push(word) }
+    while i < code.end && (i == at || !code.is_start(i)) {
+        for word in read_by(w.side(side).p.statements()[i]) {
+            if code.has_private(word) { words.push(word) }
         }
         i += 1
     }
@@ -388,114 +397,120 @@ priv fn Walker.needed(w: Walker, side: u64, at: u64) -> Vec<u64> {
 
 /// Both sides are where several ways lead. Keeps only what's so on all of them, and says whether that's news: if not,
 /// all that follows has been compared already. It's nothing if there's too much to compare.
-priv fn Walker.meet(mut w: Walker, mut met: Map<(u64, u64), Meeting>, mut states: [State; 2], x: u64, y: u64)
-    -> Option<bool>
-{
-    let needed: Vec<Vec<u64>> = [[], []]
-    let unset: [Set<u64>; 2] = [Set.new(), Set.new()]
-    for side in 0..2 {
-        for word in w.needed(side, [x, y][side]) {
-            let node = w.read(side, states[side], word)
-            if w.nodes[node] is .Unset | .Kept(_, _) { let _ = unset[side].insert(word) }
-            needed[side].push(word)
-        }
-    }
+priv fn Walker.meet(mut w: Walker, mut met: Map<Pair, Meeting>, mut states: [State; 2]) -> Option<bool> {
+    let place = Pair { first: states[0].at, second: states[1].at }
+    let needed = [w.needed(.First, place.first), w.needed(.Second, place.second)]
     w.compared += (needed[0].len() + 1) * (needed[1].len() + 1)
     if w.compared > MAX_COMPARED { return .None }
-    let before = met.lookup((x, y))
-    let settled: [Map<u64, u32>; 2] = [Map.new(), Map.new()]
-    if w.logic is .AsJumps {
-        for side in 0..2 {
-            for word in needed[side] {
-                let node = w.read(side, states[side], word)
-                let .Some(number) = w.known_word(node) else { continue }
-                if before is .Some(meeting) && meeting.settled[side].lookup(word) != .Some(number) { continue }
-                settled[side].insert(word, number)
-            }
-        }
-    }
-    let pairs: Vec<(u64, u64)> = []
-    // Those of `pairs` that are from before, which aren't to be taken twice.
-    let kept: Set<(u64, u64)> = Set.new()
+    let before = met.lookup(place)
+    let words = [w.words_of(.First, states[0], needed[0], before), w.words_of(.Second, states[1], needed[1], before)]
+    let pairs: Vec<Pair> = []
     if before is .Some(meeting) {
-        for (a, b) in meeting.pairs {
-            let first = w.read(0, states[0], a)
-            if w.nodes[first] is .Unset || w.is_same(first, w.read(1, states[1], b)) {
-                pairs.push((a, b))
-                let _ = kept.insert((a, b))
-            }
+        // What was the same before has to be so again.
+        pairs = [pair for pair in meeting.pairs if w.is_same_still(states, pair)]
+        if pairs.len() == meeting.pairs.len() && !words[0].is_news(meeting.words[0])
+            && !words[1].is_news(meeting.words[1])
+        {
+            return .Some(false)
         }
-        let is_news = [
-            settled[side].len() < meeting.settled[side].len() || (needed[side].any { word =>
-                meeting.unset[side].contains(word) && !unset[side].contains(word)
-            }) for side in 0..2
-        ]
-        if pairs.len() == meeting.pairs.len() && !is_news[0] && !is_news[1] { return .Some(false) }
     }
-    let mine = [(a, w.read(0, states[0], a)) for a in needed[0]]
-    let theirs = [(b, w.read(1, states[1], b)) for b in needed[1]]
-    for (a, first) in mine {
-        for (b, second) in theirs {
-            // What had something in it before has been compared.
-            if before is .Some(meeting) && !(meeting.unset[0].contains(a) && !unset[0].contains(a))
-                && !(meeting.unset[1].contains(b) && !unset[1].contains(b))
+    w.add_pairs(states, words, before, mut pairs)
+    w.start_over(mut states, words, pairs)
+    if before is .Some(meeting) {
+        for side in 0..2 { words[side].unset.retain { word => meeting.words[side].unset.contains(word) } }
+    }
+    met.insert(place, Meeting { pairs, words })
+    .Some(true)
+}
+
+/// What a side has in the words that it needs. Only what was settled each time before can be settled now.
+priv fn Walker.words_of(
+    mut w: Walker, side: Side, state: State, needed: [u64], before: Option<Meeting>
+) -> Words {
+    let words = Words { needed: needed.to_vec() }
+    for word in needed {
+        let node = w.read(side, state, word)
+        if w.nodes[node] is .Unset | .Kept { .. } { let _ = words.unset.insert(word) }
+        if !(w.logic is .AsJumps) { continue }
+        let .Some(number) = w.known_word(node) else { continue }
+        if before is .Some(meeting) && meeting.words[side.index()].settled.lookup(word) != .Some(number) { continue }
+        words.settled.insert(word, number)
+    }
+    words
+}
+
+priv fn Walker.is_same_still(mut w: Walker, states: [State; 2], pair: Pair) -> bool {
+    let first = w.read(.First, states[0], pair.first)
+    w.nodes[first] is .Unset || w.is_same(first, w.read(.Second, states[1], pair.second))
+}
+
+/// Adds the words that have the same in them to those of which that's known. After the first time, only one that had
+/// nothing in it until now can be new.
+priv fn Walker.add_pairs(
+    mut w: Walker, states: [State; 2], words: [Words; 2], before: Option<Meeting>, mut pairs: Vec<Pair>
+) {
+    let known: Set<Pair> = Set.new()
+    for pair in pairs { let _ = known.insert(pair) }
+    let theirs = [(second, w.read(.Second, states[1], second)) for second in words[1].needed]
+    for first in words[0].needed {
+        let node = w.read(.First, states[0], first)
+        if w.nodes[node] is .Unset { continue }
+        for (second, other) in theirs {
+            if before is .Some(meeting) && !words[0].is_filled(meeting.words[0], first)
+                && !words[1].is_filled(meeting.words[1], second)
             {
                 continue
             }
-            if w.nodes[first] is .Unset || kept.contains((a, b)) { continue }
-            if w.is_same(first, second) { pairs.push((a, b)) }
+            let pair = Pair { first, second }
+            if !known.contains(pair) && w.is_same(node, other) { pairs.push(pair) }
         }
     }
-    let still: [Set<u64>; 2] = [Set.new(), Set.new()]
-    for side in 0..2 {
-        for word in needed[side] {
-            if !unset[side].contains(word) || before is .Some(meeting) && !meeting.unset[side].contains(word) {
-                continue
-            }
-            let _ = still[side].insert(word)
-        }
-    }
-    met.insert((x, y), Meeting { pairs: pairs.clone(), unset: still, settled: settled.clone() })
-    // Those that are the same as each other get one new node.
-    let nodes: [Map<u64, u64>; 2] = [Map.new(), Map.new()]
-    for (a, b) in pairs {
-        match (nodes[0].lookup(a), nodes[1].lookup(b)) {
-            (.Some(one), .Some(other)) => if one != other {
-                for side in 0..2 {
-                    for word in needed[side] {
-                        if nodes[side].lookup(word) == .Some(other) { nodes[side].insert(word, one) }
-                    }
-                }
-            }
-            (.Some(one), .None) => nodes[1].insert(b, one)
-            (.None, .Some(other)) => nodes[0].insert(a, other)
-            (.None, .None) => {
-                let was = w.read(0, states[0], a)
-                let offset = w.offset(was)
-                let node = w.node(.Known(offset))
-                nodes[0].insert(a, node)
-                nodes[1].insert(b, node)
-            }
-        }
-    }
-    for side in 0..2 {
-        for word in needed[side] {
-            if settled[side].lookup(word) is .Some(number) {
-                let node = w.read(side, states[side], word)
+}
+
+/// Has both sides forget all but which words have the same in them.
+priv fn Walker.start_over(mut w: Walker, mut states: [State; 2], words: [Words; 2], pairs: [Pair]) {
+    let nodes = w.nodes_for(states[0], words, pairs)
+    for side in BOTH {
+        let i = side.index()
+        for word in words[i].needed {
+            if words[i].settled.lookup(word) is .Some(number) {
+                let node = w.read(side, states[i], word)
                 // A sum would get longer each time that something is added to it.
-                nodes[side].insert(word, if w.nodes[node] is .Made(_, _, _) { w.node(.Number(number)) } else { node })
-                continue
-            }
-            // One that has had nothing in it can still have anything.
-            if !nodes[side].contains(word) && !unset[side].contains(word) {
-                nodes[side].insert(word, w.node(.Known(0)))
+                nodes[i].insert(word, if w.nodes[node] is .Made { .. } { w.node(.Number(number)) } else { node })
+            } else if !nodes[i].contains(word) && !words[i].unset.contains(word) {
+                // One that has had nothing in it can still have anything.
+                nodes[i].insert(word, w.node(.Known(0)))
             }
         }
-        states[side].words = std.mem.take(mut nodes[side])
-        states[side].settled = Map.new()
+        states[i].words = std.mem.take(mut nodes[i])
+        states[i].settled = Map.new()
     }
     w.now += 1
     w.forget(mut states)
     w.forget_fields()
-    .Some(true)
+}
+
+/// By its place, a new node for each word that's in a pair. Those that are the same as each other get the same one.
+priv fn Walker.nodes_for(mut w: Walker, first: State, words: [Words; 2], pairs: [Pair]) -> [Map<u64, NodeId>; 2] {
+    let nodes: [Map<u64, NodeId>; 2] = [Map.new(), Map.new()]
+    for pair in pairs {
+        match (nodes[0].lookup(pair.first), nodes[1].lookup(pair.second)) {
+            (.Some(one), .Some(other)) => if one != other {
+                for side in 0..2 {
+                    for word in words[side].needed {
+                        if nodes[side].lookup(word) == .Some(other) { nodes[side].insert(word, one) }
+                    }
+                }
+            }
+            (.Some(one), .None) => nodes[1].insert(pair.second, one)
+            (.None, .Some(other)) => nodes[0].insert(pair.first, other)
+            (.None, .None) => {
+                let was = w.read(.First, first, pair.first)
+                let node = w.node(.Known(w.offset(was)))
+                nodes[0].insert(pair.first, node)
+                nodes[1].insert(pair.second, node)
+            }
+        }
+    }
+    nodes
 }
