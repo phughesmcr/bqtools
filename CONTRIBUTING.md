@@ -57,7 +57,7 @@ If you change `pkg/qcvm/machine/loop.blood`, time it with [`blood bench`](bench/
 
 ## Making a release
 
-This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it. `sh release/version.sh` prints it, and fails if the two differ.
+This is for whoever looks after the repository. The version stands in `pkg/tool/version.blood` and once more in `apps/bqplay/package.blood`, and `CHANGELOG.md` has to say what's in it. `sh release/version.sh` prints it, and fails if the two differ. Before step 1, take out the line "Not released yet." in `CHANGELOG.md`: `release/notes.sh` refuses it, and so does the workflow.
 
 1. Try it: once the tests of the last push to `main` have passed, start the workflow "Release" by hand there. It builds everything for Linux, Windows and the web page, tries it, and keeps the files for a week. It makes no release. If the tests haven't passed yet, it runs them too.
 2. Push the tag: `git tag -s v0.1.5 -m "bqtools 0.1.5" && git push origin v0.1.5`. GitHub makes a draft with the files of step 1, which only those see who can write to the repository. If that commit has no trial that went well, or its files are gone, it does all of step 1 first.
