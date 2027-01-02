@@ -11,10 +11,12 @@ let files = project.files
 
 let problems = quakec.check(files)              // names and types, in progs.src order
 let problems = quakec.check(files, quakec.QCC)  // the same, as strictly as id's compiler
-let text = file.to_source()                     // parses to the same tree again
+let text = file.to_source()                     // parses to the same tree again, if nothing is included
 ```
 
 It takes the language of id's compiler, `qcc`, with its quirks: `&` binds like `*`, `a = b && c` is `(a = b) && c`, and a call with no arguments isn't counted. A `Dialect` with `cpriority` has operators bind as in C. It also takes [most of what `fteqcc` added](../../docs/reference/quakec.md), and [HexenC](../../docs/reference/quakec-hexen-ii.md).
+
+`to_source` writes the text of an included file in the place of its `#include`. One file of a `Project` can so become the text of several, and it parses to one tree.
 
 It never reads a file itself: the caller hands them to a `Project`. For a program of many files, `look_ahead`, `open` and `parse_in_parallel` do on every core what `add` does on one, and the trees are the same.
 
