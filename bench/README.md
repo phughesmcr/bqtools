@@ -12,7 +12,7 @@ The programs to download for a Mac and for Linux on ARM are built with `--lto fu
 | Command | What it does |
 |---|---|
 | `bqbench vm QCVM [--rust-qcvm PATH]` | Times bqcvm and gmqcc's VM on five small programs, and the Rust crate `qcvm` if it's given |
-| `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc, gmqcc and fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
+| `bqbench fuzz GMQCC QCVM [--fteqcc PATH]` | Writes random programs, compiles each with bqcc as `--std=qcc` and as it does by itself, with gmqcc, and with fteqcc if it's given, and runs the results on both VMs. All of them have to print the same |
 | `bqbench compilers --bqcc PATH [--qcc PATH] [--gmqcc PATH] [--fteqcc PATH] PROGS_SRC` | Times compilers on a game. `qcc`, id's compiler, has to write the same file as bqcc |
 | `bqbench games DIR` | Plays every level of the games in a Quake folder, and checks that nothing goes wrong. See [below](#trying-the-engine-on-real-games) |
 | `bqbench crowd MAP` | Fills a server with players on bad lines, and says what they cost it. See [below](#a-crowd-on-bad-lines) |
@@ -24,7 +24,7 @@ The programs to download for a Mac and for Linux on ARM are built with `--lto fu
 
 `vm` and `compilers` print their tables in Markdown.
 
-To see what a change does to the speed, `blood bench` needs none of the other programs. It has no `--lto`, so its times are those of an ordinary build, and only good to compare with each other. It times the VM, bqcc, [qc2b](../pkg/qc2b/README.md), a server, the reading and writing of a level, the drawing of a view and of a map, and the lists of what casts shadows:
+To see what a change does to the speed, `blood bench` needs none of the other programs. It has no `--lto`, so its times are those of an ordinary build, and only good to compare with each other. It times the VM, bqcc without `--std`, [qc2b](../pkg/qc2b/README.md), a server, the reading and writing of a level, the drawing of a view and of a map, and the lists of what casts shadows:
 
 ```bash
 blood bench --save before
@@ -65,7 +65,7 @@ Each failure is shown in full when it happens, and each game gets a line when it
 ./bqbench games ~/quake --compare before.txt
 ```
 
-`--save` writes down a fingerprint of the game after each thing that the player does. `--compare` says for each level when they first differ. Use the same seed for both. `--script FILE` then writes what the player did in one level, for [bqagent](../apps/bqagent/README.md).
+`--save` writes down a fingerprint of the game after each thing that the player does. `--compare` says for each level when they first differ. Use the same `--seed` and `--seconds` for both. The exit status is 1 if any level differs, or if only one of the two runs has it, as can happen with `--limit`. Levels that `-k` leaves out of this run don't count. `--script FILE` then writes what the player did in one level, for [bqagent](../apps/bqagent/README.md).
 
 ### Joining other people's servers
 
@@ -127,7 +127,7 @@ This is from `--seed 1` to `8` of each, with two players. Quake's level is `e1m1
 - **Without it, a shot is missing if the packet with it got lost.** With it, the player has heard it long before.
 - **It costs each player about 440 bytes a second more to send**, and up to 150 more to get. Their machine works 0.01 ms longer for a picture on a Ryzen 9 9900X.
 
-`--loss`, `--row`, `--delay`, `--sway` and `--deathmatch` change the game, and `--command` is what each player types first.
+`--loss`, `--row`, `--delay`, `--sway` and `--deathmatch` change the game, and `--command` is what each player types first. It only measures, so its exit status is 0 whatever the players heard.
 
 ## What its tests do
 
@@ -200,7 +200,7 @@ Before it times a program, it checks that every VM gives the same answer.
 
 ## What the random programs leave out
 
-They have arithmetic, vectors, entities, text, fields that hold functions, `if`, `while`, `do`, calls and recursion. They stay away from what is known to differ:
+They have arithmetic, vectors, entities, text, fields that hold functions, `if`, `while`, `do`, calls and recursion, in what means the same in every dialect. So gmqcc compiles them with `-std=gmqcc`, fteqcc with `-std=qcc`, and bqcc both ways. They stay away from what is known to differ:
 
 - **Calls inside expressions.** Id's compiler lets one call overwrite another's result, and the rest don't.
 - **Builtins that round.** gmqcc's VM works out `vlen` and `normalize` with less precision than bqcvm.
@@ -208,7 +208,7 @@ They have arithmetic, vectors, entities, text, fields that hold functions, `if`,
 - **Division by most constants.** gmqcc multiplies by the inverse instead, so only powers of two come out the same.
 - **`v * '1 1 1'`**, which gmqcc takes to be `v`, a vector.
 - **Division by zero.** Quake's VM gives infinity, and gmqcc's gives zero.
-- **`if` with a vector.** Id's compiler only looks at its `x`, and so does fteqcc with `-std=qcc`. gmqcc and bqcc look at all three parts.
+- **`if` with a vector.** Id's compiler only looks at its `x`, and so do bqcc with `--std=qcc` and fteqcc with `-std=qcc`. gmqcc looks at all three parts, and so does bqcc by itself.
 - **Negative zero.** Quake's jumps count it as true, and gmqcc's VM counts it as false.
 
 So a run without differences says nothing about these.

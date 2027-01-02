@@ -40,15 +40,6 @@ fn CrowdOptions.measure(o: CrowdOptions)
     }
 }
 
-/// The game of this level, before it begins.
-fn game_on(map: std.path.OsPath) -> engine.Game needs { std.sys.Fs } fails { tool.CliError } {
-    let .Some(program) = engine.find_program(map) else { fail tool.about(map, "no program comes with this level") }
-    let opened = engine.read_program(program) catch { e => fail tool.CliError { why: e.message() } }
-    let game = engine.Game.new(move opened, engine.GameFiles.new(program, map))
-    game.map = engine.level_name(map)
-    game
-}
-
 /// Who plays, and for how long.
 @derive(Copy)
 struct Crowd {
@@ -82,9 +73,6 @@ struct Stayed {
     ending: Option<netclient.Ending>
 }
 
-/// As often as `bqserver` runs the game.
-priv const FRAME_RATE: u64 = 72
-
 /// How many frames go by from one player who comes in to the next. Few servers fill up all at once.
 priv const BETWEEN_GUESTS: u64 = FRAME_RATE / 2
 
@@ -98,7 +86,7 @@ fn Crowd.play(c: Crowd, move game: engine.Game) -> Toll
     let socket = net.Socket.open(std.sys.SocketAddr.localhost(0))?
     defer net.Socket.close(move socket)
     let address = std.sys.SocketAddr.localhost(socket.port()?)
-    let server = Crowded.open(move game, c.places, address, c.seed, RULES) catch {
+    let server = Hosted.open(move game, c.places, address, c.seed, RULES) catch {
         e => fail tool.CliError { why: e.message() }
     }
     let guests: Vec<Guest> = Vec.new_linear()
@@ -108,8 +96,7 @@ fn Crowd.play(c: Crowd, move game: engine.Game) -> Toll
     // How many packets are on their way to the server.
     let sent = 0u64
     for i in 0..toll.frames.len() {
-        // No clock of a server's starts at 0.
-        let now = wire.SECOND + i * wire.SECOND / FRAME_RATE
+        let now = time_of_frame(i)
         if i % BETWEEN_GUESTS == 0 && guests.len() < c.places {
             let number = guests.len()
             guests.push_linear(Guest.new(number, address, c.line, c.seed * 100 + number, in_seconds_of(now))?)
@@ -136,74 +123,20 @@ fn Crowd.play(c: Crowd, move game: engine.Game) -> Toll
     toll
 }
 
-priv fn in_seconds_of(now: u64) -> f64 { now.to_f64() / wire.SECOND.to_f64() }
-
-/// A server as `bqserver` runs one.
-struct Crowded {
-    game: engine.Game
-    service: netserver.Service
-    /// What the players have of the level.
-    files: netclient.OwnFiles
-    /// To whom the packets of the last frame went, one for each.
-    told: Vec<std.sys.SocketAddr> = []
-    faults: Counts = Counts {}
-}
-
-fn Crowded.open(
-    move game: engine.Game, places: qcserver.Places, address: std.sys.SocketAddr, seed: u64, rules: [(str, str)]
-) -> Crowded needs { std.sys.Fs, qcvm.Outside } fails { engine.Error } {
-    let _ = game.server.set_max_players(places)
-    for (name, value) in rules { game.server.change_setting(name, value) }
-    let _ = game.enter(game.map.clone())?
-    let kind = protocol.RMQ
-    // No stranger asks here, so nobody is there who could guess it.
-    let host = net.Host.new(std.crypto.SipKey.from_bytes([(seed % 256).to_u8(); 16]), net.Settings {
-        name: b"crowd".to_vec(), address, max_players: places, sizes: netserver.sizes(kind)
-    })
-    let translation = game.read_translation("")?
-    let service = netserver.Service.new(
-        move host, kind, game.server, game.map, game.mod_name(), move translation
-    ) catch {
-        kind => fail .Program { map: game.map.clone(), kind }
-    }
-    Crowded { files: own_files(game)?, game, service }
-}
-
-priv fn own_files(game: engine.Game) -> netclient.OwnFiles needs { std.sys.Fs } fails { engine.Error } {
-    netclient.OwnFiles { level: qw.level_checksum(game.read_map()?) }
-}
-
 /// Reads the `sent` packets that came in, runs a frame, and sends what there is to say. Returns for how long it only
 /// waited for packets, in nanoseconds.
-priv fn Crowded.step(mut c: Crowded, socket: net.Socket, sent: u64, now: u64) -> u64
+priv fn Hosted.step(mut h: Hosted, socket: net.Socket, sent: u64, now: u64) -> u64
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, qcvm.Outside }
 {
     let packet = std.bytes.Bytes.new()
     let arrivals = Arrivals { sent }
-    while arrivals.next(socket, mut packet) is .Some(from) { c.service.host.receive(now, from, packet) }
-    c.told.clear()
-    for datagram in c.run_frame(now).1 {
+    while arrivals.next(socket, mut packet) is .Some(from) { h.service.host.receive(now, from, packet) }
+    h.told.clear()
+    for datagram in h.run_frame(now).1 {
         socket.send(datagram.to, datagram.bytes)
-        c.told.push(datagram.to)
+        h.told.push(datagram.to)
     }
     arrivals.waited
-}
-
-/// Runs a frame, with what has come in since the last one. Returns what happened, and what there is to send.
-fn Crowded.run_frame(mut c: Crowded, now: u64) -> (Vec<seen.Event>, Vec<wire.Datagram>)
-    needs { std.sys.Fs, qcvm.Outside }
-{
-    c.service.receive(mut c.game.server, now)
-    c.service.hand_out(c.game)
-    if !c.service.is_empty() {
-        try { c.service.note_failures(c.game.frame(1.0 / FRAME_RATE.to_f64())?) } catch {
-            e => c.service.note_fault(e.message())
-        }
-    }
-    for line in c.service.take_log() { if line.starts_with("fault: ") { c.faults.count(line) } }
-    let events = c.game.server.take_events()
-    c.service.tell(mut c.game.server, events, now)
-    (events, c.service.host.take_datagrams())
 }
 
 /// How often to look for a packet that doesn't come. The system drops one that it has no room for.
@@ -237,12 +170,12 @@ fn Arrivals.next(mut a: Arrivals, socket: net.Socket, mut packet: std.bytes.Byte
 }
 
 /// Goes on to the next level if it's time for that, and says whether it was.
-priv fn Crowded.go_on(mut c: Crowded, now: u64) -> bool needs { std.sys.Fs, qcvm.Outside } fails { engine.Error } {
-    let .Some(map) = c.game.wanted_level() else { return false }
-    let loaded = c.game.enter(map)?
-    c.service.enter(c.game.server, map, now) catch { kind => fail .Program { map: map.clone(), kind } }
-    c.service.note_failures(loaded.failures)
-    c.files = own_files(c.game)?
+priv fn Hosted.go_on(mut h: Hosted, now: u64) -> bool needs { std.sys.Fs, qcvm.Outside } fails { engine.Error } {
+    let .Some(map) = h.game.wanted_level() else { return false }
+    let loaded = h.game.enter(map)?
+    h.service.enter(h.game.server, map, now) catch { kind => fail .Program { map: map.clone(), kind } }
+    h.service.note_failures(loaded.failures)
+    h.files = own_files(h.game)?
     true
 }
 
