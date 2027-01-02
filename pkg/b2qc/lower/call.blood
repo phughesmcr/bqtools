@@ -58,15 +58,15 @@ fn Builder.dot_call(
     }
 }
 
-/// The game's function of that name on an enum, if it takes one of those first.
+/// The game's function of that name on an enum or a struct, if it takes one of those first.
 priv fn Game.function_on(game: Game, ty: Ty, name: str) -> Option<u64> {
-    let .Enum(i) = ty else { return .None }
-    let index = game.function_ids.get_cloned("${game.types.enums[i].name}.$name")?
+    if !(ty is .Enum(_) | .Struct(_)) { return .None }
+    let index = game.function_ids.get_cloned("${game.types.name_of(ty)}.$name")?
     let params = game.functions[index].params
     if !params.is_empty() && params[0].ty == ty { .Some(index) } else { .None }
 }
 
-/// A method of a number, a string, a `qc.Vec3` or one of the game's enums, or `clone`.
+/// A method of a number, a string, a `qc.Vec3` or one of the game's enums or structs, or `clone`.
 priv fn Builder.method(
     mut b: Builder, game: Game, recv: blood_syntax.SurfaceExprId, call: Call
 ) -> Term fails { Diagnostic } {
@@ -74,7 +74,12 @@ priv fn Builder.method(
     if call.name == "clone" && call.args.is_empty() { return b.lower(game, recv)? }
     let operands: Vec<Operand> = []
     let of = b.operand(game, mut operands, recv, .None, .View)?
-    if game.function_on(of, call.name) is .Some(index) { return b.call_numbered(game, index, call, operands)? }
+    if game.function_on(of, call.name) is .Some(index) {
+        if game.functions[index].params[0].is_mut {
+            operands = [Operand { term: b.place(game, recv, operands[0].term)?, is_view: true }]
+        }
+        return b.call_numbered(game, index, call, operands)?
+    }
     if call.args.is_empty() {
         let builtin: str = match (of, call.name) {
             (.Float, "abs") => "fabs"
@@ -106,7 +111,7 @@ priv fn Builder.method(
         _ => fail b.no_such(game, call, "method")
     }
     b.expect_count(game, call, 1)?
-    b.argument(game, call.args[0], param, mut operands)?
+    b.argument(game, call.args[0], Parameter { name: "", ty: param }, mut operands)?
     Term { ty, expr: .Some(binary(op, operands[0].term.read(), operands[1].term.read())) }
 }
 
@@ -173,7 +178,14 @@ priv fn Builder.call_numbered(
     }
     let _ = b.calls.insert(index)
     b.ran += 1
-    Term { ty: game.functions[index].ret, expr: .Some(call_of(game.functions[index].qc, move passed)) }
+    let ty = game.functions[index].ret
+    if !(ty is .Struct(_)) { return Term { ty, expr: .Some(call_of(game.functions[index].qc, move passed)) } }
+    // The function puts it in its first parameter.
+    let result = name_of(b.temp(ty))
+    let all: Vec<quakec.Expr> = [result.clone()]
+    all.append_move(move passed)
+    b.push(.Evaluate(call_of(game.functions[index].qc, move all)))
+    Term { ty, expr: .Some(result) }
 }
 
 /// The problem with a call of a name that nothing the game can call has.
@@ -181,7 +193,7 @@ fn Builder.no_such(b: Builder, game: Game, call: Call, what: str) -> Diagnostic 
     let name = call.name.to_owned()
     if (game.left_out.items_view().any { n => n == name || n.ends_with(".$name") }) {
         return b.error(game, call.at, .Unsupported {
-            what: "`$name`, which is for running the game as Blood: a function without `needs` is for both, if it's on no type or on an enum"
+            what: "`$name`, which is for running the game as Blood: a function without `needs` is for both, unless it's on the world or on what that keeps for an entity"
         })
     }
     b.error(game, call.at, .Unknown { what: what.clone(), name })
@@ -219,14 +231,14 @@ fn Builder.arguments(
     }
     for i in 0..placed {
         at[first + i] = .Some(written.len())
-        b.argument(game, args[i], params[first + i].ty, mut written)?
+        b.argument(game, args[i], params[first + i], mut written)?
     }
     for option in options {
         let .Some(i) = params.find_index { p => p.name == option.name && p.default is .Some(_) } else {
             fail b.error(game, option.value, .Unknown { what: "option", name: option.name.clone() })
         }
         at[i] = .Some(written.len())
-        b.argument(game, blood_syntax.SurfaceArg { binder: .View, value: option.value }, params[i].ty, mut written)?
+        b.argument(game, blood_syntax.SurfaceArg { binder: .View, value: option.value }, params[i], mut written)?
     }
     let operands: Vec<Operand> = []
     for i in 0..params.len() {
@@ -253,15 +265,41 @@ priv fn Builder.labelled(
     fields.clone()
 }
 
-/// Adds an argument to `operands`, for a parameter of type `want`.
-fn Builder.argument(mut b: Builder, game: Game, arg: blood_syntax.SurfaceArg, want: Ty, mut operands: Vec<Operand>)
-    fails { Diagnostic }
-{
-    if want.has_value() && arg.binder == .Mut {
-        fail b.error(game, arg.value, .Unsupported { what: "`mut` arguments" })
+/// Adds an argument to `operands`, for the parameter `of`.
+fn Builder.argument(
+    mut b: Builder, game: Game, arg: blood_syntax.SurfaceArg, of: Parameter, mut operands: Vec<Operand>
+) fails { Diagnostic } {
+    if of.ty.has_value() && (arg.binder == .Mut) != of.is_mut {
+        fail b.error(game, arg.value, .Unsupported { what: "a `mut` that only the call has, or only the function" })
     }
-    let got = b.operand(game, mut operands, arg.value, .Some(want), .View)?
-    b.expect(game, arg.value, Term { ty: got }, want)?
+    let got = b.operand(game, mut operands, arg.value, .Some(of.ty), if of.is_mut { .Mut } else { .View })?
+    b.expect(game, arg.value, Term { ty: got }, of.ty)?
+}
+
+/// What `e` came to, as something that a function can change: a variable, or a part of one.
+fn Builder.place(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, v: Term) -> Term fails { Diagnostic } {
+    if b.is_on_entity(game, e) {
+        fail b.error(game, e, .Unsupported {
+            what: "changing an entity's field through a `mut`, which Blood's arenas refuse: change a copy, and store that"
+        })
+    }
+    let .Some(place) = b.steady(v.read()) else { fail b.error(game, e, .Unassignable) }
+    Term { ty: v.ty, expr: .Some(place) }
+}
+
+/// The same place, with an index that nothing changes before the function has run. There's none if `e` isn't a place.
+priv fn Builder.steady(mut b: Builder, e: quakec.Expr) -> Option<quakec.Expr> {
+    match e.kind {
+        .Name => .Some(e.clone())
+        .Member(of, part) => .Some(quakec.Expr { id: 0, kind: .Member(b.steady(of)?, part.clone()) })
+        .Index(array, index) => {
+            if index.kind is .Literal(_) { return .Some(e.clone()) }
+            let at = b.temp(.Uint)
+            b.push(assign(at, index.clone()))
+            .Some(element_of(array.clone(), name_of(at)))
+        }
+        _ => .None
+    }
 }
 
 /// A default, which sees the file it's in, and none of the variables here.

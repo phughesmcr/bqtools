@@ -80,7 +80,23 @@ test "what QuakeC can't do is refused, not mistranslated" {
         == "1:1: there's no QuakeC for the type `u64`"
     assert complaint_about("fn f(x: u32) -> u32 { x << 2 }")
         == "1:23: there's no QuakeC for this operator on `u32`"
-    assert complaint_about("fn f(mut x: f32) {}") == "1:1: there's no QuakeC for `mut` parameters"
+}
+
+test "a function changes only what it's given as `mut`" {
+    let bump = "fn bump(mut x: f32) { x += 1.0 }\n"
+    assert complaint_about("${bump}fn f() { let n: f32 = 1.0\n bump(mut n) }") == "transpiled"
+    let one_sided = "there's no QuakeC for a `mut` that only the call has, or only the function"
+    assert complaint_about("${bump}fn f() { let n: f32 = 1.0\n bump(n) }") == "3:7: $one_sided"
+    assert complaint_about("fn show(x: f32) {}\nfn f() { let n: f32 = 1.0\n show(mut n) }") == "3:11: $one_sided"
+    assert complaint_about("${bump}fn f() { bump(mut 1.0) }")
+        .ends_with("only a variable, or a field, can be assigned")
+    assert complaint_about("${WORLD}fn f(mut act: Option<fn(mut World, qc.Entity)>) {}")
+        .ends_with("there's no QuakeC for a function as a `mut` parameter")
+    let world = "struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> }\nstruct Edict { health: f32 }\n"
+    assert complaint_about("$world${bump}fn f(mut w: World, e: qc.Entity) { bump(mut w.ents[e].health) }")
+        == "4:45: there's no QuakeC for changing an entity's field through a `mut`, which Blood's arenas refuse: change a copy, and store that"
+    assert complaint_about("${WORLD}fn g(act: fn(mut World, qc.Entity, mut f32)) {}")
+        .ends_with("there's no QuakeC for a function value that changes what it's given")
 }
 
 test "what's refused is named" {
@@ -200,7 +216,7 @@ test "what's only for running the game as Blood is left out" {
         """
     assert complaint_about("$WORLD$native") == "transpiled"
     assert complaint_about("$WORLD${native}fn f(w: World) { w.level() }")
-        == "7:18: there's no QuakeC for `level`, which is for running the game as Blood: a function without `needs` is for both, if it's on no type or on an enum"
+        == "7:18: there's no QuakeC for `level`, which is for running the game as Blood: a function without `needs` is for both, unless it's on the world or on what that keeps for an entity"
     let tests = Source { path: "examples/game_tests.blood", text: "fn helper(x: u64) {}" }
     let package = Source { path: "package.blood", text: "Package { name: \"game\" }" }
     assert complaint([tests, package]) == "transpiled"
@@ -229,10 +245,14 @@ test "a game is one namespace, over any number of files" {
 test "a game's world holds what its two structs declare, and what's on an entity starts at zero" {
     let edict = "enum Mood { Calm, Angry } enum Side { Angry, Calm } struct W { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, E> }\nstruct E {"
     assert complaint_about("$edict speed: f32 = 100.0 }")
-        == "2:12: there's no QuakeC for a default that isn't zero: QuakeC starts every field at zero"
+        == "2:12: there's no QuakeC for a default that isn't zero: QuakeC starts every field at zero, so set it once there's an entity"
     assert complaint_about("$edict mood: Mood = .Calm, side: Side = .Angry }") == "transpiled"
     assert complaint_about("$edict mood: Mood = .Angry }")
         .starts_with("2:12: there's no QuakeC for a default that isn't zero")
+    let loadout = "struct Loadout { shells: f32 = 25.0, nails: f32 = 0.0 }\n$edict"
+    assert complaint_about("$loadout loadout: Loadout = Loadout { shells: 0.0 } }") == "transpiled"
+    assert complaint_about("$loadout loadout: Loadout = Loadout {} }")
+        .starts_with("3:12: there's no QuakeC for a default that isn't zero")
     assert complaint_about("${WORLD}fn f(w: World, e: qc.Entity) { let x = w.ents[e].mass }")
         == "2:40: unknown field `mass`"
     assert complaint_about("${WORLD}fn f(w: World) { let x = w.ents[0].think }")
@@ -1001,6 +1021,107 @@ test "a struct is put together a member at a time, in the order that it's writte
         """)
 }
 
+test "a struct goes on an entity, and in and out of functions" {
+    let game = """
+        struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> }
+        struct Edict { loadout: Loadout = Loadout {} }
+        struct Loadout { shells: f32 = 0.0, rest: f32 = 0.0 }
+        const START: Loadout = Loadout { shells: 25.0 }
+        fn Loadout.fire(mut loadout: Loadout, cost: f32) -> bool {
+            if loadout.shells < cost { return false }
+            loadout.shells -= cost
+            true
+        }
+        fn Loadout.rested(loadout: Loadout) -> Loadout {
+            if loadout.rest == 0.0 { return loadout }
+            Loadout { shells: loadout.shells }
+        }
+        fn join(mut w: World, me: qc.Entity) { w.ents[me].loadout = START }
+        fn turn(mut w: World, me: qc.Entity) {
+            let loadout = w.ents[me].loadout.rested()
+            if loadout.fire(1.0) { loadout.rest = 0.5 }
+            w.ents[me].loadout = loadout
+        }
+        """
+    let program = std.text.from_utf8(transpile([Source { path: "game.blood", text: game }])?)?
+    assert program == """
+        // Written by bqcc. Change the Blood, not this.
+
+        entity self;
+
+        struct Loadout {
+        \tfloat shells;
+        \tfloat rest;
+        };
+
+        .Loadout loadout;
+
+        Loadout START = {25, 0};
+
+        float(__inout Loadout loadout_2, float cost) loadout_fire =
+        {
+        \tif (loadout_2.shells < cost)
+        \t\treturn 0;
+        \tloadout_2.shells = loadout_2.shells - cost;
+        \treturn 1;
+        };
+
+        void(__out Loadout result, Loadout loadout_2) loadout_rested =
+        {
+        \tlocal Loadout t1;
+        \tif (loadout_2.rest == 0)
+        \t{
+        \t\tresult = loadout_2;
+        \t\treturn;
+        \t}
+        \tt1.shells = loadout_2.shells;
+        \tt1.rest = 0;
+        \tresult = t1;
+        };
+
+        void() join =
+        {
+        \tself.loadout = START;
+        };
+
+        void() turn =
+        {
+        \tlocal entity me;
+        \tlocal Loadout t1, loadout_2;
+        \tme = self;
+        \tloadout_rested(t1, me.loadout);
+        \tloadout_2 = t1;
+        \tif (loadout_fire(loadout_2, 1))
+        \t\tloadout_2.rest = 0.5;
+        \tme.loadout = loadout_2;
+        };
+
+        """
+}
+
+test "what a `mut` changes is read before the call or after it, as Blood reads it" {
+    let calls = functions("""
+        fn bump(mut x: f32) -> f32 {
+            x += 1.0
+            x
+        }
+        fn add(a: f32, b: f32) -> f32 { a + b }
+        fn f() -> f32 {
+            let n: f32 = 1.0
+            add(n, bump(mut n)) + n
+        }
+        fn count() {
+            for i in 0..3 { let _ = bump_u32(mut i) }
+        }
+        fn bump_u32(mut x: u32) -> u32 {
+            x += 1
+            x
+        }
+        """)?
+    assert calls.contains("\tt1 = n;\n\tt2 = bump(n);\n\treturn add(t1, t2) + n;")
+    assert calls.contains("\t\ti = count_2;\n\t\tbump_u32(i);\n\t\tcount_2 = count_2 + 1;")
+}
+
 test "arrays and structs have their limits" {
     let list = "${WORLD}const LIST: [f32; 2] = [1.0, 2.0]\n"
     assert complaint_about("$list fn f(mut w: World) { LIST[0] = 1.0 }")
@@ -1008,9 +1129,9 @@ test "arrays and structs have their limits" {
     assert complaint_about("$list fn f() -> f32 { LIST[1.0] }").ends_with("expected `u32`, found `f32`")
     assert complaint_about("$list fn f(x: f32) -> f32 { x[0] }").ends_with("there's no QuakeC for an index into `f32`")
     assert complaint_about("$list fn f(list: [f32; 2]) {}")
-        .ends_with("there's no QuakeC for a parameter that's a struct or an array")
+        .ends_with("there's no QuakeC for a parameter that's an array")
     assert complaint_about("$list fn f() -> [f32; 2] { LIST }")
-        .ends_with("there's no QuakeC for returning a struct or an array")
+        .ends_with("there's no QuakeC for returning an array")
     assert complaint_about("$list fn f() { let xs = [1.0, 2.0] }")
         .ends_with("there's no QuakeC for a list anywhere but as the first value of an array")
     assert complaint_about("$list fn f() { let xs = LIST }")
@@ -1023,7 +1144,12 @@ test "arrays and structs have their limits" {
     assert complaint_about(
         "struct W { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, E> }\nstruct E { xs: [f32; 2] = [0.0; 2] }"
     )
-        .ends_with("there's no QuakeC for a struct or an array on an entity")
+        .ends_with("there's no QuakeC for an array on an entity")
+    let wide = "struct P { a: f32 = 0.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0 }\n"
+    assert complaint_about("${wide}fn f(a: P, b: P, c: P, d: P) {}") == "transpiled"
+    assert complaint_about("${wide}fn f(a: P, b: P, c: P, d: P) -> P { a }").ends_with(
+        "there's no QuakeC for more than 8 parameters, where a struct counts as one for every three words"
+    )
     assert complaint_about("fn g() -> f32 { 1.0 }\nstruct W { engine: qc.Engine, x: f32 = g() }")
         .ends_with("there's no QuakeC for a first value that isn't a constant")
 }

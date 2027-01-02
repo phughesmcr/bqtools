@@ -51,8 +51,8 @@ fn Builder.landed(mut b: Builder, landing: Landing, ty: Ty) -> Term {
 /// A value that's waiting for others to be worked out.
 priv struct Operand {
     term: Term
-    /// A variable that Blood passes by view: whoever takes it sees what the variable holds after all the others have
-    /// run.
+    /// A variable that Blood passes by view, or as `mut`: whoever takes it sees what the variable holds after all the
+    /// others have run.
     is_view: bool = false
 }
 
@@ -171,14 +171,41 @@ priv fn reads(e: quakec.Expr, names: [str]) -> bool {
 /// careful than it has to be.
 priv fn whole(name: str) -> str { quakec.vector_of(name) ?? name.clone() }
 
-priv fn assigns(s: quakec.Statement, name: str) -> bool {
+/// Whether running `s` gives the variable `name` another value.
+priv fn Game.assigns(game: Game, s: quakec.Statement, name: str, ty: Ty) -> bool {
     let is_found = false
     s.for_each { inner =>
-        if inner is .Evaluate(e) && e.kind is .Assign(to, _) && to.kind is .Name(target) {
-            is_found = is_found || whole(target) == whole(name)
+        let e = match inner {
+            .Evaluate(e) | .Return(.Some(e)) | .If(e, _, _) | .While(e, _) | .DoWhile(_, e) => e
+            _ => return
         }
+        is_found = is_found || game.sets(e, name, ty)
     }
     is_found
+}
+
+/// Whether working `e` out gives the variable `name` another value: by assigning to it, or by a call of a function that
+/// takes it as `mut`.
+priv fn Game.sets(game: Game, e: quakec.Expr, name: str, ty: Ty) -> bool {
+    e.any { inner =>
+        match inner.kind {
+            .Assign(to, _) => is_in(to, name, ty)
+            .Call(callee, arguments) =>
+                (arguments.any { a => is_in(a, name, ty) }) && callee.kind is .Name(function)
+                    && (game.functions.any { f => f.qc == function && (f.params.any { p => p.is_mut }) })
+            _ => false
+        }
+    }
+}
+
+/// Whether `place` is the variable `name` of type `ty`, or a part of it. An entity's field isn't a part of the variable
+/// that has the entity.
+priv fn is_in(place: quakec.Expr, name: str, ty: Ty) -> bool {
+    match place.kind {
+        .Name(found) => whole(found) == whole(name)
+        .Member(of, _) => ty is .Struct(_) && is_in(of, name, ty)
+        _ => false
+    }
 }
 
 /// Whether the value stands for the same thing once `then` has run and `next` has been worked out as it does before
@@ -189,8 +216,9 @@ priv fn Builder.is_settled(
     let .Some(e) = t.expr else { return true }
     match e.kind {
         .Literal(_) => true
-        // A call can't change a caller's variables: recursion puts them back.
-        .Name(name) if b.own.contains(name) || b.own.contains(whole(name)) => !(then.any { s => assigns(s, name) })
+        // A call can't change a caller's variables, but for those that it's given as `mut`: recursion puts them back.
+        .Name(name) if b.own.contains(name) || b.own.contains(whole(name)) =>
+            !(then.any { s => game.assigns(s, name, t.ty) }) && !(next is .Some(n) && game.sets(n, name, t.ty))
         .Name(name) if game.fixed.contains(name) => true
         _ => {
             // A call returns in a global that the next call overwrites. Anything else is at risk only from what changes
@@ -259,7 +287,10 @@ fn Builder.deliver(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, mo
         .Value => return v
         .Drop => b.effect(v)
         .Return =>
-            if ty.has_value() {
+            if b.result is .Some(to) {
+                b.push(assign(to, v.read()))
+                b.push(.Return(.None))
+            } else if ty.has_value() {
                 b.push(.Return(.Some(v.read())))
             } else {
                 b.effect(v)
@@ -296,8 +327,8 @@ fn Builder.aside(mut b: Builder, game: Game, e: blood_syntax.SurfaceExprId, want
 }
 
 /// How Blood hands a value to a function.
-@derive(Copy)
-priv enum Passing { Value, View }
+@derive(Copy, Eq)
+priv enum Passing { Value, View, Mut }
 
 /// Adds the next of some values that Blood works out in order, such as a call's arguments, keeping those before it as
 /// they were when Blood would have read them.
@@ -307,10 +338,10 @@ fn Builder.operand(
 ) -> Ty fails { Diagnostic } {
     b.no_jumps(game, e)?
     let outer = std.mem.take(mut b.out)
-    let next = if passing is .View {
-        b.view(game, e, hint)?
-    } else {
-        Operand { term: b.lower(game, e, Wanted { ty: hint })? }
+    let next = match passing {
+        .Value => Operand { term: b.lower(game, e, Wanted { ty: hint })? }
+        .View => b.view(game, e, hint)?
+        .Mut => Operand { term: b.place(game, e, b.lower(game, e, Wanted { ty: hint })?)?, is_view: true }
     }
     let does = std.mem.replace(mut b.out, outer)
     let ty = next.term.ty
@@ -339,10 +370,15 @@ fn Builder.spill(mut b: Builder, mut operands: Vec<Operand>, i: u64) {
     }
 }
 
+/// Readies value number `i` to go in a field of the first of them, an entity. QuakeC keeps where the field is in a
+/// temporary, which the game's own code can overwrite.
+fn Builder.settle(mut b: Builder, game: Game, mut operands: Vec<Operand>, i: u64) {
+    if game.changes(operands[i].term.read()) { b.spill(mut operands, i) }
+}
+
 /// Puts value number `i` in a field of the first of them, an entity.
 fn Builder.store(mut b: Builder, game: Game, mut operands: Vec<Operand>, i: u64, field: str) {
-    // QuakeC keeps where the field is in a temporary, which the game's own code can overwrite.
-    if game.changes(operands[i].term.read()) { b.spill(mut operands, i) }
+    b.settle(game, mut operands, i)
     b.push(assign_to(member_of(operands[0].term.read(), field), operands[i].term.read()))
 }
 
