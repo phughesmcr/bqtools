@@ -12,9 +12,9 @@ file.push_statement(..)
 file.into_bytes()?                                  // a progs.dat
 ```
 
-`Opcode` says what each instruction is called, what it does and what its operands mean. A definition has 16 bits for its place, and `into_bytes` fails if one lies further on.
+`Opcode` says what each instruction is called, what it does and what its operands mean. `into_bytes` fails if a number is too big for the program's version.
 
 It reads two versions, and writes both:
 
 - Version 6, which Quake's own compiler writes. Hexen II's opcodes come in the same version. HexenC gives some calls the numbers that Quake's have, though they pass their first two arguments themselves, so a program with any such call counts as Hexen II's, as in FTEQW.
-- Version 7, FTEQW's, with the opcodes that it added. The form with 32 bits for each operand is read too. The unofficial patch 1.15 for Hexen II has a version 7 of its own, with version 6's header and 32 bits for each operand, and that's read too. It counts as version 6 in all else. A compressed file is refused, and so are the three opcodes that FTEQW names but never finished.
+- Version 7, FTEQW's, with the opcodes that it added. `into_bytes` gives each operand 16 bits if that's enough for all of them, and 32 if not. The unofficial patch 1.15 for Hexen II has a version 7 of its own, with version 6's header and 32 bits for each operand, and that's read too. It counts as version 6 in all else. A compressed file is refused, and so are the three opcodes that FTEQW names but never finished.

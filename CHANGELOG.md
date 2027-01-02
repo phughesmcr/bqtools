@@ -2,6 +2,17 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.8
+
+Not released yet.
+
+`bqcc` compiles programs for FTEQW that are too big for id's format.
+
+**For those who make things.**
+
+- **Large programs for FTEQW.** With `-T fte`, `bqcc` takes [more than 65,536 globals](docs/reference/quakec-fteqw.md#programs-too-big-for-other-engines), and functions of more than 32,767 statements. Such a program comes in the format that `fteqcc` has for it. One that fits is the same to the byte as before. For the other engines it's still an error, which now names `-T fte`.
+- **`bqcc --engines`** says so if a program has a jump that's too long for DarkPlaces.
+
 ## 0.1.7
 
 Your weapons fire with the key in a game on another machine, in any mod. And a game in Blood can say which of its fields a player's machine gets, and draw with them.

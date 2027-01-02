@@ -9,19 +9,29 @@ priv const NAME_AT: u64 = 16
 pub enum Misfit {
     /// A definition has 16 bits for a place, so there's none for what lies further on.
     DefPlace { section: Section, place: u64 }
+    /// A statement has as many for each operand: a global past those, or a jump that's too far.
+    Operand { statement: u64 }
     /// A name or a place was for a function that there isn't.
     NoFunction(u32)
 }
 
 pub fn Misfit.message(why: Misfit) -> str {
     match why {
-        .DefPlace { section, place } => "a ${section.name()} is for place $place, and $MAX_DEF_PLACE is the last"
+        .DefPlace { section, place } => "a ${section.name()} is for place $place, and $MAX_PLACE is the last"
+        .Operand { statement } => "statement $statement names a global or a jump that 16 bits have no room for"
         .NoFunction(f) => "there is no function $f"
     }
 }
 
-/// The last place that a definition can be for.
-priv const MAX_DEF_PLACE: u64 = 0xffff
+/// The last place that 16 bits can name.
+priv const MAX_PLACE: u64 = 0xffff
+
+/// A statement as it was given.
+@derive(Copy)
+priv struct Written {
+    code: Opcode
+    operands: [u32; 3]
+}
 
 /// A program under construction: one buffer for each table of the file.
 pub struct Writer {
@@ -29,15 +39,18 @@ pub struct Writer {
     pub crc: u32 = 0
     /// How many words of fields an entity has.
     pub entity_width: u64 = 0
-    /// Whether it needs more than id's opcodes, which only some engines have.
+    /// Whether it needs more than id's opcodes, which only some engines have. Such a program gets 32 bits for each
+    /// operand and place, if 16 are too few for any of them.
     pub is_extended: bool = false
     /// Starting values. A global's number is its place here.
     pub globals: Vec<u32>
     pub text: TextTable
-    priv statements: std.bytes.Bytes
+    priv statements: Vec<Written>
     priv functions: std.bytes.Bytes
-    priv global_defs: std.bytes.Bytes
-    priv field_defs: std.bytes.Bytes
+    priv global_defs: Vec<Def>
+    priv field_defs: Vec<Def>
+    /// The first thing that 16 bits have no room for.
+    priv too_far: Option<Misfit> = .None
     /// The first thing that it was given and can't write, for `into_bytes` to fail with.
     priv misfit: Option<Misfit> = .None
 }
@@ -47,10 +60,10 @@ pub fn Writer.new() -> Writer {
     let w = Writer {
         globals: Vec.filled(RESERVED, 0),
         text: TextTable.new(),
-        statements: std.bytes.Bytes.new(),
+        statements: [],
         functions: std.bytes.Bytes.new(),
-        global_defs: std.bytes.Bytes.new(),
-        field_defs: std.bytes.Bytes.new(),
+        global_defs: [],
+        field_defs: [],
     }
     w.push_statement(.Done, [0, 0, 0])
     w.push_function(
@@ -60,17 +73,31 @@ pub fn Writer.new() -> Writer {
 }
 
 /// How many statements there are, which is the number of the next one.
-fn Writer.statement_count(w: Writer) -> u64 { w.statements.len() / STATEMENT_BYTES }
+fn Writer.statement_count(w: Writer) -> u64 { w.statements.len() }
 
 /// How many functions there are, which is the number of the next one.
 pub fn Writer.function_count(w: Writer) -> u64 { w.functions.len() / FUNCTION_BYTES }
 
-/// Adds a statement. A jump's operand says how many statements to go forward, or back if it's negative as an `i16`.
-pub fn Writer.push_statement(mut w: Writer, code: Opcode, operands: [u16; 3]) {
-    w.statements.push_u16_le(code.index().to_u16())
-    for operand in operands {
-        w.statements.push_u16_le(operand)
+/// Adds a statement. A jump's operand says how many statements to go forward, or back if it's negative as an `i32`.
+pub fn Writer.push_statement(mut w: Writer, code: Opcode, operands: [u32; 3]) {
+    let s = Written { code, operands }
+    if !s.is_short() && w.too_far is .None { w.too_far = .Some(.Operand { statement: w.statement_count() }) }
+    w.statements.push(s)
+}
+
+/// Whether 16 bits have room for each operand.
+priv fn Written.is_short(s: Written) -> bool {
+    let slots = [s.code.a(), s.code.b(), s.code.c()]
+    for i in 0..3 {
+        let operand = s.operands[i]
+        let fits = if slots[i] is .Jump {
+            operand.to_u16().to_i16().to_i32() == operand.to_i32()
+        } else {
+            operand.to_u64() <= MAX_PLACE
+        }
+        if !fits { return false }
     }
+    true
 }
 
 pub fn Writer.push_function(mut w: Writer, f: Function) {
@@ -111,21 +138,42 @@ priv fn Writer.refuse(mut w: Writer, why: Misfit) { if w.misfit is .None { w.mis
 
 /// Says what a global is. Several definitions can share a place.
 pub fn Writer.push_global_def(mut w: Writer, def: Def) {
-    if def.at > MAX_DEF_PLACE { w.refuse(.DefPlace { section: .GlobalDefs, place: def.at }) }
-    push_def(mut w.global_defs, def)
+    if def.at > MAX_PLACE && w.too_far is .None {
+        w.too_far = .Some(.DefPlace { section: .GlobalDefs, place: def.at })
+    }
+    w.global_defs.push(def)
 }
 
-/// Says what a field is. `entity_width` has to leave room for it.
+/// Says what a field is. `entity_width` has to leave room for it. No program gets more fields than 16 bits can name,
+/// as each entity has room for all of them.
 pub fn Writer.push_field_def(mut w: Writer, def: Def) {
-    if def.at > MAX_DEF_PLACE { w.refuse(.DefPlace { section: .FieldDefs, place: def.at }) }
-    push_def(mut w.field_defs, def)
+    if def.at > MAX_PLACE { w.refuse(.DefPlace { section: .FieldDefs, place: def.at }) }
+    w.field_defs.push(def)
 }
 
-priv fn push_def(mut out: std.bytes.Bytes, def: Def) {
-    let bits = (if def.is_saved { SAVED_BIT } else { 0 }) | if def.is_shared { SHARED_BIT } else { 0 }
-    out.push_u16_le((def.kind.index().to_u32() | bits).to_u16())
-    out.push_u16_le(def.at.to_u16())
-    out.push_u32_le(def.name)
+/// The bytes of these numbers, each of which takes two or, if `is_wide`, four.
+priv fn push_numbers(mut out: std.bytes.Bytes, numbers: [u32], is_wide: bool) {
+    for x in numbers {
+        if is_wide { out.push_u32_le(x) } else { out.push_u16_le(x.to_u16()) }
+    }
+}
+
+priv fn statement_table(statements: [Written], is_wide: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for s in statements {
+        push_numbers(mut out, [s.code.index().to_u32(), s.operands[0], s.operands[1], s.operands[2]], is_wide)
+    }
+    out
+}
+
+priv fn def_table(defs: [Def], is_wide: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for def in defs {
+        let bits = (if def.is_saved { SAVED_BIT } else { 0 }) | if def.is_shared { SHARED_BIT } else { 0 }
+        push_numbers(mut out, [def.kind.index().to_u32() | bits, def.at.to_u32()], is_wide)
+        out.push_u32_le(def.name)
+    }
+    out
 }
 
 /// The bytes of a `progs.lno`, which says what line each statement comes from. It has to be made once the
@@ -134,17 +182,28 @@ pub fn Writer.line_file(w: Writer, lines: [u32]) -> Vec<u8> {
     encode_lines(
         [
             n.to_u32() for n in [
-                w.global_defs.len() / DEF_BYTES, w.globals.len(), w.field_defs.len() / DEF_BYTES, w.statement_count()
+                w.global_defs.len(), w.globals.len(), w.field_defs.len(), w.statement_count()
             ]
         ],
         lines,
     )
 }
 
+/// How the file is laid out. As with `fteqcc`, a program of version 7 gets 32 bits only if it needs them, and one of
+/// version 6 can't have them.
+priv fn Writer.format(w: Writer) -> Format fails { Misfit } {
+    if w.misfit is .Some(why) { fail why }
+    if w.is_extended {
+        return if w.too_far is .Some(_) || w.globals.len() > MAX_PLACE + 1 { .Wide } else { .Extended }
+    }
+    if w.too_far is .Some(why) { fail why }
+    .Plain
+}
+
 /// The finished file: a header that says where each table is, then the tables, in the order that Quake's compiler
 /// writes them. It fails with the first thing that the writer was given and that doesn't fit.
 pub fn Writer.into_bytes(move w: Writer) -> Vec<u8> fails { Misfit } {
-    if w.misfit is .Some(why) { fail why }
+    let format = w.format()?
     // The text is padded to a whole number of words.
     while w.text.bytes.len() % 4 != 0 {
         w.text.bytes.push_byte(0)
@@ -157,19 +216,23 @@ pub fn Writer.into_bytes(move w: Writer) -> Vec<u8> fails { Misfit } {
     let tables = std.bytes.Bytes.new()
     // Where each table is, and how many entries it has. The header lists them in the order of `Section`.
     let places = [(0u32, 0u32); 6]
+    let (statements, global_defs, field_defs) = (
+        statement_table(w.statements, format.is_wide()), def_table(w.global_defs, format.is_wide())
+        def_table(w.field_defs, format.is_wide())
+    )
     let header_bytes = if w.is_extended { EXTENDED_HEADER_BYTES } else { HEADER_BYTES }
     header.push_u32_le((if w.is_extended { EXTENDED_VERSION } else { VERSION }).to_u32())
     header.push_u32_le(w.crc)
     for (section, table) in [
         (Section.Text, w.text.bytes.view_of()),
-        (.Statements, w.statements.view_of()),
+        (.Statements, statements.view_of()),
         (.Functions, w.functions.view_of()),
-        (.GlobalDefs, w.global_defs.view_of()),
-        (.FieldDefs, w.field_defs.view_of()),
+        (.GlobalDefs, global_defs.view_of()),
+        (.FieldDefs, field_defs.view_of()),
         (.Globals, globals.view_of()),
     ] {
         places[section.index()] = (
-            (header_bytes + tables.len()).to_u32(), (table.len() / entry_bytes(section, .Plain)).to_u32()
+            (header_bytes + tables.len()).to_u32(), (table.len() / entry_bytes(section, format)).to_u32()
         )
         tables.push_bytes(table)
     }
@@ -181,7 +244,7 @@ pub fn Writer.into_bytes(move w: Writer) -> Vec<u8> fails { Misfit } {
     if w.is_extended {
         // Files, line numbers and types would be here.
         for _ in 0..(KIND - HEADER_BYTES) / 4 { header.push_u32_le(0) }
-        header.push_u32_le(EXTENDED_KIND)
+        header.push_u32_le(if format == .Wide { WIDE_KIND } else { EXTENDED_KIND })
     }
     header.push_bytes(tables)
     header.into_vec()

@@ -26,6 +26,7 @@ Quake's own code, both mission packs, *Capture the Flag*, *Dimension of the Mach
 
 - **"doesn't take" one type and another.** `fteqcc` lets some mistakes through, and large mods rely on it. `-F lax` [takes those too](../reference/quakec.md#mistakes-that-fteqcc-lets-through), and says where each one is.
 - **Pointers, or sums with whole numbers.** These need `-T fte`, and [only FTEQW runs the program](../reference/quakec-fteqw.md).
+- **"more than 65536 globals"**, or a function with too many statements. `fteqcc` changes to FTEQW's format by itself then. Here you say `-T fte`, and [the program can be larger](../reference/quakec-fteqw.md#programs-too-big-for-other-engines).
 - **Too many warnings.** `-W no-Q205` turns one off, by [its code](../reference/bqcc.md#warnings).
 
 It doesn't take these:

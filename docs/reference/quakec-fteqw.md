@@ -27,6 +27,17 @@ void() think = { heal(&self.health, 5i); };
 
 An index past the end of an array stops such a program, and the message says so. A number is a `float` unless a letter such as `i` or `u` follows it, and a `float` is only exact to 24 bits: `16777217` becomes `16777216`, and `16777217i` stays.
 
+## Programs too big for other engines
+
+Id's format has 16 bits for the number of a global, and for how far a jump goes. With `-T fte`, a program can have more than 65,536 globals, and a function more than 32,767 statements. If it does, bqcc writes FTEQW's format with 32 bits for each. A program that fits stays in the smaller one.
+
+- bqtools runs such a program too. DarkPlaces loads one with many globals, but not with a jump that's too long. [`--engines`](bqcvm.md#which-engines-have-it) says which engines load yours.
+- 2,097,152 globals are the most, as with `fteqcc` unless a program asks it for more. So an array whose length is wrong by a few digits is a mistake, and doesn't fill your memory.
+- The fields of an entity still have room for 65,535 words.
+- `-O` leaves a function of more than 32,767 statements as it is.
+
+`fteqcc` changes to that format by itself, whatever the target is. bqcc says that the program is too big, and you add `-T fte`.
+
 ## The engine's own functions
 
 FTEQW writes a header with all of its builtins for you: `pr_dumpplatform` in its console puts `fteextensions.qc` into the folder that `pr_sourcedir` names. bqcc compiles it, with and without `-T fte`, for a server's program, a `csprogs.dat` and a menu. bqtools has no such command. [qcvm](../../pkg/qcvm/README.md#what-it-covers) says which builtins it knows.

@@ -15,7 +15,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | progs version 6 (id) | Yes | Yes | Yes | Yes | Yes |  |
 | QTest progs version 3 | Yes | No | No | No | No |  |
 | Extended version 7, FTEQW 16-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
-| Extended version 7, FTEQW 32-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression |
+| Extended version 7, FTEQW 32-bit | Yes | No | No | Partial | Yes | DarkPlaces loads it with a warning; refuses files that use types or compression, and reads only 16 bits of how far a jump goes |
 | Version 7, KK7 (KKQWSV) | Yes | No | No | No | No | FTEQW assumes it for unknown v7; bqtools refuses |
 | Hexen II progs | Yes | No | No | No | Yes | FTEQW: HEXEN2 in default config. Ironwail and DarkPlaces refuse Hexen II progs. bqtools also reads the 32-bit ones of the unofficial patch 1.15 |
 | Compressed progs | Yes | No | No | No | No |  |
