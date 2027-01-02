@@ -138,7 +138,6 @@ FortressOne 1.0.4 has three programs of version 7, for QuakeWorld: the game's, t
 - **`setlocaluserinfo`** does nothing in a program that came from a server, which is how its guests have it. Only a program of the player's own can change what they say about themself. FortressOne keeps its own delay of packets there.
 - **Its menu's list of servers stays empty**, as programs can't look for servers here. Ours has one.
 - **`uri_get`** fails, as no program here reaches the network. FortressOne sends the results of matches to a server of its own with it, and lets players log in there.
-- **Watchers** play no part in the program: nothing calls its `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`.
 - **`bind` and settings from the player's own program** don't count while the game runs on another machine. The commands of a server come the same way, and none of those may touch keys and settings.
 - **`sv_gameplayfix_grenadebouncedownslopes`** is there, and off until somebody sets it, as in FTEQW.
 

@@ -339,7 +339,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Max models | 16384 | 4096 | 4096 | 8192 | 16384 |  |
 | Max sounds | 4096 | 2048 | 2048 | 4096 | 4095 |  |
 | Spectators over the network | Yes | No | No | No | Yes | bqtools: up to 16, `maxspectators 8`. `spectator_delay` shows them a deathmatch later |
-| QC spectator functions (`SpectatorConnect`) | Yes | No | No | No | No |  |
+| QC spectator functions (`SpectatorConnect`) | Yes | No | No | No | Yes |  |
 | Cooperative and deathmatch rules | Yes | Yes | Yes | Yes | Yes | Game program plus `coop`/`deathmatch` |
 | Split screen | 4 | No | No | No | 4 | FTEQW `cl_splitscreen`; bqtools "players at one screen" |
 | Bot clients (`spawnclient`) | Yes | Yes | No | Yes | Yes |  |

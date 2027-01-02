@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows sv_user.c and sv_main.c in QuakeWorld and FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// Those who only watch, as a program knows them that has `SpectatorConnect`, `SpectatorThink` or `SpectatorDisconnect`.
+///
+/// Each has an entity, as in QuakeWorld. But it's one after all the players', so nobody takes them for a player. Any
+/// other program never hears of them, and there they have none.
+namespace qcserver
+
+/// Somebody who watches.
+priv struct Spectator {
+    priv entity: qcvm.Entity
+    /// What they say about themself, for `infokey`.
+    priv info: words.Info
+    /// Whose eyes the program knows that they see through.
+    priv follows: Option<qcvm.Entity> = .None
+}
+
+/// Where somebody is who watches, and what they do.
+@derive(Copy)
+pub struct Watching {
+    pub origin: vec.Vec3 = vec.ZERO
+    pub velocity: vec.Vec3 = vec.ZERO
+    pub angles: vec.Vec3 = vec.ZERO
+    pub fire: bool = false
+    pub jump: bool = false
+    pub impulse: u8 = 0
+    /// Whose eyes they see through, if they don't fly.
+    pub follows: Option<qcvm.Entity> = .None
+}
+
+/// Where the program wants somebody who watches.
+@derive(Copy, Eq, Show)
+pub struct Put {
+    pub origin: vec.Vec3
+    /// Which way they have to look from now on, if the program says so.
+    pub turn: Option<vec.Vec3> = .None
+}
+
+/// Tells the program that somebody has come to watch. Returns their entity, or nothing if the program has no use for
+/// one. If that fails, they can watch all the same.
+pub fn Server.add_spectator(
+    mut sv: Server, move info: words.Info, now: Watching
+) -> Option<qcvm.Entity> needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    let hooks = [qcvm.Hook.SpectatorConnect, .SpectatorThink, .SpectatorDisconnect]
+    if hooks.all({ hook => sv.vm.hook(hook) is .None }) { return .None }
+    let e = sv.vm.spawn()?
+    sv.vm.set_word(e, .Netname, sv.vm.strings.add((info.get(b"name") ?? b"").to_vec()))?
+    sv.vm.set_vector(e, .ViewOfs, vec.vec3(0.0, 0.0, movement.EYES))?
+    sv.spectators.push(Spectator { entity: e, info })
+    sv.place_spectator(e, now)?
+    sv.run_hook(e, .SpectatorConnect)?
+    .Some(e)
+}
+
+/// Gives the program a look at somebody who watches, once in a frame. It can put them somewhere else.
+pub fn Server.step_spectator(
+    mut sv: Server, e: qcvm.Entity, now: Watching
+) -> Option<Put> needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    if sv.is_paused || !sv.is_spectator(e) || sv.vm.hook(.SpectatorThink) is .None { return .None }
+    sv.place_spectator(e, now)?
+    sv.run_hook(e, .SpectatorThink)?
+    if !sv.vm.entities.is_in_use(e) { return .None }
+    let turn: Option<vec.Vec3> = .None
+    if sv.vm.float(e, .Fixangle)? != 0.0 {
+        sv.vm.set_float(e, .Fixangle, 0.0)?
+        turn = .Some(sv.vm.vector(e, .Angles)?)
+    }
+    .Some(Put { origin: sv.vm.vector(e, .Origin)?, turn })
+}
+
+/// Tells the program that somebody has stopped watching.
+pub fn Server.remove_spectator(
+    mut sv: Server, e: qcvm.Entity
+) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    if !sv.is_spectator(e) { return }
+    // Whatever goes wrong in the program, they are gone.
+    defer sv.spectators.retain { spectator => spectator.entity != e }
+    sv.run_hook(e, .SpectatorDisconnect)?
+    if sv.vm.entities.is_in_use(e) { sv.remove(e)? }
+}
+
+/// Tells the program that somebody who watches has another name now.
+pub fn Server.rename_spectator(mut sv: Server, e: qcvm.Entity, name: str) fails { qcvm.Fault.Kind } {
+    for spectator in mut sv.spectators {
+        if spectator.entity != e { continue }
+        spectator.info.set(b"name", words.bytes_of(name))
+        sv.vm.set_word(e, .Netname, sv.vm.strings.add(words.bytes_of(name)))?
+    }
+}
+
+/// Whether `e` stands for somebody who watches.
+priv fn Server.is_spectator(sv: Server, e: qcvm.Entity) -> bool {
+    sv.spectators.any { spectator => spectator.entity == e }
+}
+
+/// Whether somebody is there who can read what the program says to `e` alone.
+fn Server.can_read(sv: Server, e: qcvm.Entity) -> bool { sv.is_client(e) || sv.is_spectator(e) }
+
+/// What somebody who watches says under a name.
+fn Server.spectator_info(sv: Server, e: qcvm.Entity, name: [u8]) -> Vec<u8> {
+    let .Some(i) = sv.spectators.find_index({ spectator => spectator.entity == e }) else { return [] }
+    if name == b"*spectator" { b"1".to_vec() } else { (sv.spectators[i].info.get(name) ?? b"").to_vec() }
+}
+
+/// Writes down where somebody is who watches. Whom they follow is in `goalentity`, which programs use for more than
+/// that, so it only changes with whom they follow.
+priv fn Server.place_spectator(mut sv: Server, e: qcvm.Entity, now: Watching) fails { qcvm.Fault.Kind } {
+    sv.vm.set_vector(e, .Origin, now.origin)?
+    sv.vm.set_vector(e, .Velocity, now.velocity)?
+    sv.vm.set_vector(e, .Angles, now.angles)?
+    sv.vm.set_vector(e, .VAngle, now.angles)?
+    sv.vm.set_float(e, .Button0, if now.fire { 1.0 } else { 0.0 })?
+    sv.vm.set_float(e, .Button2, if now.jump { 1.0 } else { 0.0 })?
+    if now.impulse != 0 { sv.vm.set_float(e, .Impulse, now.impulse.to_f32())? }
+    for spectator in mut sv.spectators {
+        if spectator.entity != e || spectator.follows == now.follows { continue }
+        spectator.follows = now.follows
+        sv.vm.set_entity(e, .Goalentity, now.follows ?? qcvm.WORLD)?
+    }
+    sv.link(e)?
+}
+
+/// Runs one of the program's functions for somebody who watches, if it has that one.
+priv fn Server.run_hook(
+    mut sv: Server, e: qcvm.Entity, hook: qcvm.Hook
+) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    if sv.vm.hook(hook) is .Some(f) { sv.nest_for(e, f)? }
+}

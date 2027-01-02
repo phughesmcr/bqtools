@@ -92,7 +92,7 @@ A program can ask for an effect by a name, which [a file of the mod](../scene/RE
 
 Players of QuakeWorld's protocol can join [to watch](../../docs/playing/with-others.md#watching). `maxspectators` says how many: 8 by default, and up to 16. They take no player's place.
 
-The game's program doesn't know that they're there, so they can't change how a game goes. Everybody reads what they say. What they say to their team, only the others who watch read. In a game where that's too much help, `maxspectators 0` keeps them out.
+The game's program doesn't know that they're there, so they can't change how a game goes, unless it has [functions for them](#functions-for-those-who-watch). Everybody reads what they say. What they say to their team, only the others who watch read. In a game where that's too much help, `maxspectators 0` keeps them out.
 
 Or let them see it later, so that nobody can follow an opponent on a second machine. With `spectator_delay 10`, whoever watches a deathmatch sees and hears what was so ten seconds ago, and the scores of then. The most is 60. They still fly and choose a player at once.
 
@@ -101,6 +101,10 @@ Or let them see it later, so that nobody can follow an opponent on a second mach
 - **Twenty pictures a second** are enough for it. A minute with 300 things and 8 players takes some 50 MB.
 - **It's not for secrets.** The names and the frags are there for everyone who asks the server how the game goes.
 - FTEQW's server has no such setting. Its relay for viewers has one, `initialdelay`.
+
+#### Functions for those who watch
+
+A program with `SpectatorConnect`, `SpectatorThink` or `SpectatorDisconnect`, as QuakeWorld's own has, hears of everybody who watches. They run when somebody has come into the level, in every frame, and when somebody goes. `self` is then an entity after those of the players, with `netname`, `origin`, `v_angle`, `button0`, `button2` and `impulse`, and with whomever they follow in `goalentity`. `sprint`, `centerprint`, `stuffcmd` and `infokey` work with it. If the program changes `origin`, that's where they are, and with `fixangle` they look along `angles`.
 
 ### Teams
 
@@ -162,7 +166,7 @@ These are from Quake, where no other engine is named.
 - **A player's program may ask a hundred things a second.** FTEQW has no limit.
 - **Shots go back 200 ms at most, and hit monsters too.** FTEQW goes back as far as the connection takes, and only for other players.
 - **A player gets no file of id's from here**, also if it's unpacked. FTEQW and mvdsv keep back what's in a PAK of id's.
-- **Those who watch don't run any of the game's program.** QuakeWorld has `SpectatorConnect` and its like for that.
+- **Those who watch have an entity only if the program has a function for them.** In QuakeWorld they always have one, among those of the players. `SpectatorThink` runs once in a frame here, and there for each step that their machine sends.
 - **What's said to one player alone stays with that player**, also if somebody watches through their eyes.
 - **`status` doesn't say where players are.** Quake tells everyone the others' addresses.
 - **One address takes half the places at most**, with a /64 of IPv6 as one, and at least 2, unless it's of the local network or `maxclientsperip` says otherwise.

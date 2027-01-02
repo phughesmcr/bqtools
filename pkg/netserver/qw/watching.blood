@@ -3,8 +3,9 @@
 
 /// Those who only watch. They fly through the level, or see through the eyes of a player.
 ///
-/// They sit on the same seats as players, but have no entity: the world stands for it. So the game's program doesn't
-/// know of them, and nothing that they do changes the game. Only QuakeWorld's protocol has a way to watch.
+/// They sit on the same seats as players, but the seat has no entity: the world stands for it. Only a program that has
+/// `SpectatorConnect` or its like knows of them, by an entity that it gets for that, and no other lets them change the
+/// game. Only QuakeWorld's protocol has a way to watch.
 namespace netserver
 
 /// The setting that says how many can watch at once.
@@ -28,6 +29,13 @@ struct Watch {
     priv body: movement.Body = movement.Body { origin: vec.ZERO, kind: .Spectator }
     /// Whose eyes they see through, if they don't fly.
     follows: Option<qcvm.Entity> = .None
+    /// What they say about themself.
+    priv says: words.Info = words.Info {}
+    /// What stands for them in the game's program, if that wants to know of them.
+    known_as: Option<qcvm.Entity> = .None
+    /// The last step that came, and the last impulse that the program hasn't heard of.
+    priv step: movement.Step = movement.Step {}
+    priv impulse: u8 = 0
 }
 
 /// Somebody who watches, for whoever runs the server.
@@ -89,7 +97,8 @@ fn Service.admit_watcher(
     let number = LAST_NUMBER
     while s.seats.any({ seat => seat.watch() is .Some(other) && other.number == number }) { number -= 1 }
     let name = s.name_for(server, number, words.text_of(plain(info.get(b"name") ?? b"unnamed")))
-    s.seats.push(Seat.for_qw(player, qcvm.WORLD, info, extensions, now, .Some(Watch { number, name })))
+    let watch = Watch { number, name, says: said_by(info) }
+    s.seats.push(Seat.for_qw(player, qcvm.WORLD, info, extensions, now, .Some(watch)))
     if s.host.address_of(player) is .Some(address) { s.log.push("somebody comes to watch from ${address.text()}") }
 }
 
@@ -103,6 +112,8 @@ fn Service.show_around(
     s.seats[i].with_watch { mut watch =>
         watch.body = movement.Body { origin, kind: .Spectator }
         watch.follows = .None
+        watch.known_as = .None
+        watch.step = movement.Step { angles }
     }
     let watch = s.seats[i].watch() ?? return
     let (name, entry) = (watch.name.clone(), watch.entry())
@@ -111,6 +122,39 @@ fn Service.show_around(
     s.seats[i].turn_to(angles)
     s.tell_qw(entry)
     server.print_all(.Plain(words.bytes_of("$name is watching\n")))?
+    let about = s.seats[i].watch() ?? return
+    let known_as = server.add_spectator(about.introduction(), about.doings())?
+    s.seats[i].with_watch { mut watch => watch.known_as = known_as }
+}
+
+/// What they say about themself, the name among it, for the program.
+priv fn Watch.introduction(watch: Watch) -> words.Info {
+    let info = watch.says.clone()
+    info.set(b"name", words.bytes_of(watch.name))
+    info
+}
+
+/// Where they are and what they do, for the program.
+priv fn Watch.doings(watch: Watch) -> qcserver.Watching {
+    qcserver.Watching {
+        origin: watch.body.origin, velocity: watch.body.velocity, angles: watch.step.angles
+        fire: watch.step.buttons & movement.FIRE != 0, jump: watch.step.buttons & movement.JUMP != 0
+        impulse: watch.impulse, follows: watch.follows
+    }
+}
+
+/// Gives the program its look at the watcher on this seat in this frame, and puts them where it wants them.
+fn Seat.show_to_program(
+    mut seat: Seat, mut server: qcserver.Server
+) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    if !(seat.stage is .Playing) { return }
+    let watch = seat.watch() ?? return
+    let e = watch.known_as ?? return
+    let doings = watch.doings()
+    seat.with_watch { mut watch => watch.impulse = 0 }
+    let put = server.step_spectator(e, doings)? ?? return
+    if put.origin != doings.origin { seat.go_to(put.origin) }
+    if put.turn is .Some(angles) { seat.turn_to(angles) }
 }
 
 /// Where a player starts who plays alone, if the level says so.
@@ -128,6 +172,11 @@ fn Service.see_off(
     s.log.push("${watch.name} is gone: $reason")
     // The others know nothing of somebody who never got here.
     if !was_inside { return }
+    if watch.known_as is .Some(e) {
+        try { server.remove_spectator(e)? } catch {
+            kind => s.failures.push(server.failure(e, move kind))
+        }
+    }
     s.tell_qw(listing(watch.number, [], .Playing))
     server.print_all(.Plain(words.bytes_of("${watch.name} has stopped watching\n"))) ?? {}
 }
@@ -211,11 +260,12 @@ priv fn Service.rename_watcher(
 ) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
     let watch = s.seats[i].watch() ?? return
     let name = s.name_for(server, watch.number, wanted)
-    let before = watch.name.clone()
+    let (before, known_as) = (watch.name.clone(), watch.known_as)
     if before == name { return }
     let entry = listing(watch.number, words.bytes_of(name), .Watching)
     s.seats[i].with_watch { mut watch => watch.name = name.clone() }
     if !s.seats[i].is_inside() { return }
+    if known_as is .Some(e) { server.rename_spectator(e, name)? }
     s.tell_qw(entry)
     server.print_all(.Plain(words.bytes_of("$before changed their name to $name\n")))?
 }
@@ -240,6 +290,8 @@ priv fn Seat.with_watch(mut seat: Seat, step: (mut Watch) -> ()) {
 /// well, but not what others tell them, nor what is for their machine.
 fn Watch.receives(watch: Watch, notice: Notice) -> bool {
     let to = notice.to ?? return true
+    // The program speaks to them.
+    if watch.known_as == .Some(to) { return true }
     if watch.follows != .Some(to) { return false }
     match notice.message {
         .Print { text } => !text[..].starts_with("\x01")
@@ -270,6 +322,8 @@ fn Seat.fly(mut seat: Seat, moves: qw.Moves, lost: u32, now: u64) {
             let body = watch.body
             for step in steps {
                 body = provide { Nowhere } { body.after(step, rules) }
+                if step.impulse != 0 { watch.impulse = step.impulse }
+                watch.step = step
             }
             watch.settle(body)
         }

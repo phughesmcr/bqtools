@@ -124,7 +124,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | `UserInfo_Changed` / localinfoChanged | Yes | No | No | No | No |  |
 | `SV_ParseConnectionlessPacket` | Yes | No | No | No | No |  |
 | `SV_CheckRejectConnection` | Yes | No | No | No | No |  |
-| SpectatorConnect / Disconnect / Think | Yes | No | No | No | No | bqtools has spectators in serve, without QC calls |
+| SpectatorConnect / Disconnect / Think | Yes | No | No | No | Yes | bqtools: `SpectatorThink` once in a frame |
 | `SV_PausedTic` | Yes | No | No | Yes | Yes |  |
 | `SV_ShouldPause` | Yes | No | No | No | No |  |
 | `SV_Shutdown` | Yes | No | No | Yes | No |  |
