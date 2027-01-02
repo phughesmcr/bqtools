@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Follows pr_clcmd.c, net_master.c and cl_master.h in FTEQW. Copyright id Software and others: see COPYRIGHT.
+
+/// The servers that a program can show to the player, for menus with a list of their own.
+///
+/// The program knows no network. Whoever runs it looks for servers once `wants_hosts` says so, and tells it of them
+/// with `hear_of_hosts`. A program from a server has no list: it could tell that server who plays in the player's home.
+namespace qcclient
+
+/// A server that the player could join. Its texts are a stranger's, and get harmless before the program has them.
+@derive(Eq, Show)
+pub struct Host {
+    pub address: std.sys.SocketAddr
+    /// Whether it's on a network at home, or on this machine.
+    pub is_near: bool = false
+    /// Whether it speaks QuakeWorld's protocol, and not Quake's.
+    pub is_quakeworld: bool = false
+    pub name: Vec<u8> = []
+    /// The file of the level, without folder and `.bsp`.
+    pub level: Vec<u8> = []
+    pub players: u64 = 0
+    pub max_players: u64 = 0
+    /// How long its answer took.
+    pub milliseconds: u64 = 0
+    /// All that it says of itself, and who plays there. Servers of Quake's own protocol say neither.
+    pub rules: words.Info = words.Info {}
+    pub people: Vec<Host.Player> = []
+}
+
+@derive(Eq, Show)
+pub struct Host.Player {
+    pub name: Vec<u8>
+    pub frags: i32
+    pub minutes: u32
+    /// How long the player's packets take, in milliseconds.
+    pub ping: u32
+    /// The shirt in the upper four bits, and the trousers in the lower.
+    pub colours: u8
+}
+
+/// What a program can ask of any server. Their numbers count from 0 in this order, as in FTEQW.
+@derive(Copy, Eq, std.Variants, std.arena.Ordinal)
+priv enum HostKey {
+    Ping
+    Map
+    Name
+    Address
+    NumPlayers
+    MaxPlayers
+    GameDir
+    FreePlayers
+    BaseGame
+    Flags
+    TimeLimit
+    FragLimit
+    Mod
+    Protocol
+    NumBots
+    NumSpectators
+    NumHumans
+    QcStatus
+    Category
+    IsFavorite
+    IsLocal
+    IsProxy
+    ServerInfo
+    /// What a program gets that has asked for too many keys of its own. No server says anything to it.
+    TooMany
+}
+
+/// The numbers after those are for the players of a server, and then for rules that a program asks for by their names.
+priv const FIRST_PLAYER: u64 = 24
+priv const FIRST_RULE: u64 = 279
+
+/// The names of the keys, some of which have two or three.
+priv const HOST_KEYS: [(str, HostKey); 26] = [
+    ("ping", .Ping)
+    ("map", .Map)
+    ("name", .Name)
+    ("hostname", .Name)
+    ("address", .Address)
+    ("cname", .Address)
+    ("numplayers", .NumPlayers)
+    ("maxplayers", .MaxPlayers)
+    ("gamedir", .GameDir)
+    ("game", .GameDir)
+    ("*gamedir", .GameDir)
+    ("freeplayers", .FreePlayers)
+    ("freeslots", .FreePlayers)
+    ("basegame", .BaseGame)
+    ("flags", .Flags)
+    ("mod", .Mod)
+    ("protocol", .Protocol)
+    ("numbots", .NumBots)
+    ("numspectators", .NumSpectators)
+    ("numhumans", .NumHumans)
+    ("qcstatus", .QcStatus)
+    ("category", .Category)
+    ("isfavorite", .IsFavorite)
+    ("islocal", .IsLocal)
+    ("isproxy", .IsProxy)
+    ("serverinfo", .ServerInfo)
+]
+
+/// What a server says to a key. Texts are in small letters where they're compared.
+@derive(Eq, Ord)
+priv enum HostValue { Number(i32), Text(Vec<u8>) }
+
+/// How a mask compares, in the order of its numbers.
+@derive(Copy, Eq, std.Variants)
+priv enum HostTest {
+    Contains
+    NotContains
+    LessEqual
+    Less
+    Equal
+    Greater
+    GreaterEqual
+    NotEqual
+    StartsWith
+    NotStartsWith
+}
+
+/// What a server has to say to a key, or the program doesn't see it.
+priv struct HostMask {
+    key: i32
+    how: HostTest
+    wanted: HostValue
+    /// Whether it's enough if a server passes this one or another like it.
+    is_choice: bool
+}
+
+/// Adding this to the number of a mask makes it one that may pass instead of others.
+priv const CHOICE_MASK: i32 = 512
+
+/// What `sethostcachesort` adds up. The others put the player's favourites or a category first, which nobody has here.
+priv const DESCENDING: i32 = 1
+
+/// The most masks, and the most rules to ask for by name.
+priv const MAX_MASKS: u64 = 32
+priv const MAX_RULES: u64 = 64
+
+/// What it takes to look at a server once, in statements.
+priv const HOST_WORK: u64 = 100
+
+/// The servers that a program knows of, and which of them it wants to see.
+priv struct Hosts {
+    known: Vec<Host> = []
+    /// How many of the first ones are from before the last search, and haven't answered again.
+    old: u64 = 0
+    /// Those that the program sees, in its order, and whether that has to be worked out again.
+    seen: Vec<u64> = []
+    is_stale: bool = false
+    masks: Vec<HostMask> = []
+    sort_key: i32 = 0
+    is_descending: bool = false
+    rules: Vec<Vec<u8>> = []
+    /// Whether the program wants a search, and to forget what it knows when that begins.
+    wants_search: bool = false
+    wants_to_forget: bool = false
+}
+
+/// Whether the program waits for somebody to look for servers.
+pub fn Client.wants_hosts(c: Client) -> bool { c.hosts.wants_search }
+
+/// Tells the program that a search has begun. What it knows stays until that's over, unless it asked for less.
+pub fn Client.expect_hosts(mut c: Client) {
+    c.hosts.wants_search = false
+    if std.mem.take(mut c.hosts.wants_to_forget) { c.hosts.known.clear() }
+    c.hosts.old = c.hosts.known.len()
+    c.hosts.is_stale = true
+}
+
+/// Tells the program of servers that have answered. Once the search is over, those that haven't are gone.
+pub fn Client.hear_of_hosts(mut c: Client, move found: Vec<Host>, is_over: bool) {
+    if c.is_strange() { return }
+    for host in found {
+        let before = c.hosts.known.find_index { known => known.address == host.address }
+        if before is .Some(i) {
+            let _ = c.hosts.known.try_remove(i)
+            if i < c.hosts.old { c.hosts.old -= 1 }
+        }
+        c.hosts.known.push(host.clone())
+    }
+    if is_over { c.hosts.known = c.hosts.known.slice(std.mem.take(mut c.hosts.old), c.hosts.known.len()) }
+    c.hosts.is_stale = true
+}
+
+fn Client.run_hosts(mut c: Client, call: qcvm.HostCall) fails { qcvm.Fault.Kind } {
+    match call {
+        .GetValue => {
+            c.sort_hosts()?
+            c.host.vm.return_float(match c.host.vm.arg_int(0) {
+                0 => c.hosts.seen.len().to_f32()
+                1 => c.hosts.known.len().to_f32()
+                6 => c.hosts.sort_key.to_f32()
+                7 => if c.hosts.is_descending { 1.0 } else { 0.0 }
+                // How many masters and servers were asked, which FTEQW doesn't tell either.
+                _ => 0.0
+            })
+        }
+        .GetString => match c.asked_value()? {
+            .Some(.Number(x)) => c.host.vm.return_str("$x")?
+            .Some(.Text(text)) if !text.is_empty() => c.host.vm.return_text(text)?
+            // No text at all, as many programs take an empty one for one that's there.
+            _ => c.host.vm.return_word(0)
+        }
+        .GetNumber => {
+            let x = match c.asked_value()? {
+                .Some(.Number(x)) => x.to_f32()
+                .Some(.Text(text)) => words.atof(text)
+                .None => -1.0
+            }
+            c.host.vm.return_float(x)
+        }
+        .FindKey => c.host.vm.return_float(c.hosts.key_of(c.host.vm.arg_bytes(0)?).to_f32())
+        .ResetMasks => c.hosts.masks.clear()
+        .MaskString => c.add_mask(.Text(words.lower(c.host.vm.arg_bytes(2)?)))
+        .MaskNumber => c.add_mask(.Number(c.host.vm.arg_int(2)))
+        .SetSort => {
+            c.hosts.sort_key = c.host.vm.arg_int(0)
+            c.hosts.is_descending = c.host.vm.arg_int_or(1, 0) & DESCENDING != 0
+        }
+        .Resort => c.hosts.is_stale = true
+        .Refresh => {
+            c.hosts.wants_search = !c.is_strange()
+            c.hosts.wants_to_forget = c.hosts.wants_to_forget || c.host.vm.arg_float_or(0, 0.0) != 0.0
+            c.hosts.is_stale = true
+        }
+    }
+}
+
+/// The number of a key, by its name. What isn't among ours is a rule of the server's.
+fn Hosts.key_of(mut h: Hosts, name: [u8]) -> u64 {
+    for (known, key) in HOST_KEYS { if std.bytes.of_str(known) == name { return key.index() } }
+    if name.starts_with("player") && (try std.num.parse_u64(words.text_of(name[6..]))).ok() is .Some(n) {
+        return if n < FIRST_RULE - FIRST_PLAYER { FIRST_PLAYER + n } else { HostKey.TooMany.index() }
+    }
+    let rule = name[..std.num.min(name.len(), words.MAX_PART)]
+    let at = h.rules.find_index { known => known.view_of() == rule } ?? h.rules.len()
+    if at == MAX_RULES { return HostKey.TooMany.index() }
+    if at == h.rules.len() { h.rules.push(rule.to_vec()) }
+    FIRST_RULE + at
+}
+
+/// `sethostcachemaskstring(mask, key, text, test)`, and the same with a number. More masks than there's room for, and
+/// tests that nobody knows, change nothing.
+priv fn Client.add_mask(mut c: Client, move wanted: HostValue) {
+    let (kind, key, number) = (c.host.vm.arg_int(0), c.host.vm.arg_int(1), c.host.vm.arg_int(3))
+    if number < 0 { return }
+    let how = HostTest.values().get_cloned(number.to_u64()) ?? return
+    add_up_to(mut c.hosts.masks, MAX_MASKS, HostMask { key, how, wanted, is_choice: kind & CHOICE_MASK != 0 })
+}
+
+/// What the server in a row says to a key, if there's one. The program gives both.
+priv fn Client.asked_value(mut c: Client) -> Option<HostValue> fails { qcvm.Fault.Kind } {
+    c.sort_hosts()?
+    let row = c.host.vm.arg_int(1)
+    if row < 0 { return .None }
+    let at = c.hosts.seen.get_cloned(row.to_u64()) ?? return .None
+    .Some(c.value_of(c.hosts.known[at], c.host.vm.arg_int(0)))
+}
+
+/// Works out which servers the program sees, and in which order, if something has changed since the last time.
+priv fn Client.sort_hosts(mut c: Client) fails { qcvm.Fault.Kind } {
+    if !c.hosts.is_stale { return }
+    c.host.vm.work(c.hosts.known.len() * (c.hosts.masks.len() + 1) * HOST_WORK)?
+    let passing = [
+        (i, c.value_of(c.hosts.known[i], c.hosts.sort_key).folded())
+        for i in 0..c.hosts.known.len() if c.lets_in(c.hosts.known[i])
+    ]
+    let is_descending = c.hosts.is_descending
+    passing.sort_by { a, b => if is_descending { b.1.cmp(a.1) } else { a.1.cmp(b.1) } }
+    c.hosts.seen = [i for (i, _) in passing]
+    c.hosts.is_stale = false
+}
+
+/// Whether the program wants to see a server: it passes all masks, and one of those that are a choice if there are any.
+priv fn Client.lets_in(c: Client, host: Host) -> bool {
+    let (has_choice, is_chosen) = (false, false)
+    for mask in c.hosts.masks {
+        let passes = mask.passes(c.value_of(host, mask.key).folded())
+        if !passes && !mask.is_choice { return false }
+        has_choice = has_choice || mask.is_choice
+        is_chosen = is_chosen || passes && mask.is_choice
+    }
+    is_chosen || !has_choice
+}
+
+/// Numbers are compared if either side is one, and texts otherwise.
+priv fn HostMask.passes(mask: HostMask, value: HostValue) -> bool {
+    if mask.wanted is .Text(wanted) && value is .Text(text) {
+        let is_within = wanted.is_empty() || std.bytes.find(text, 0, text.len(), wanted) < text.len()
+        let is_start = text.view_of().starts_with(wanted)
+        return mask.how.accepts(Comparison { order: std.bytes.cmp(text, wanted), is_within, is_start })
+    }
+    let (x, wanted) = (value.number(), mask.wanted.number())
+    mask.how.accepts(Comparison { order: x.cmp(wanted), is_within: x & wanted != 0, is_start: x == wanted })
+}
+
+/// How what a server says compares with what a mask wants.
+@derive(Copy)
+priv struct Comparison {
+    order: Ordering
+    /// Whether what's wanted is somewhere in it, or the two numbers have a bit in common.
+    is_within: bool
+    /// Whether it starts with that, or is the same number.
+    is_start: bool
+}
+
+priv fn HostTest.accepts(how: HostTest, found: Comparison) -> bool {
+    match how {
+        .Contains => found.is_within
+        .NotContains => !found.is_within
+        .LessEqual => found.order != .Greater
+        .Less => found.order == .Less
+        .Equal => found.order == .Equal
+        .Greater => found.order == .Greater
+        .GreaterEqual => found.order != .Less
+        .NotEqual => found.order != .Equal
+        .StartsWith => found.is_start
+        .NotStartsWith => !found.is_start
+    }
+}
+
+priv fn HostValue.number(value: HostValue) -> i32 {
+    match value {
+        .Number(x) => x
+        .Text(text) => words.atof(text).to_i32_sat()
+    }
+}
+
+/// The same in small letters.
+priv fn HostValue.folded(move value: HostValue) -> HostValue {
+    if value is .Text(text) { .Text(words.lower(text)) } else { value }
+}
+
+/// What a server says to the key with that number. It's an empty text if it says nothing.
+priv fn Client.value_of(c: Client, host: Host, number: i32) -> HostValue {
+    if number < 0 { return .Text([]) }
+    let at = number.to_u64()
+    if at >= FIRST_RULE {
+        let rule = c.hosts.rules.get_view(at - FIRST_RULE) ?? return .Text([])
+        return .Text(host.rule(rule.view_of()))
+    }
+    if at >= FIRST_PLAYER {
+        let player = host.people.get_view(at - FIRST_PLAYER) ?? return .Text([])
+        return .Text(c.line_about(player))
+    }
+    let players = as_number(host.players)
+    let max_players = std.num.min(host.max_players, 255).to_i32()
+    match HostKey.values()[at] {
+        .Ping => .Number(as_number(host.milliseconds))
+        .Map => .Text(harmless(host.level))
+        .Name => .Text(harmless(host.name))
+        .Address => .Text(std.bytes.of_str(host.address.text()))
+        // No server tells people from bots, or names those who only watch.
+        .NumPlayers | .NumHumans => .Number(players)
+        .MaxPlayers => .Number(max_players)
+        .FreePlayers => .Number(std.num.max(max_players - players, 0))
+        .GameDir => .Text(host.first_rule([b"*gamedir", b"gamedir", b"modname"]))
+        .Mod => .Text(host.rule(b"modname"))
+        .BaseGame => .Number(if host.is_quakeworld { 1 } else { 2 })
+        .TimeLimit => .Number(host.number(b"timelimit"))
+        .FragLimit => .Number(host.number(b"fraglimit"))
+        .Protocol => .Number(host.number(b"protocol"))
+        .QcStatus => .Text(host.rule(b"qcstatus"))
+        .IsLocal => .Number(if host.is_near { 1 } else { 0 })
+        .IsProxy => .Number(if host.is_proxy() { 1 } else { 0 })
+        .ServerInfo => .Text(harmless(host.rules.text()))
+        .Flags | .NumBots | .NumSpectators | .Category | .IsFavorite => .Number(0)
+        .TooMany => .Text([])
+    }
+}
+
+priv fn as_number(count: u64) -> i32 { std.num.min(count, std.i32.MAX.to_u64()).to_i32() }
+
+priv fn Host.rule(host: Host, name: [u8]) -> Vec<u8> { harmless(host.rules.get(name) ?? []) }
+
+/// The first of these rules that the server has.
+priv fn Host.first_rule(host: Host, names: [[u8]]) -> Vec<u8> {
+    for name in names { if host.rules.get(name) is .Some(value) { return harmless(value) } }
+    []
+}
+
+priv fn Host.number(host: Host, name: [u8]) -> i32 {
+    std.num.clamp(host.rules.number(name).to_i32_sat(), std.i16.MIN.to_i32(), std.i16.MAX.to_i32())
+}
+
+/// Whether nobody plays there, as it only passes on what other servers say: QTV, qwfwd or a proxy of old.
+priv fn Host.is_proxy(host: Host) -> bool {
+    let version = host.rules.get(b"*version") ?? []
+    host.rules.get(b"*qtv") is .Some(_) || host.rules.get(b"*QTV") is .Some(_) || version.starts_with("qwfwd")
+        || version.starts_with("qtv ") || version == b"2.91" && host.number(b"*progs") == 666
+}
+
+/// What programs take apart with `tokenize`: number, frags, minutes, ping, name, skin and the two colours. Nobody here
+/// knows the number and the skin.
+priv fn Client.line_about(c: Client, player: Host.Player) -> Vec<u8> {
+    let (shirt, trousers) = (c.gallery.shirt(player.colours >> 4), c.gallery.shirt(player.colours & 15))
+    let line = std.bytes.of_str("0 ${player.frags} ${player.minutes} ${player.ping} \"")
+    line.append_move(harmless(player.name))
+    line.push_str("\" \"\" ${colour_text(shirt)} ${colour_text(trousers)}")
+    line
+}
+
+/// A stranger's text as a program may have it. Programs put such texts into commands, so there's no end of a line in
+/// it, no quotes and no semicolon.
+priv fn harmless(text: [u8]) -> Vec<u8> {
+    [if c < ' ' || c == 127 { ' ' } else if c == '"' { '\'' } else if c == ';' { ',' } else { c } for c in text]
+}

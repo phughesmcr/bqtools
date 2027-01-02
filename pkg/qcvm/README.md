@@ -38,15 +38,15 @@ FTEQW has 785 names for its builtins, and 729 of them do something. All are know
 
 | | |
 |---|---|
-| Work | 557. 39 of those are [second names](table/names.blood) for others, such as `tq_strlen` for `strlen` |
-| Are [absent](table/absent.blood) | 156, which this engine has no use for, or not yet. Each has its reason there |
+| Work | 576. 39 of those are [second names](table/names.blood) for others, such as `tq_strlen` for `strlen` |
+| Are [absent](table/absent.blood) | 137, which this engine has no use for, or not yet. Each has its reason there |
 | Are [barred](table/barred.blood) | 16, with which a program could do harm, such as sending to any address, downloading or databases |
 
 A program that asks for one of the last two hears that it didn't work, and goes on. Of the 108 programs in the games and mods that we have, at least 97 ask for none that is absent, or only for `logfrag`, which notes down who killed whom. The others are:
 
 | Program | Asks in vain for |
 |---|---|
-| Nuclide and FreeCS | Bodies that fall by physics, brushes and terrain to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of servers and of packages |
+| Nuclide and FreeCS | Bodies that fall by physics, brushes and terrain to edit, ways through a level, consoles on the page, and shaders, skins and fonts. Nuclide's menu also asks for lists of packages |
 | The re-release's `mg3` | Boxes in the view, for authors of levels |
 | `csqctest`, FTEQW's example | A browser on the page, terrain to edit, and news of single models |
 | Top-Down Quake | One shader |

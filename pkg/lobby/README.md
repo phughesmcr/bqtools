@@ -18,6 +18,7 @@ for datagram in l.take_datagrams() { network.send(datagram) }
 - **A `Lobby`** knows no screen and no session. It gets the game as an argument, and most of its functions return `Notice`s, which is what the player should read.
 - **A `Network`** is the only part that opens a socket. Without one, a test can hand over packets itself.
 - **The search** asks at home with `look_out("", now)`, or a master whose address the player gives. `search` goes on with it, and `servers` has what it found. What a server says of itself is still a stranger's text there.
+- **The programs of a mod** get a search of their own with `look_out_for_programs`, and `take_findings` has what's new. It waits for the player's, and for 30 seconds after the last one. It asks a master only if the player has asked that one before, since a program can change the setting with its address.
 - **Passwords** are no settings, as the game's programs could read those, and the config would keep them. Each goes to the first server after it and to no other.
 - **Another game** goes on with `take_over`: the door, the passwords and the last server stay as they are.
 

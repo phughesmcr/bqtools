@@ -18,6 +18,7 @@ A program draws a list of views of the level, `client.views`, and a page that li
 - **A `Menu` is a client whose program is a menu**, with the same page. It hears of keys and the mouse as long as it's open.
 - **`client.adopt(program, mut game)`** goes on with a program that was changed. [qcserver](../qcserver/README.md#another-program-while-it-runs) says what goes along. One from a server can't be changed.
 - **What a program wants from others** waits in `client.client_events`, `client.sound_changes`, `client.notices` and `client.host` until the caller takes it.
+- **A program that wants the games of others** says so with `client.wants_hosts()`. The caller looks for them, calls `client.expect_hosts()` as it starts, and hands over what it finds with `client.hear_of_hosts(hosts, is_over)`. Masks, the order and the keys of the list are the program's side. [play](../play/together/guests.blood) does this with the search of [lobby](../lobby/README.md).
 - **A program has a [server](../qcserver/README.md) of its own around it**, so sums, texts, files and settings work as in the game's program, and its own things move, think and bump into walls there.
 
 ## What it can't do
@@ -53,7 +54,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 
 If a program has `CSQC_UpdateView`, that draws all that shows, and its `CSQC_DrawHud` isn't called, as in FTEQW. Ironwail only knows `CSQC_DrawHud` and `CSQC_DrawScores`, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
-A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join or open a web page.
+A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), about keys and settings, and about [servers to join](hosts.blood). It can't open a web page.
 
 We tried Arcane Dimensions, Alkaline, Copper, Top-Down Quake and FTEQW's example `csqctest`, and the menus of Nuclide and of FTEQW's base game.
 
@@ -69,6 +70,12 @@ What programs may do:
 - **Escape always leads out of a game's menu too.** The program hears of the first one, since it may have a page to go back to. The second in a row closes the menu.
 - **A menu only draws while it's open**, and its `m_drawloading` isn't called.
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
+- **A program from a server has no list of servers**, as it could tell that server who plays in your home. FTEQW gives it one.
+- **A list of servers has the games at home**, and those of a master only if `cl_master` names one that the player has asked in our menu since the start. FTEQW has public masters. Our own game isn't in the list.
+- **`refreshhostcache` starts a search at most every 30 seconds**, and not while the player's own search goes on. The program gets it as soon as it may. With `refreshhostcache(1)`, the list is empty from the start of that search. A server that doesn't answer a search is off the list after it.
+- **A server passes the masks if it passes all of them**, and of those with 512 in their number one is enough. FTEQW goes through them in turn, so what comes before one with 512 counts less than what comes after it. There's room for 32 masks and 64 keys of a server's own.
+- **What a server says can't end a command.** Its quotes, semicolons and control characters become other characters in the texts of `gethostcachestring`.
+- **Some keys of a list say nothing**, as the search doesn't learn them: favourites, categories, bots and watchers are 0. Servers of Quake's own protocol have no rules and no names of players.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
 - **Places and angles come in full**, a place as a float and an angle in 65,536ths of a circle. FTEQW does the same on most of its servers. On the others, and on servers of bqtools before 0.1.6, a place has steps of an eighth and ends at 4096.
 - **A program that reads a message wrong is told**, when it reads more or less than the game wrote: "CSQC_Ent_Update read 7 bytes, and the game wrote 9, the first of them 3, for entity 41, monster_ogre, by ogre_send". Each function hears it once for messages that begin with the same byte. FTEQW has less to say, and says it each time.

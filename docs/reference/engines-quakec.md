@@ -397,7 +397,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `addentity_lighting` |  | CM | - | - | - | Yes |
 | `addprogs` | 202 | SCM | - | - | - | Nothing |
 | `addtrisoup_simple` |  | C | - | - | - | Yes |
-| `addwantedhostcachekey` | 623 | CM | Nothing | - | M | Nothing |
+| `addwantedhostcachekey` | 623 | CM | Nothing | - | M | Yes |
 | `AdvanceFrame` | 63 | H | - | - | - | H |
 | `advanceweaponframe` | 83 | H | - | - | - | H |
 | `aim` | 44 | SC | S | S | S | Yes |
@@ -654,10 +654,10 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `getentitytoken` | 355 | C | C | - | - | Yes |
 | `getextresponse` | 624 | CM | - | - | SCM | Nothing |
 | `getgamedirinfo` | 626 | CM | CM | - | M | Yes |
-| `gethostcacheindexforkey` | 622 | CM | CM | - | M | Nothing |
-| `gethostcachenumber` | 621 | CM | CM | - | M | Nothing |
-| `gethostcachestring` | 612 | CM | CM | - | M | Nothing |
-| `gethostcachevalue` | 611 | CM | CM | - | M | Nothing |
+| `gethostcacheindexforkey` | 622 | CM | CM | - | M | Yes |
+| `gethostcachenumber` | 621 | CM | CM | - | M | Yes |
+| `gethostcachestring` | 612 | CM | CM | - | M | Yes |
+| `gethostcachevalue` | 611 | CM | CM | - | M | Yes |
 | `getinputstate` | 345 | C | C | - | C | Yes |
 | `getkeybind` | 342 | CM | CM | - | CM | Yes |
 | `getkeydest` | 602 | M | M | - | M | Yes |
@@ -917,7 +917,7 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `readuint` |  | Nothing | C | - | - | - |
 | `readuint64` |  | C | C | - | - | Yes |
 | `redirectcmd` | 101 | S | - | - | - | Nothing |
-| `refreshhostcache` | 620 | CM | CM | - | M | Nothing |
+| `refreshhostcache` | 620 | CM | CM | - | M | Yes |
 | `registercommand` | 352 | SCM | CM | C | SCM | Yes |
 | `registercvar` | 93 | SCM | SC | - | SCM | Yes |
 | `registertempent` | 208 | C | - | - | - | Nothing |
@@ -928,9 +928,9 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `removeentity` |  | C | - | - | - | Yes |
 | `removeinstant` |  | SCM | - | - | - | Yes |
 | `renderscene` | 304 | CM | CM | - | C | Yes |
-| `resethostcachemasks` | 615 | CM | CM | - | M | Nothing |
+| `resethostcachemasks` | 615 | CM | CM | - | M | Yes |
 | `resetparticle` | 523 | - | - | - | C | - |
-| `resorthostcache` | 618 | CM | CM | - | M | Nothing |
+| `resorthostcache` | 618 | CM | CM | - | M | Yes |
 | `resourcestatus` | 286 | SC | - | - | - | Yes |
 | `respawnedict` |  | S | - | - | - | Nothing |
 | `RewindFrame` | 65 | H | - | - | - | H |
@@ -963,9 +963,9 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `setcolor` | 401 | SC | S | - | S | Yes |
 | `setcursormode` | 343 | CM | CM | - | C | Yes |
 | `setcustomskin` | 376 | CM | - | - | - | Yes |
-| `sethostcachemasknumber` | 617 | CM | Nothing | - | M | Nothing |
-| `sethostcachemaskstring` | 616 | CM | Nothing | - | M | Nothing |
-| `sethostcachesort` | 619 | CM | CM | - | M | Nothing |
+| `sethostcachemasknumber` | 617 | CM | Nothing | - | M | Yes |
+| `sethostcachemaskstring` | 616 | CM | Nothing | - | M | Yes |
+| `sethostcachesort` | 619 | CM | CM | - | M | Yes |
 | `setkeybind` | 630 | CM | CM | - | CM | Yes |
 | `setkeydest` | 601 | M | M | - | M | Yes |
 | `SetListener` | 351 | C | C | - | C | Yes |
@@ -1433,7 +1433,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `FTE_CSQC_RAWIMAGES` | Yes | - | - | - | - | Provides raw rgba image access to csqc |
 | `FTE_CSQC_RENDERTARGETS` | Yes | - | - | - | - | VF\_RT\_DESTCOLOUR exists and can be used to redirect any rendering to a texture instead of the screen |
 | `FTE_CSQC_REVERB` | Yes | - | - | - | - | Specifies that the mod can create custom reverb effects |
-| `FTE_CSQC_SERVERBROWSER` | Yes | Yes | - | - | - | Provides builtins to query the engine's serverbrowser servers list from ssqc |
+| `FTE_CSQC_SERVERBROWSER` | Yes | Yes | - | - | Yes | Provides builtins to query the engine's serverbrowser servers list from ssqc |
 | `FTE_CSQC_SKELETONOBJECTS` | Yes | - | - | Yes | Yes | Provides container objects for skeletal bone data, which can be modified on a per bone basis if needed |
 | `FTE_CSQC_WINDOWCAPTION` | Yes | - | - | - | - | Provides csqc with the ability to change the window caption as displayed when running windowed or in the task bar when |
 | `FTE_ENT_SKIN_CONTENTS` | Yes | Yes | - | - | Yes | self.skin = CONTENTS\_WATER; makes a brush entity into water |
