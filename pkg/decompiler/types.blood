@@ -3,14 +3,19 @@
 /// other, compared or passed are of one type.
 namespace decompiler
 
-/// What's known of a type. The numbers are those of other types.
+/// A type's place in `Types.types`. It stays the same when the type turns out to be that of something else too.
+@derive(Copy, Eq, Hash, std.arena.Ordinal)
+struct TypeId { priv raw: u32 }
+
+/// What's known of a type.
 @derive(Eq)
 priv enum Shape {
     Unknown
     Plain(progs.ValueKind)
-    Field(u64)
+    /// A field that holds this.
+    Field(TypeId)
     /// What a function gives, then what it takes.
-    Function(u64, Vec<u64>)
+    Function(TypeId, Vec<TypeId>)
 }
 
 /// One function, with what its values are looked up in.
@@ -30,10 +35,10 @@ priv struct Passed {
     most: u64
 }
 
-/// A type, as far as it's known. Its number stays the same when it turns out to be that of something else too.
+/// A type, as far as it's known.
 priv struct Type {
-    /// Another one that it's the same as, or itself.
-    same: u64
+    /// Another one that it's the same as, or none for the one that stands for all of them.
+    same: Option<TypeId> = .None
     shape: Shape
     /// Whether something uses the value.
     is_used: bool = false
@@ -46,97 +51,123 @@ priv struct Type {
 }
 
 struct Types {
-    /// All of them, by their numbers.
-    nodes: Vec<Type> = []
+    /// Those of the globals, by their places, then those of the fields, the functions, the plain kinds and each
+    /// function's variables. What turns up later comes after.
+    types: std.arena.Arena<TypeId, Type> = std.arena.Arena.new()
+    /// Where those start, but for the globals', which are first.
+    fields: u64
+    functions: u64
+    plain: u64
+    own: Vec<u64> = []
     /// Whether values can be pointers, as in FTEQW's programs.
     has_pointers: bool
     /// Whether an instruction takes a random number, without a call.
     draws: bool = false
-    /// Where the types of the globals, the fields, the functions and each function's variables start.
-    fields: u64
-    functions: u64
-    own: Vec<u64> = []
-    /// The type of each plain kind.
-    plain: u64 = 0
     /// The types of the engine's functions that take or give one of several, and those that do so with a field's.
-    varies: Set<u64> = Set.new()
-    varies_within: Set<u64> = Set.new()
+    varies: Set<TypeId> = Set.new()
+    varies_within: Set<TypeId> = Set.new()
     /// The functions that return a value, and what calls pass to each.
     returns: Vec<bool>
     passed: Vec<Option<Passed>>
     /// What's probably the same, to be joined once all that's sure is known.
-    pairs: Vec<(u64, u64)> = []
+    pairs: Vec<(TypeId, TypeId)> = []
     /// The same for what constants seem to be.
-    guesses: Vec<(u64, u64)> = []
+    guesses: Vec<(TypeId, TypeId)> = []
     /// The same for a whole vector that's passed or returned, which can also be for its first part.
-    vague: Vec<(u64, u64)> = []
+    vague: Vec<(TypeId, TypeId)> = []
     /// What functions give that has the function's own type somewhere in it. No type can be written for that.
-    endless: Set<u64> = Set.new()
+    endless: Set<TypeId> = Set.new()
 }
 
 /// How many types a function has: its result, and all its parameters.
 priv const PER_FUNCTION: u64 = 1 + progs.MAX_PARMS
 
 fn Types.new(p: progs.Program, l: Layout, lifted: [Lifted]) -> Types {
-    let count = l.globals.len()
+    let t = Types.laid_out(p, l)
+    for f in 0..lifted.len() {
+        t.add_variables(p, f, lifted[f])
+    }
+    t.learn_from_fields(p, l)
+    t.learn_from_globals(p, l)
+    t.learn_from_parameters(p, l)
+    for f in 0..lifted.len() {
+        t.learn_from_code(Function { p, l, lifted: lifted[f], number: f })
+    }
+    t.settle(p)
+    for id in t.types.ids() {
+        if t.types[id].is_used { t.types[t.root(id)].is_used = true }
+    }
+    t.find_endless()
+    t
+}
+
+/// The types of all that isn't a variable of one function, of which nothing is known yet.
+priv fn Types.laid_out(p: progs.Program, l: Layout) -> Types {
+    let fields = l.globals.len()
+    let functions = fields + l.fields.len()
+    let plain = functions + p.functions().len() * PER_FUNCTION
     let t = Types {
         has_pointers: l.maker is .Fte,
-        fields: count,
-        functions: count + l.fields.len(),
+        fields,
+        functions,
+        plain,
         returns: Vec.filled(p.functions().len(), false),
         passed: Vec.filled(p.functions().len(), .None),
     }
-    for _ in 0..t.functions + p.functions().len() * PER_FUNCTION {
+    for _ in 0..plain {
         let _ = t.add(.Unknown)
     }
-    t.plain = t.nodes.len()
     for k in 0..progs.ValueKind.Other.index() + 1 {
         let _ = t.add(.Plain(progs.ValueKind.of(k)))
     }
-    for f in 0..lifted.len() {
-        t.own.push(t.nodes.len())
-        let at = p.functions()[f].first_local
-        let i: u64 = 0
-        for _ in lifted[f].variables.ids() {
-            let _ = t.add(.Unknown)
+    t
+}
+
+/// Adds the types of a function's variables, with what their definitions say. The first ones are its parameters.
+priv fn Types.add_variables(mut t: Types, p: progs.Program, f: u64, lifted: Lifted) {
+    t.own.push(t.types.len())
+    for _ in lifted.variables.ids() {
+        let _ = t.add(.Unknown)
+    }
+    let function = p.functions()[f]
+    let at = function.first_local
+    let i: u64 = 0
+    for k in lifted.variables.ids() {
+        let variable = lifted.variables[k]
+        let id = t.variable(f, k)
+        if variable.kind is .Some(kind) {
+            t.expect_kind(id, kind)
+        } else if variable.width == 3 && variable.at is .Some(_) {
+            t.expect_kind(id, .Vector)
         }
-        for k in lifted[f].variables.ids() {
-            let variable = lifted[f].variables[k]
-            let node = t.variable(f, k)
-            if variable.kind is .Some(kind) {
-                t.expect_kind(node, kind)
-            } else if variable.width == 3 && variable.at is .Some(_) {
-                t.expect_kind(node, .Vector)
-            }
-            if variable.is_parameter && variable.at == .Some(at) && i < progs.MAX_PARMS {
-                t.join(t.parameter(f, i), node)
-                at += p.functions()[f].parm_words[i].to_u64()
-                i += 1
-            }
+        if variable.is_parameter && variable.at == .Some(at) && i < progs.MAX_PARMS {
+            t.join(t.parameter(f, i), id)
+            at += function.parm_words[i].to_u64()
+            i += 1
         }
     }
-    for def in p.field_defs() {
-        if def.at < l.fields.len() { t.expect_kind(t.fields + def.at, def.kind) }
-    }
-    t.learn_from_definitions(p, l)
-    for f in 0..lifted.len() {
-        let function = Function { p, l, lifted: lifted[f], number: f }
-        for block in lifted[f].blocks {
-            for step in block.steps {
-                t.step(function, step)
-            }
-            match block.end {
-                .Branch { value, .. } => { let _ = t.learn(function, value) }
-                .Switch(choice) => {
-                    let node = t.learn(function, choice.subject)
-                    for case in choice.cases {
-                        t.pair(node, .None, .None, t.looks_like(function, case.value))
-                    }
+}
+
+priv fn Types.learn_from_code(mut t: Types, f: Function) {
+    for block in f.lifted.blocks {
+        for step in block.steps {
+            t.step(f, step)
+        }
+        match block.end {
+            .Branch { value, .. } => { let _ = t.learn(f, value) }
+            .Switch(choice) => {
+                let subject = t.learn(f, choice.subject)
+                for case in choice.cases {
+                    t.pair(subject, .None, .None, t.looks_like(f, case.value))
                 }
-                .Next | .Jump(_) | .Leave | .Table => {}
             }
+            .Next | .Jump(_) | .Leave | .Table => {}
         }
     }
+}
+
+/// Joins what's only probably the same, now that all that's sure is known.
+priv fn Types.settle(mut t: Types, p: progs.Program) {
     let pairs = [pair for pair in std.mem.take(mut t.pairs) if !t.is_extra(p, pair.0)]
     for guess in t.guesses {
         if !t.is_extra(p, guess.0) { pairs.push(guess) }
@@ -151,12 +182,12 @@ fn Types.new(p: progs.Program, l: Layout, lifted: [Lifted]) -> Types {
     // What variables hold is clearest from how they're called, then from the functions that go there.
     for (a, b) in pairs {
         let (x, y) = (t.root(a), t.root(b))
-        if t.nodes[x].is_one && !t.nodes[y].is_one { t.holds(y, x) } else if t.nodes[y].is_one && !t.nodes[x].is_one {
+        if t.types[x].is_one && !t.types[y].is_one { t.holds(y, x) } else if t.types[y].is_one && !t.types[x].is_one {
             t.holds(x, y)
         }
     }
     for (a, b) in pairs {
-        if !t.nodes[t.root(a)].is_one && !t.nodes[t.root(b)].is_one { t.join(a, b) }
+        if !t.types[t.root(a)].is_one && !t.types[t.root(b)].is_one { t.join(a, b) }
     }
     for i in 0..pairs.len() {
         let (a, b) = pairs[i]
@@ -165,23 +196,23 @@ fn Types.new(p: progs.Program, l: Layout, lifted: [Lifted]) -> Types {
         if i >= sure && t.kind(a) is .Float && t.kind(b) is .Vector && !t.takes_any_number(p, a) { continue }
         if t.is_engines_own(p, a) { t.find_variety(a, b) } else if t.is_engines_own(p, b) { t.find_variety(b, a) }
     }
-    for node in 0..t.nodes.len() {
-        if t.nodes[node].is_used { t.nodes[t.root(node)].is_used = true }
+}
+
+priv fn Types.find_endless(mut t: Types) {
+    let seen: Set<TypeId> = Set.new()
+    for id in t.types.ids() {
+        let .Function(result, _) = t.shape(id) else { continue }
+        let root = t.root(result)
+        if seen.insert(root) && t.has_itself(root) { let _ = t.endless.insert(root) }
     }
-    let seen: Set<u64> = Set.new()
-    for node in 0..t.nodes.len() {
-        let .Function(result, _) = t.nodes[t.root(node)].shape else { continue }
-        if seen.insert(t.root(result)) && t.has_itself(t.root(result)) { let _ = t.endless.insert(t.root(result)) }
-    }
-    t
 }
 
 /// Whether a type that's a field's or a function's has itself in it, however deep.
-priv fn Types.has_itself(t: Types, first: u64) -> bool {
-    let seen: Set<u64> = Set.new()
-    let queue: Vec<u64> = [first]
-    while queue.try_pop() is .Some(node) {
-        let inside: Vec<u64> = match t.nodes[node].shape {
+priv fn Types.has_itself(t: Types, first: TypeId) -> bool {
+    let seen: Set<TypeId> = Set.new()
+    let queue: Vec<TypeId> = [first]
+    while queue.try_pop() is .Some(id) {
+        let inside: Vec<TypeId> = match t.types[id].shape {
             .Unknown | .Plain(_) => []
             .Field(held) => [held]
             .Function(result, parameters) => {
@@ -200,96 +231,105 @@ priv fn Types.has_itself(t: Types, first: u64) -> bool {
 }
 
 /// Whether it's the type of what a function of the engine's takes or gives.
-priv fn Types.is_engines_own(t: Types, p: progs.Program, node: u64) -> bool {
-    node >= t.functions && node < t.functions + p.functions().len() * PER_FUNCTION
-        && is_engines(p.functions()[(node - t.functions) / PER_FUNCTION])
+priv fn Types.is_engines_own(t: Types, p: progs.Program, id: TypeId) -> bool {
+    let at = id.index()
+    at >= t.functions && at < t.plain && is_engines(p.functions()[(at - t.functions) / PER_FUNCTION])
 }
 
-/// Which function takes something of this type, and as which of its arguments.
-priv fn Types.place_of(t: Types, p: progs.Program, node: u64) -> Option<(u64, u64)> {
-    if node < t.functions || node >= t.functions + p.functions().len() * PER_FUNCTION { return .None }
-    let (f, i) = ((node - t.functions) / PER_FUNCTION, (node - t.functions) % PER_FUNCTION)
-    if i == 0 { .None } else { .Some((f, i - 1)) }
+/// Which parameter it's the type of, if any.
+priv fn Types.parameter_of(t: Types, id: TypeId) -> Option<Parameter> {
+    let at = id.index()
+    if at < t.functions || at >= t.plain { return .None }
+    let (function, i) = ((at - t.functions) / PER_FUNCTION, (at - t.functions) % PER_FUNCTION)
+    if i == 0 { .None } else { .Some(Parameter { function, i: i - 1 }) }
 }
 
 /// Whether the program says that this argument is one word. Later compilers don't say it of the engine's functions.
-priv fn Types.is_one_word(t: Types, p: progs.Program, node: u64) -> bool {
-    let .Some((f, i)) = t.place_of(p, node) else { return false }
+priv fn Types.is_one_word(t: Types, p: progs.Program, id: TypeId) -> bool {
+    let .Some(Parameter { function: f, i }) = t.parameter_of(id) else { return false }
     i < parameter_count(p.functions()[f]) && p.functions()[f].parm_words[i] == 1
 }
 
 /// Whether some calls pass more than others to the function that takes this, or than it says.
-priv fn Types.takes_any_number(t: Types, p: progs.Program, node: u64) -> bool {
-    let .Some((f, _)) = t.place_of(p, node) else { return false }
+priv fn Types.takes_any_number(t: Types, p: progs.Program, id: TypeId) -> bool {
+    let .Some(Parameter { function: f, .. }) = t.parameter_of(id) else { return false }
     t.passed[f] is .Some(passed) && (passed.least < passed.most || passed.most > parameter_count(p.functions()[f]))
 }
 
 /// Finds out whether a function of the engine's is used with another type than it has. Many work with any.
-priv fn Types.find_variety(mut t: Types, node: u64, other: u64) {
-    let (kind, used) = (t.kind(node), t.kind(other))
+priv fn Types.find_variety(mut t: Types, id: TypeId, other: TypeId) {
+    let (kind, used) = (t.kind(id), t.kind(other))
     if kind is .Void || used is .Void { return }
-    if kind != used { let _ = t.varies.insert(node) }
-    if t.nodes[t.root(node)].shape is .Field(held) && t.nodes[t.root(other)].shape is .Field(theirs)
+    if kind != used { let _ = t.varies.insert(id) }
+    if t.shape(id) is .Field(held) && t.shape(other) is .Field(theirs)
         && t.kind(held) != t.kind(theirs)
     {
-        let _ = t.varies_within.insert(node)
+        let _ = t.varies_within.insert(id)
     }
 }
 
 /// The type of what a function takes or gives, as QuakeC has it.
-fn Types.for_function(t: Types, node: u64) -> quakec.Type {
-    if t.varies.contains(node) {
+fn Types.for_function(t: Types, id: TypeId) -> quakec.Type {
+    if t.varies.contains(id) {
         .Variant
-    } else if t.varies_within.contains(node) {
+    } else if t.varies_within.contains(id) {
         .Field(.Variant)
     } else {
-        t.written(node, 1)
+        t.written(id, 1)
     }
 }
 
 /// Whether it's the type of an argument that a function of the engine's takes only sometimes. Then it's often one of
 /// several.
-fn Types.is_extra(t: Types, p: progs.Program, node: u64) -> bool {
-    let .Some((f, i)) = t.place_of(p, node) else { return false }
+fn Types.is_extra(t: Types, p: progs.Program, id: TypeId) -> bool {
+    let .Some(Parameter { function: f, i }) = t.parameter_of(id) else { return false }
     let .Some(passed) = t.passed[f] else { return false }
     is_engines(p.functions()[f]) && passed.least < passed.most && i >= std.num.max(passed.least, 1)
 }
 
-priv fn Types.learn_from_definitions(mut t: Types, p: progs.Program, l: Layout) {
+priv fn Types.learn_from_fields(mut t: Types, p: progs.Program, l: Layout) {
+    for def in p.field_defs() {
+        if def.at < l.fields.len() { t.expect_kind(t.field(def.at), def.kind) }
+    }
+}
+
+priv fn Types.learn_from_globals(mut t: Types, p: progs.Program, l: Layout) {
     for def in p.global_defs() {
         if def.at >= progs.RESERVED && l.part(def.at) is .Some(part) && part.offset == 0 && !is_unnamed(p, def.name) {
-            if l.kind_of(def) is .Function && !l.globals[def.at].is_written {
-                let f = p.globals()[def.at].to_u64()
-                if f > 0 && f < p.functions().len() {
-                    t.nodes[def.at].shape = .Function(
-                        t.result(f), [t.parameter(f, i) for i in 0..parameter_count(p.functions()[f])]
-                    )
-                    t.nodes[def.at].is_one = true
-                    continue
-                }
-            }
-            if def.kind is .Field && !l.globals[def.at].is_written {
-                let field = p.globals()[def.at].to_u64()
-                if field < l.fields.len() && l.fields[field] is .Some(_) {
-                    t.nodes[def.at].shape = .Field(t.fields + field)
-                    continue
-                }
-            }
-            t.expect_kind(def.at, def.kind)
-            if l.kind_of(def) is .Function { t.learn_from_start(p, def.at) }
-            // The elements of an array of a `struct` have a kind that says nothing.
-            let word = p.globals()[def.at]
-            if def.kind is .Void | .Other && word > 0 { t.guesses.push((def.at, t.for_kind(guess(p, l.maker, word)))) }
+            t.learn_from_definition(p, l, def)
         }
     }
     for (first, _) in l.arrays.entries() {
-        if l.node_of_array(first) is .Some(_) && l.is_text_array(p, first) {
-            t.guesses.push((first, t.for_kind(.Text)))
+        if l.typed_word(first) is .Some(_) && l.is_text_array(p, first) {
+            t.guesses.push((Types.global(first), t.for_kind(.Text)))
         }
     }
     for at in progs.RESERVED..p.global_count() {
-        if l.unnamed_field(p, at) is .Some(field) { t.nodes[at].shape = .Field(t.fields + field) }
+        if l.unnamed_field(p, at) is .Some(field) { t.types[Types.global(at)].shape = .Field(t.field(field)) }
     }
+}
+
+priv fn Types.learn_from_definition(mut t: Types, p: progs.Program, l: Layout, def: progs.Def) {
+    let id = Types.global(def.at)
+    let word = p.globals()[def.at]
+    let is_written = l.globals[def.at].is_written
+    let is_function = l.kind_of(def) is .Function
+    if is_function && !is_written && word > 0 && word.to_u64() < p.functions().len() {
+        t.types[id].shape = t.shape_of_function(p, word.to_u64())
+        t.types[id].is_one = true
+        return
+    }
+    if def.kind is .Field && !is_written && l.field(word.to_u64()) is .Some(_) {
+        t.types[id].shape = .Field(t.field(word.to_u64()))
+        return
+    }
+    t.expect_kind(id, def.kind)
+    if is_function { t.learn_from_start(p, def.at) }
+    // The elements of an array of a `struct` have a kind that says nothing.
+    if def.kind is .Void | .Other && word > 0 { t.guesses.push((id, t.for_kind(guess(p, l.maker, word)))) }
+}
+
+priv fn Types.learn_from_parameters(mut t: Types, p: progs.Program, l: Layout) {
     for f in 1..p.functions().len() {
         let function = p.functions()[f]
         for i in 0..parameter_count(function) {
@@ -306,40 +346,52 @@ priv fn Types.learn_from_definitions(mut t: Types, p: progs.Program, l: Layout) 
 priv fn Types.learn_from_start(mut t: Types, p: progs.Program, at: u64) {
     let f = p.globals()[at].to_u64()
     if f == 0 || f >= p.functions().len() { return }
-    let one = t.add(.Function(t.result(f), [t.parameter(f, i) for i in 0..parameter_count(p.functions()[f])]))
-    t.nodes[one].is_one = true
-    t.pairs.push((at, one))
+    let one = t.add(t.shape_of_function(p, f))
+    t.types[one].is_one = true
+    t.pairs.push((Types.global(at), one))
 }
 
-fn Types.result(t: Types, f: u64) -> u64 { t.functions + f * PER_FUNCTION }
+priv fn Types.shape_of_function(t: Types, p: progs.Program, f: u64) -> Shape {
+    .Function(t.result(f), [t.parameter(f, i) for i in 0..parameter_count(p.functions()[f])])
+}
+
+/// The type of what a global holds.
+fn Types.global(at: u64) -> TypeId { TypeId.of(at) }
+
+/// The type of what a word of an entity holds.
+fn Types.field(t: Types, at: u64) -> TypeId { TypeId.of(t.fields + at) }
+
+/// The type of a variable of a function's own.
+fn Types.variable(t: Types, f: u64, i: VariableId) -> TypeId { TypeId.of(t.own[f] + i.index()) }
+
+fn Types.result(t: Types, f: u64) -> TypeId { TypeId.of(t.functions + f * PER_FUNCTION) }
 
 /// Whether function `f` returns no value, as far as anyone can tell.
 fn Types.gives_nothing(t: Types, f: u64) -> bool {
     let result = t.root(t.result(f))
-    t.nodes[result].shape is .Unknown && !t.nodes[result].is_used && !t.returns[f]
+    t.types[result].shape is .Unknown && !t.types[result].is_used && !t.returns[f]
 }
 
-fn Types.parameter(t: Types, f: u64, i: u64) -> u64 { t.functions + f * PER_FUNCTION + 1 + i }
+fn Types.parameter(t: Types, f: u64, i: u64) -> TypeId { TypeId.of(t.functions + f * PER_FUNCTION + 1 + i) }
 
-priv fn Types.add(mut t: Types, move shape: Shape) -> u64 {
-    let node = t.nodes.len()
-    t.nodes.push(Type { same: node, shape })
-    node
-}
+priv fn Types.add(mut t: Types, move shape: Shape) -> TypeId { t.types.alloc(Type { shape }) }
 
-fn Types.root(t: Types, node: u64) -> u64 {
-    let at = node
-    while t.nodes[at].same != at {
-        at = t.nodes[at].same
+/// The one that stands for all that turned out to be the same.
+fn Types.root(t: Types, id: TypeId) -> TypeId {
+    let at = id
+    while t.types[at].same is .Some(other) {
+        at = other
     }
     at
 }
 
-fn Types.for_kind(t: Types, kind: progs.ValueKind) -> u64 { t.plain + kind.index() }
+fn Types.shape(t: Types, id: TypeId) -> view Shape { t.types[t.root(id)].shape }
+
+fn Types.for_kind(t: Types, kind: progs.ValueKind) -> TypeId { TypeId.of(t.plain + kind.index()) }
 
 /// The kind of a value of this type, or `Void` if that isn't known.
-fn Types.kind(t: Types, node: u64) -> progs.ValueKind {
-    match t.nodes[t.root(node)].shape {
+fn Types.kind(t: Types, id: TypeId) -> progs.ValueKind {
+    match t.shape(id) {
         .Unknown => .Void
         .Plain(kind) => kind
         .Field(_) => .Field
@@ -347,25 +399,25 @@ fn Types.kind(t: Types, node: u64) -> progs.ValueKind {
     }
 }
 
-priv fn Types.expect_kind(mut t: Types, node: u64, kind: progs.ValueKind) {
+priv fn Types.expect_kind(mut t: Types, id: TypeId, kind: progs.ValueKind) {
     match kind {
-        .Field => { let _ = t.held_by(node) }
-        .Function => { let _ = t.function(node, 0) }
+        .Field => { let _ = t.held_by(id) }
+        .Function => { let _ = t.function(id, 0) }
         // Values of 64 bits have no type here, and some versions of `fteqcc` say that a `struct` is one.
         .Void | .Int64 | .Unsigned64 | .Double | .Other => {}
-        .Pointer => if t.has_pointers { t.join(node, t.for_kind(kind)) }
-        .Text | .Float | .Vector | .Entity | .Int | .Unsigned => t.join(node, t.for_kind(kind))
+        .Pointer => if t.has_pointers { t.join(id, t.for_kind(kind)) }
+        .Text | .Float | .Vector | .Entity | .Int | .Unsigned => t.join(id, t.for_kind(kind))
     }
 }
 
 /// Makes it a field, unless it's known to be something else, and gives the type of what's in it.
-priv fn Types.held_by(mut t: Types, node: u64) -> Option<u64> {
-    let root = t.root(node)
-    match t.nodes[root].shape {
+priv fn Types.held_by(mut t: Types, id: TypeId) -> Option<TypeId> {
+    let root = t.root(id)
+    match t.types[root].shape {
         .Field(held) => .Some(held)
         .Unknown => {
             let held = t.add(.Unknown)
-            t.nodes[root].shape = .Field(held)
+            t.types[root].shape = .Field(held)
             .Some(held)
         }
         .Plain | .Function => .None
@@ -373,9 +425,9 @@ priv fn Types.held_by(mut t: Types, node: u64) -> Option<u64> {
 }
 
 /// The same for a function that takes so many arguments: what it gives, and what it takes.
-priv fn Types.function(mut t: Types, node: u64, count: u64) -> Option<(u64, Vec<u64>)> {
-    let root = t.root(node)
-    let (result, parameters): (u64, Vec<u64>) = match t.nodes[root].shape {
+priv fn Types.function(mut t: Types, id: TypeId, count: u64) -> Option<(TypeId, Vec<TypeId>)> {
+    let root = t.root(id)
+    let (result, parameters): (TypeId, Vec<TypeId>) = match t.types[root].shape {
         .Function(result, parameters) => (result, parameters.clone())
         .Unknown => (t.add(.Unknown), [])
         .Plain | .Field => return .None
@@ -383,71 +435,71 @@ priv fn Types.function(mut t: Types, node: u64, count: u64) -> Option<(u64, Vec<
     while parameters.len() < count {
         parameters.push(t.add(.Unknown))
     }
-    t.nodes[root].shape = .Function(result, parameters.clone())
+    t.types[root].shape = .Function(result, parameters.clone())
     .Some((result, parameters))
 }
 
 /// Learns that a variable can hold a certain function. That doesn't make the function's type the variable's: many
 /// programs put a function there that takes nothing, though calls pass something.
-priv fn Types.holds(mut t: Types, variable: u64, one: u64) {
-    let .Function(result, parameters) = t.nodes[one].shape.clone() else { return }
-    match t.nodes[variable].shape.clone() {
-        .Unknown => t.nodes[variable].shape = .Function(t.add(.Unknown), parameters)
-        .Function(other, others) if !t.nodes[variable].is_counted && others.is_empty() =>
-            t.nodes[variable].shape = .Function(other, parameters)
+priv fn Types.holds(mut t: Types, variable: TypeId, one: TypeId) {
+    let .Function(result, parameters) = t.types[one].shape.clone() else { return }
+    match t.types[variable].shape.clone() {
+        .Unknown => t.types[variable].shape = .Function(t.add(.Unknown), parameters)
+        .Function(other, others) if !t.types[variable].is_counted && others.is_empty() =>
+            t.types[variable].shape = .Function(other, parameters)
         .Function(other, others) => {
-            if !t.nodes[variable].is_called { return }
+            if !t.types[variable].is_called { return }
             for i in 0..std.num.min(parameters.len(), others.len()) {
                 t.join(parameters[i], others[i])
             }
-            if !(t.nodes[t.root(result)].shape is .Unknown) || !(t.nodes[t.root(other)].shape is .Unknown) {
+            if !(t.shape(result) is .Unknown) || !(t.shape(other) is .Unknown) {
                 t.join(result, other)
             }
             return
         }
         .Plain | .Field => return
     }
-    t.nodes[variable].is_counted = true
-    let .Function(new, _) = t.nodes[variable].shape else { return }
-    if !(t.nodes[t.root(result)].shape is .Unknown) { t.join(new, result) }
+    t.types[variable].is_counted = true
+    let .Function(new, _) = t.types[variable].shape else { return }
+    if !(t.shape(result) is .Unknown) { t.join(new, result) }
 }
 
 /// Makes two types one, if nothing speaks against it.
-priv fn Types.join(mut t: Types, a: u64, b: u64) {
-    let queue: Vec<(u64, u64)> = [(a, b)]
+priv fn Types.join(mut t: Types, a: TypeId, b: TypeId) {
+    let queue: Vec<(TypeId, TypeId)> = [(a, b)]
     while queue.try_pop() is .Some((first, second)) {
         let (x, y) = (t.root(first), t.root(second))
         if x == y { continue }
         // Whatever is known of either has to be so for both.
-        let (from, to) = if t.nodes[x].shape is .Unknown { (x, y) } else { (y, x) }
-        match (t.nodes[from].shape.clone(), t.nodes[to].shape.clone()) {
-            (.Unknown, _) => t.nodes[from].same = to
-            (.Plain(one), .Plain(other)) => if one == other { t.nodes[from].same = to }
+        let (from, to) = if t.types[x].shape is .Unknown { (x, y) } else { (y, x) }
+        match (t.types[from].shape.clone(), t.types[to].shape.clone()) {
+            (.Unknown, _) => t.types[from].same = .Some(to)
+            (.Plain(one), .Plain(other)) => if one == other { t.types[from].same = .Some(to) }
             (.Field(one), .Field(other)) => {
                 let (first_kind, second_kind) = (t.kind(one), t.kind(other))
                 if first_kind != second_kind && !(first_kind is .Void) && !(second_kind is .Void) { continue }
-                t.nodes[from].same = to
+                t.types[from].same = .Some(to)
                 queue.push((one, other))
             }
             (.Function(one, ones), .Function(other, others)) => {
                 queue.push((one, other))
                 let shared = std.num.min(ones.len(), others.len())
                 // Many programs put a function that takes something where one goes that doesn't.
-                if t.nodes[from].is_counted && t.nodes[to].is_counted && ones.len() != others.len() {
+                if t.types[from].is_counted && t.types[to].is_counted && ones.len() != others.len() {
                     for i in 0..shared {
                         queue.push((ones[i], others[i]))
                     }
                     continue
                 }
-                t.nodes[from].same = to
-                t.nodes[to].is_counted = t.nodes[from].is_counted || t.nodes[to].is_counted
-                t.nodes[to].is_called = t.nodes[from].is_called || t.nodes[to].is_called
+                t.types[from].same = .Some(to)
+                t.types[to].is_counted = t.types[from].is_counted || t.types[to].is_counted
+                t.types[to].is_called = t.types[from].is_called || t.types[to].is_called
                 for i in 0..shared {
                     queue.push((ones[i], others[i]))
                 }
                 if ones.len() > shared {
-                    for node in ones[shared..] { others.push(node) }
-                    t.nodes[to].shape = .Function(other, others)
+                    for id in ones[shared..] { others.push(id) }
+                    t.types[to].shape = .Function(other, others)
                 }
             }
             _ => {}
@@ -471,21 +523,23 @@ priv fn operand_kind(slot: progs.Slot) -> progs.ValueKind {
     }
 }
 
-priv fn Types.expect(mut t: Types, node: Option<u64>, slot: progs.Slot) {
-    let .Some(n) = node else { return }
+priv fn Types.expect(mut t: Types, id: Option<TypeId>, slot: progs.Slot) {
+    let .Some(n) = id else { return }
     let kind = operand_kind(slot)
     if kind is .Field | .Function | .Void { t.expect_kind(n, kind) } else { t.pairs.push((n, t.for_kind(kind))) }
 }
 
 /// Learns that two values have the same type. `of_a` and `of_b` are what those of constants seem to be.
-priv fn Types.pair(mut t: Types, a: Option<u64>, b: Option<u64>, of_a: Option<u64> = .None, of_b: Option<u64> = .None) {
+priv fn Types.pair(
+    mut t: Types, a: Option<TypeId>, b: Option<TypeId>, of_a: Option<TypeId> = .None, of_b: Option<TypeId> = .None
+) {
     if a is .Some(x) && b is .Some(y) { t.pairs.push((x, y)) }
     if a is .Some(x) && b is .None && of_b is .Some(y) { t.guesses.push((x, y)) }
     if a is .None && b is .Some(x) && of_a is .Some(y) { t.guesses.push((x, y)) }
 }
 
 /// What a constant seems to be, by its definition or its bits.
-priv fn Types.looks_like(t: Types, f: Function, value: Value) -> Option<u64> {
+priv fn Types.looks_like(t: Types, f: Function, value: Value) -> Option<TypeId> {
     let .Global(at, width) = value else { return .None }
     let word = f.p.globals()[at]
     if width is .Three || width is .Any && f.l.is_constant_vector(f.p, at) { return .Some(t.for_kind(.Vector)) }
@@ -516,11 +570,11 @@ priv fn Types.step(mut t: Types, f: Function, step: Step) {
         }
         .Return(value) => if value is .Some(v) {
             t.returns[f.number] = true
-            let node = t.learn(f, v)
-            if f.is_whole_vector(v) && node is .Some(n) {
+            let id = t.learn(f, v)
+            if f.is_whole_vector(v) && id is .Some(n) {
                 t.vague.push((t.result(f.number), n))
             } else {
-                t.pair(.Some(t.result(f.number)), node, .None, t.looks_like(f, v))
+                t.pair(.Some(t.result(f.number)), id, .None, t.looks_like(f, v))
             }
         }
         .State(_, next) => {
@@ -537,7 +591,7 @@ priv fn Types.step(mut t: Types, f: Function, step: Step) {
 
 /// The type of one of the function's values, once all has been learnt from it. A constant's isn't known by itself:
 /// compilers use one word for several that have the same bits.
-priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<u64> {
+priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<TypeId> {
     match value {
         // Its element is declared as a number, which says nothing of what's in it.
         .Global(at, .One) if f.l.is_variable(f.p, at) && f.l.is_mixed(at) => .None
@@ -548,7 +602,7 @@ priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<u64> {
         }
         .Two(_, _, i) if f.l.first_field(f.p, value) is .Some(_) => {
             t.expect(t.learn(f, i), .Int)
-            t.first_node(f, value)
+            t.first_id(f, value)
         }
         .Two(code, a, b) => {
             let (first, second) = (t.learn(f, a), t.learn(f, b))
@@ -573,7 +627,7 @@ priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<u64> {
         }
         .Call(callee, arguments) => {
             let result = t.call(f, callee, arguments)
-            if result is .Some(node) { t.nodes[node].is_used = true }
+            if result is .Some(id) { t.types[id].is_used = true }
             result
         }
         .Draw(code, bounds) => {
@@ -587,11 +641,11 @@ priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<u64> {
             t.expect(t.learn(f, index), code.b())
             let kind = operand_kind(code.c())
             if f.l.is_mixed(at) && kind is .Float | .Int { return .None }
-            let .Some(first) = f.l.node_of_array(at) else { return .Some(t.for_kind(kind)) }
+            let .Some(first) = f.l.typed_word(at) else { return .Some(t.for_kind(kind)) }
             if kind is .Vector { return .Some(t.for_kind(kind)) }
             // Compilers load a word of any type as a number.
-            if !(kind is .Float | .Int) { t.expect(.Some(first), code.c()) }
-            .Some(first)
+            if !(kind is .Float | .Int) { t.expect(.Some(Types.global(first)), code.c()) }
+            .Some(Types.global(first))
         }
         .Address(there) => {
             let _ = t.learn(f, there)
@@ -608,9 +662,9 @@ priv fn Types.learn(mut t: Types, f: Function, value: Value) -> Option<u64> {
             .Some(t.for_kind(kind_of_truth(f.l.maker)))
         }
         .Set(to, given) => {
-            let node = t.learn(f, to)
-            t.pair(node, t.learn(f, given), .None, t.looks_like(f, given))
-            node
+            let id = t.learn(f, to)
+            t.pair(id, t.learn(f, given), .None, t.looks_like(f, given))
+            id
         }
     }
 }
@@ -623,9 +677,9 @@ priv fn kind_behind(code: progs.Opcode) -> progs.ValueKind {
     }
 }
 
-/// The type of an array's elements, unless those are vectors or of several types: that of its first word. Only FTEQW's
-/// instructions read one as something else than it was made for.
-fn Layout.node_of_array(l: Layout, at: u64) -> Option<u64> {
+/// The global whose type an array's elements have, which is its first, unless they're vectors or of several types. Only
+/// FTEQW's instructions read one as something else than it was made for.
+fn Layout.typed_word(l: Layout, at: u64) -> Option<u64> {
     let array = l.array_at(at)?
     if l.is_by_word(at) && array.stride == 1 { .Some(array.first) } else { .None }
 }
@@ -636,16 +690,13 @@ fn Layout.is_by_word(l: Layout, at: u64) -> bool {
 }
 
 /// The same if those are what a `struct` is made of. They're declared as numbers, whatever they are.
-fn Layout.is_mixed(l: Layout, at: u64) -> bool { l.is_by_word(at) && l.node_of_array(at) is .None }
+fn Layout.is_mixed(l: Layout, at: u64) -> bool { l.is_by_word(at) && l.typed_word(at) is .None }
 
 /// What `&&` and `||` give where they leave out a right side.
 priv fn kind_of_truth(maker: Maker) -> progs.ValueKind { if maker is .Fte { .Int } else { .Float } }
 
-/// The type of a variable of a function's own.
-fn Types.variable(t: Types, f: u64, i: VariableId) -> u64 { t.own[f] + i.index() }
-
 /// The type of a variable or a constant, if that's known by itself.
-priv fn Types.leaf(t: Types, f: Function, value: Value) -> Option<u64> {
+priv fn Types.leaf(t: Types, f: Function, value: Value) -> Option<TypeId> {
     match value {
         .Own(i, offset, width) => if (offset > 0 || width is .One)
             && (f.lifted.variables[i].width == 3 || t.kind(t.variable(f.number, i)) is .Vector)
@@ -658,12 +709,13 @@ priv fn Types.leaf(t: Types, f: Function, value: Value) -> Option<u64> {
             if f.l.is_variable(f.p, at) && f.l.is_mixed(at) {
                 return .Some(t.for_kind(if width is .Three || f.is_whole_vector(value) { .Vector } else { .Float }))
             }
-            if f.l.is_variable(f.p, at) && f.l.node_of_array(at) is .Some(first) {
-                return .Some(if width is .Three || f.is_whole_vector(value) { t.for_kind(.Vector) } else { first })
+            if f.l.is_variable(f.p, at) && f.l.typed_word(at) is .Some(first) {
+                let is_vector = width is .Three || f.is_whole_vector(value)
+                return .Some(if is_vector { t.for_kind(.Vector) } else { Types.global(first) })
             }
             let .Some(part) = f.l.globals[at].part else {
                 let has_type = f.l.globals[at].is_shared || f.l.unnamed_field(f.p, at) is .Some(_)
-                return if has_type { .Some(at) } else { .None }
+                return if has_type { .Some(Types.global(at)) } else { .None }
             }
             let def = f.p.global_defs()[part.def]
             if !f.l.is_variable(f.p, at) && !(def.kind is .Function | .Field) {
@@ -675,7 +727,8 @@ priv fn Types.leaf(t: Types, f: Function, value: Value) -> Option<u64> {
                 }
             }
             if def.kind is .Function | .Field && !f.l.globals[at].is_written && f.p.globals()[at] == 0 { return .None }
-            .Some(if part.offset > 0 || width is .One && def.kind is .Vector { t.for_kind(.Float) } else { def.at })
+            let is_part = part.offset > 0 || width is .One && def.kind is .Vector
+            .Some(if is_part { t.for_kind(.Float) } else { Types.global(def.at) })
         }
         .One | .Two | .Load | .Place | .Call | .Draw | .Element | .Address | .Behind | .Both | .Either
             | .Set => .None
@@ -693,15 +746,15 @@ priv fn Function.is_vector_field(f: Function, field: Value) -> bool {
 }
 
 /// The type of what's in a field.
-priv fn Types.place(mut t: Types, f: Function, entity: Value, field: Value) -> Option<u64> {
+priv fn Types.place(mut t: Types, f: Function, entity: Value, field: Value) -> Option<TypeId> {
     t.expect(t.learn(f, entity), .Entity)
     if field is .Global(at, _) && !f.l.globals[at].is_written {
         let place = f.p.globals()[at].to_u64()
         let part = f.l.field(place)?
-        return .Some(if part.offset > 0 { t.for_kind(.Float) } else { t.fields + place })
+        return .Some(if part.offset > 0 { t.for_kind(.Float) } else { t.field(place) })
     }
-    let node = t.learn(f, field)?
-    t.held_by(node)
+    let id = t.learn(f, field)?
+    t.held_by(id)
 }
 
 fn Function.is_whole_vector(f: Function, value: Value) -> bool {
@@ -714,18 +767,18 @@ fn Function.is_whole_vector(f: Function, value: Value) -> bool {
     }
 }
 
-priv fn Types.pass(mut t: Types, parameter: u64, argument: Option<u64>, is_vague: bool, seems: Option<u64>) {
+priv fn Types.pass(mut t: Types, parameter: TypeId, argument: Option<TypeId>, is_vague: bool, seems: Option<TypeId>) {
     // What takes anything says nothing of what it gets, and it would make all of that one type.
     if t.varies.contains(parameter) { return }
-    let .Some(node) = argument else {
+    let .Some(id) = argument else {
         // The first word of a constant looks like a number, whether two others belong to it or not.
         if seems is .Some(other) && !(t.kind(parameter) is .Vector) { t.guesses.push((parameter, other)) }
         return
     }
-    if is_vague { t.vague.push((parameter, node)) } else { t.pairs.push((parameter, node)) }
+    if is_vague { t.vague.push((parameter, id)) } else { t.pairs.push((parameter, id)) }
 }
 
-priv fn Types.call(mut t: Types, f: Function, callee: Value, arguments: [Value]) -> Option<u64> {
+priv fn Types.call(mut t: Types, f: Function, callee: Value, arguments: [Value]) -> Option<TypeId> {
     let types = [t.learn(f, argument) for argument in arguments]
     // A call copies a whole vector for its first part too.
     let is_vague = [f.is_whole_vector(argument) for argument in arguments]
@@ -739,10 +792,10 @@ priv fn Types.call(mut t: Types, f: Function, callee: Value, arguments: [Value])
         )
         return .Some(t.result(called))
     }
-    let node = t.learn(f, callee)?
-    let (result, parameters) = t.function(node, types.len())?
-    t.nodes[t.root(node)].is_counted = true
-    t.nodes[t.root(node)].is_called = true
+    let id = t.learn(f, callee)?
+    let (result, parameters) = t.function(id, types.len())?
+    t.types[t.root(id)].is_counted = true
+    t.types[t.root(id)].is_called = true
     for i in 0..types.len() {
         t.pass(parameters[i], types[i], is_vague[i], t.looks_like(f, arguments[i]))
     }
@@ -752,13 +805,13 @@ priv fn Types.call(mut t: Types, f: Function, callee: Value, arguments: [Value])
 /// The kind of a value, now that all is known.
 fn Types.kind_of(t: Types, f: Function, value: Value) -> progs.ValueKind {
     match value {
-        .Global(_, _) | .Own(_, _, _) => if t.leaf(f, value) is .Some(node) { t.kind(node) } else { .Void }
+        .Global(_, _) | .Own(_, _, _) => if t.leaf(f, value) is .Some(id) { t.kind(id) } else { .Void }
         .Element(code, at, _) => {
             let kind = operand_kind(code.c())
             if kind is .Vector { return kind }
             if f.l.is_mixed(at) { return .Float }
-            let .Some(first) = f.l.node_of_array(at) else { return kind }
-            let held = t.kind(first)
+            let .Some(first) = f.l.typed_word(at) else { return kind }
+            let held = t.kind(Types.global(first))
             if held is .Void { .Float } else { held }
         }
         .Two(_, _, _) if f.l.first_field(f.p, value) is .Some(_) => .Field
@@ -773,59 +826,59 @@ fn Types.kind_of(t: Types, f: Function, value: Value) -> progs.ValueKind {
             let kind = t.kind_in(f, field)
             if width is .One && kind is .Vector { .Float } else { kind }
         }
-        .Call(_, _) => if t.node_of(f, value) is .Some(node) { t.kind(node) } else { .Void }
+        .Call(_, _) => if t.id_of(f, value) is .Some(id) { t.kind(id) } else { .Void }
         .Both(_, _) | .Either(_, _) => kind_of_truth(f.l.maker)
         .Set(to, _) => t.kind_of(f, to)
     }
 }
 
 /// The type of a value that has one of its own.
-fn Types.node_of(t: Types, f: Function, value: Value) -> Option<u64> {
+fn Types.id_of(t: Types, f: Function, value: Value) -> Option<TypeId> {
     match value {
         .Global(_, _) | .Own(_, _, _) => t.leaf(f, value)
         .Load(_, _, field) | .Place(_, field, _) =>
-            if f.is_vector_field(field) { .None } else { t.node_in(f, field) }
-        .Set(to, _) => t.node_of(f, to)
-        .Element(code, at, _) => if code.c() is .Vector { .None } else { f.l.node_of_array(at) }
+            if f.is_vector_field(field) { .None } else { t.id_in(f, field) }
+        .Set(to, _) => t.id_of(f, to)
+        .Element(code, at, _) => if code.c() is .Vector { .None } else { .Some(Types.global(f.l.typed_word(at)?)) }
         .Call(callee, _) => {
             if callee is .Global(at, _) && f.l.known_callee(f.p, at) is .Some(called) { return .Some(t.result(called)) }
-            if t.nodes[t.root(t.node_of(f, callee)?)].shape is .Function(result, _) {
+            if t.shape(t.id_of(f, callee)?) is .Function(result, _) {
                 .Some(result)
             } else {
                 .None
             }
         }
-        .Two(_, _, _) => t.first_node(f, value)
+        .Two(_, _, _) => t.first_id(f, value)
         .One | .Draw | .Address | .Behind | .Both | .Either => .None
     }
 }
 
 /// The type of the first of several fields in a row, if the value is one of those.
-priv fn Types.first_node(t: Types, f: Function, value: Value) -> Option<u64> {
+priv fn Types.first_id(t: Types, f: Function, value: Value) -> Option<TypeId> {
     t.leaf(f, .Global(f.l.first_field(f.p, value)?, .One))
 }
 
 /// The type of what's in a field, now that all is known.
-priv fn Types.node_in(t: Types, f: Function, field: Value) -> Option<u64> {
+priv fn Types.id_in(t: Types, f: Function, field: Value) -> Option<TypeId> {
     if field is .Global(at, _) && !f.l.globals[at].is_written {
         let place = f.p.globals()[at].to_u64()
         let part = f.l.field(place)?
-        return .Some(if part.offset > 0 { t.for_kind(.Float) } else { t.fields + place })
+        return .Some(if part.offset > 0 { t.for_kind(.Float) } else { t.field(place) })
     }
-    let node = (t.first_node(f, field) ?? t.leaf(f, field)?)
-    if t.nodes[t.root(node)].shape is .Field(held) { .Some(held) } else { .None }
+    let id = (t.first_id(f, field) ?? t.leaf(f, field)?)
+    if t.shape(id) is .Field(held) { .Some(held) } else { .None }
 }
 
 priv fn Types.kind_in(t: Types, f: Function, field: Value) -> progs.ValueKind {
-    if t.node_in(f, field) is .Some(node) { t.kind(node) } else { .Void }
+    if t.id_in(f, field) is .Some(id) { t.kind(id) } else { .Void }
 }
 
 /// How deep types can go in each other: a function can take one of its own type.
 priv const DEEPEST: u64 = 3
 
 /// The type as QuakeC has it. What nothing is known of is a number.
-fn Types.written(t: Types, node: u64, depth: u64 = 0) -> quakec.Type {
-    match t.nodes[t.root(node)].shape {
+fn Types.written(t: Types, id: TypeId, depth: u64 = 0) -> quakec.Type {
+    match t.shape(id) {
         .Unknown => .Float
         .Plain(kind) => match kind {
             .Vector => .Vector
@@ -842,7 +895,7 @@ fn Types.written(t: Types, node: u64, depth: u64 = 0) -> quakec.Type {
             let is_deep = t.needs_name(result)
             let gives: quakec.Type = if is_deep {
                 .Named(t.alias(result).0)
-            } else if t.nodes[t.root(result)].shape is .Unknown && !t.nodes[t.root(result)].is_used {
+            } else if t.shape(result) is .Unknown && !t.types[t.root(result)].is_used {
                 .Void
             } else if depth == DEEPEST || t.endless.contains(t.root(result)) {
                 .Float
@@ -861,13 +914,13 @@ fn Types.written(t: Types, node: u64, depth: u64 = 0) -> quakec.Type {
 }
 
 /// Whether a function that gives this needs a name for its type.
-fn Types.needs_name(t: Types, result: u64) -> bool {
-    t.nodes[t.root(result)].shape is .Field(_) | .Function(_, _) && !t.endless.contains(t.root(result))
+fn Types.needs_name(t: Types, result: TypeId) -> bool {
+    t.shape(result) is .Field(_) | .Function(_, _) && !t.endless.contains(t.root(result))
 }
 
 /// The name and the type of what a function gives when that's a field or a function. QuakeC can't write that by itself:
 /// `.float() f` is a field.
-fn Types.alias(t: Types, node: u64) -> (str, quakec.Type) {
-    let ty = t.written(node, DEEPEST - 1)
+fn Types.alias(t: Types, id: TypeId) -> (str, quakec.Type) {
+    let ty = t.written(id, DEEPEST - 1)
     ("type_${sanitised(ty.name().replace(".", " field "))}", ty)
 }

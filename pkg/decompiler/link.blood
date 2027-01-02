@@ -59,7 +59,7 @@ struct Links {
     stretches: Vec<Span> = []
     made: std.arena.Arena<MadeId, Made> = std.arena.Arena.new()
     /// One for each of its statements.
-    links: Vec<Link> = []
+    statements: Vec<Link> = []
     /// The globals that aren't its own and are read before it writes them.
     exposed: Vec<u64> = []
     skips: Skips = Skips {}
@@ -70,7 +70,7 @@ struct Links {
 }
 
 /// The link of the statement at `at`.
-fn Links.of(links: Links, at: u64) -> view Link { links.links[at - links.code.first] }
+fn Links.of(links: Links, at: u64) -> view Link { links.statements[at - links.code.first] }
 
 /// What a statement reads, by operand. The parameters of a call aren't in it.
 priv fn sources(s: progs.Statement) -> [Option<Site>; 3] {
@@ -139,10 +139,13 @@ fn Links.new(p: progs.Program, l: Layout, f: u64, move skips: Skips) -> (Own, Li
     own.find_joined(p, f, code)
     let uses = Uses.new(p, l, own, code)
     own.find_partly_written(uses)
-    let links = [Link { reach } for reach in skips.reach(code)]
-    let linker = Linker {
-        p, own, uses, links: Links { function: f, code, stretches: stretches_of(p, code, skips), links, skips }
+    let reach = skips.reach(code)
+    let statements = Vec.filled(reach.len(), Link {})
+    for i in 0..statements.len() {
+        statements[i].reach = reach[i]
     }
+    let linked = Links { function: f, code, stretches: stretches_of(p, code, skips), statements, skips }
+    let linker = Linker { p, own, uses, links: linked }
     let outs = [linker.link_stretch(i) for i in 0..linker.links.stretches.len()]
     linker.follow(outs)
     let Linker { links, .. } = linker
@@ -226,7 +229,7 @@ priv fn Linker.link(mut c: Linker, at: u64) {
     let made = c.links.made.alloc(Made {
         by: .Some(at), at: site.at, width: site.width, is_returned: s.op is .Call | .CallH
     })
-    c.links.links[at - c.links.code.first].result = .Some(made)
+    c.links.statements[at - c.links.code.first].result = .Some(made)
     for word in site.at..site.at + site.width {
         c.here.insert(word, made)
     }
@@ -241,16 +244,14 @@ priv fn Linker.link_operand(mut c: Linker, at: u64, k: u64, read: Site) {
     if site.is_open && c.in_parts(site.at) {
         c.open.push(Open { at, k, site: Site { at: site.at, width: 3 } })
     } else if c.direct(site) is .Some(made) {
-        c.links.made.update_at(made) { mut value =>
-            value.reads += 1
-            value.is_single = value.is_single || !site.is_open && site.width == 1
-        }
+        c.links.made[made].reads += 1
+        if !site.is_open && site.width == 1 { c.links.made[made].is_single = true }
         c.links.check_reach(made, at)
     } else {
         c.open.push(Open { at, k, site })
     }
     // For one that's open, that's any value there: it's still to be joined with others.
-    c.links.links[at - c.links.code.first].sources[k] = there
+    c.links.statements[at - c.links.code.first].sources[k] = there
 }
 
 /// id's compiler takes both sides of `f() - g()` from where the second call left its result.
@@ -259,17 +260,15 @@ priv fn Linker.take_two_results(mut c: Linker, at: u64) {
     let sources = c.links.of(at).sources
     let .Some(made) = sources[0] else { return }
     if sources[1] != .Some(made) || c.links.made[made].reads != 2 || c.links.made[earlier].reads != 0 { return }
-    c.links.made.update_at(made) { mut value => value.reads = 1 }
-    c.links.made.update_at(earlier) { mut value => value.reads = 1 }
-    c.links.links[at - c.links.code.first].sources[0] = .Some(earlier)
+    c.links.made[made].reads = 1
+    c.links.made[earlier].reads = 1
+    c.links.statements[at - c.links.code.first].sources[0] = .Some(earlier)
 }
 
 /// Notes what a call with so many arguments takes. Nothing can read that after it.
 priv fn Linker.pass_arguments(mut c: Linker, count: u64) {
     for i in 0..count {
-        if c.here.lookup(progs.parm(i)) is .Some(made) {
-            c.links.made.update_at(made) { mut value => value.is_passed = true }
-        }
+        if c.here.lookup(progs.parm(i)) is .Some(made) { c.links.made[made].is_passed = true }
     }
     for word in progs.PARMS..progs.RESERVED {
         let _ = c.here.remove(word)
@@ -431,10 +430,9 @@ priv fn Linker.close(mut c: Linker, mut paths: Paths, open: Open) {
         c.links.join(all[0], made)
     }
     let is_vector = !site.is_open && width == 3 || (all.any { made => c.links.made[made].at != site.at })
-    c.links.made.update_at(c.links.variable(all[0])) { mut value =>
-        if is_vector { value.is_vector = true } else if !site.is_open { value.is_single = true }
-    }
-    c.links.links[at - c.links.code.first].sources[k] = .Some(all[0])
+    let root = c.links.variable(all[0])
+    if is_vector { c.links.made[root].is_vector = true } else if !site.is_open { c.links.made[root].is_single = true }
+    c.links.statements[at - c.links.code.first].sources[k] = .Some(all[0])
 }
 
 /// Adds all that can be in a word before the statement at `at`, and says whether each path to it puts something there.
@@ -535,13 +533,10 @@ fn Links.passes_one_word(links: Links, at: u64) -> bool {
 
 priv fn Links.join(mut links: Links, a: MadeId, b: MadeId) {
     let (first, second) = (links.variable(a), links.variable(b))
-    let other = links.made[second]
-    links.made.update_at(first) { mut value =>
-        value.is_vector = value.is_vector || other.is_vector
-        value.is_single = value.is_single || other.is_single
-        value.is_kept = true
-    }
-    if first != second { links.made.update_at(second) { mut value => value.with = .Some(first) } }
+    links.made[first].is_vector = links.made[first].is_vector || links.made[second].is_vector
+    links.made[first].is_single = links.made[first].is_single || links.made[second].is_single
+    links.made[first].is_kept = true
+    if first != second { links.made[second].with = .Some(first) }
 }
 
 /// How a function uses words that no name says the type of.
