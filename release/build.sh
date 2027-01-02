@@ -5,7 +5,8 @@
 #     sh release/build.sh [game] [cli] [web]
 #
 # `game` takes what docs/building.md lists, and `web` takes wasm-ld and zip. Then `sh release/check.sh` tries what
-# came out. `LTO=off` builds the game and the programs in less than half the time. They're slower then, so it's only
+# came out. SHA256SUMS lists all that's in dist/, so it builds nothing while archives of another version are there.
+# `LTO=off` builds the game and the programs in less than half the time. They're slower then, so it's only
 # for tests.
 #
 # On Windows it runs in Git's bash, and makes no page.
@@ -32,6 +33,21 @@ fi
 # halve what a picture takes.
 case $system in *-x86_64) lto=thin ;; *) lto=full ;; esac
 export LTO="${LTO:-$lto}"
+
+[ $# -gt 0 ] || set -- cli game web
+for part in "$@"; do
+    case $part in
+    game | cli | web) ;;
+    *) echo "build.sh: there's no $part, only game, cli and web" >&2 && exit 1 ;;
+    esac
+done
+for old in "$dist"/bqtools-*; do
+    [ -e "$old" ] || continue
+    case ${old##*/} in
+    bqtools-game-"$version"-* | bqtools-cli-"$version"-* | bqtools-web-"$version".zip) ;;
+    *) echo "build.sh: dist/ has ${old##*/}, which isn't of $version. Move it away first" >&2 && exit 1 ;;
+    esac
+done
 # Not everybody has Perl's.
 command -v shasum > /dev/null || shasum() { shift 2 && sha256sum "$@"; }
 
@@ -86,14 +102,11 @@ build_web() {
     (cd "$work" && zip -q -r -X "$dist/$name.zip" "$name")
 }
 
-# The programs for the command line come first, as they make horde for the other two.
-[ $# -gt 0 ] || set -- cli game web
 (cd "$root" && blood pkg fetch > "$work/log") || { cat "$work/log" >&2; exit 1; }
+# The programs for the command line come first, as they make horde for the other two.
+case " $* " in *" cli "*) build_cli ;; esac
 for part in "$@"; do
-    case $part in
-    game | cli | web) "build_$part" ;;
-    *) echo "build.sh: there's no $part, only game, cli and web" >&2 && exit 1 ;;
-    esac
+    if [ "$part" != cli ]; then "build_$part"; fi
 done
 
 cd "$dist"
