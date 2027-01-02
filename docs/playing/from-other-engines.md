@@ -27,6 +27,7 @@ These are deliberate. There are more in [play](../../pkg/play/README.md#differen
 - **`crosshair` has two marks**, and with a number less than 0 any letter of the game's font, as in Ironwail. FTEQW has many more marks. These grow with the window.
 - **`lookstrafe` counts only with `+mlook`**, which needs a key only with `freelook 0`. In FTEQW, `lookstrafe 1` alone means that the mouse never turns you.
 - **`sensitivity` is 3**, as in Quake. FTEQW has 10.
+- **`cl_sidespeed` is 400**, as in FTEQW, and QuakeSpasm and Ironwail have 350. With Shift they go to the side at 700 and ahead at 400, so who does both goes at 60 degrees from ahead, and here at 45. You're no slower here: no server lets anybody go faster than 320.
 - **There's no `m_filter` and no `m_accel`.** The first makes the view lag behind the mouse, and the second makes turns harder to learn.
 - **`cl_maxfps` goes by the display.** FTEQW stops at 250 pictures a second. There's no `vid_vsync`, as the system decides when a picture shows.
 - **Water muffles the sounds**, as in Ironwail. FTEQW does something like it only with OpenAL.

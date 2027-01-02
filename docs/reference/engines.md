@@ -16,7 +16,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
 | Settings | 1375 | 301 | 293 | 1426 | 223 |
-| Commands | 580 | 176 | 170 | 274 | 193 |
+| Commands | 580 | 176 | 170 | 274 | 196 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
 
@@ -708,7 +708,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
 | PAK | Yes | Yes | Yes | Yes | Yes |  |
-| PK3 / ZIP / KPF | Yes | Yes | Partial | Partial | Yes | bqtools loads pk3 (not loose `.zip`) by itself; QSS also pk4, apk. Ironwail reads only the re-release `QuakeEX.kpf`, no PK3; DarkPlaces PK3 and DPK, not `.zip` or `.kpf` |
+| PK3 / ZIP / KPF | Yes | Yes | Partial | Partial | Yes | bqtools loads pk3 by itself, and [levels from a loose `.zip`](../playing/start.md#levels-that-you-download); QSS also pk4, apk. Ironwail reads only the re-release `QuakeEX.kpf`, no PK3; DarkPlaces PK3 and DPK, not `.zip` or `.kpf` |
 | PK4 / APK archives | Yes | Partial | No | No | No | QSS: by extension when loaded as a package; wildcard loads pak/pk3 only. DarkPlaces loads `.obb`, not `.pk4` or `.apk` |
 | VPK | Partial | No | No | No | No | FTEQW hl2 plugin |
 | Archives inside archives | Yes | No | No | No | No |  |

@@ -60,6 +60,9 @@ There's no setting for these:
 - The weapon always shows if you want it. In Quake it's gone if `fov` is over 90.
 - Quad damage glows blue and the pentagram red. In Quake both have the same light.
 - Each pixel chooses how fine its texture is. In Quake a whole face does.
+- Between two values of a sound we draw a line, and Quake repeats the nearer one. So its sounds are rougher.
+- Who runs ahead and to the side at once goes at 45 degrees. In Quake it depends: with Shift it's 60, as `cl_sidespeed` is 350 there and Shift doubles it, and with "Always Run" in its menu 41. The speed is the same everywhere, as the server allows 320.
+- At the end of a level, the time has thousandths.
 - A player who gets caught in a corner that's only a unit deep comes free.
 
 [Everything that differs on purpose](../differences.md) goes through all parts of bqtools, also compared with FTEQW and others.

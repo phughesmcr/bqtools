@@ -238,4 +238,5 @@ assert.equal(whole(await paintOf(true)), whole(await paintOf(false)), "a job mak
 assert.deepEqual(game.sort(["Quake/id1/pak0.pak", "Quake/quake.exe", "new.bsp"]), ["id1/pak0.pak", "", "id1/maps/new.bsp"]);
 assert.equal(game.base(new Uint8Array(level)), "id1");
 assert.deepEqual(game.sort(["new.bsp", "new.wad"], "valve"), ["valve/maps/new.bsp", "valve/new.wad"]);
+assert.deepEqual(game.sort(["new.zip"]), ["id1/new.zip"]);
 console.log("bqweb.wasm plays");

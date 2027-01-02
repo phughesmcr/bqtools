@@ -26,10 +26,11 @@ What the keys and the mouse do, and what the menu has. [Gamepads](gamepads.md) h
 | `?` | List the keys |
 | `` ` `` or Shift and Escape | Open [the console](../reference/console.md) |
 | Escape | Open the menu. A game with a program of its own can use the key for something else, and then [it takes a second](#the-menu) |
-| `Q` | Quit, after a question |
 | Alt and Enter | Fill the screen, or go back to the window |
 
 [Hexen II](other-games.md#hexen-ii) and [gamepads](gamepads.md) have tables of their own.
+
+The number pad's keys are the same to the window as the others with their signs, so they can't do something of their own. In [a browser](browser.md) they can, as `KP_INS` and so on.
 
 Keys go by their place, and the table names them as on a US keyboard. On a French one, `W` `S` `A` `D` are the keys with `Z` `S` `Q` `D`. In the console and in the chat, each key types what it says.
 
@@ -53,7 +54,7 @@ The mouse belongs to the game while you play, and is free in the menu and the co
 
 The arrows, Enter and Escape work in it, and so do the mouse and a gamepad. Left and Right change a setting.
 
-- **Single player** has a new game, your saves, and **Levels** with every level of the game by its name. Type a part of a name to find one.
+- **Single player** has a new game, your saves, and **Levels** with every level of the game by its name. Type a part of a name to find one. While you play, **Restart level** takes you to its start. **Recordings** [records and plays](saves.md#recordings).
 - **Multiplayer** joins a game, opens one of your own, and has your name and colours. **Another player** adds somebody [at this screen](hosting.md#several-at-one-screen).
 - **Mods** lists the mods and mission packs beside your `id1`, and [Horde](start.md#if-you-have-no-quake), and changes to one.
 - **Options** has a page each for the keys, the mouse and gamepad, the picture, the view, the status bar, sound and the game. The foot of a page names the setting for [the console](../reference/console.md). What you change is kept, until you choose "Reset to defaults".

@@ -21,6 +21,7 @@ An agent, a script or a test plays with [bqagent](../reference/bqagent.md), by l
 ./bqplay -hipnotic                            # a mission pack
 ./bqplay -game quoth +skill 2 +map start      # a mod, with console commands
 ./bqplay mine/new.bsp                         # a level from anywhere
+./bqplay mine/new.zip                         # the same, still in its ZIP
 ```
 
 With the download, [`bqplay` is in another folder](../install.md#start-the-game-with-a-command). [The command line](../reference/command-line.md) takes more than this. Escape opens the menu, and `?` lists [the keys](controls.md#keys).
@@ -56,6 +57,12 @@ A level and code of your own [need no game at all](../modding/live.md#the-code).
 ## Mods and mission packs
 
 A mod is a folder beside `id1`. Unpack it there, and choose it in the menu under **Mods**, start with `-game NAME`, or type `game NAME` in the console. If its text says that it needs another mod, name both. The last counts most.
+
+## Levels that you download
+
+A level can stay in the ZIP that it came in. Put the file into `id1`, or into the folder of the mod that it's for, and it's in the menu under **Levels**. Or start with it, as above: that plays `start` if the ZIP has such a level, or the one called like the ZIP, or else the first. The game also takes the level's sky, music and sounds from there, but nothing that would replace a file of the game or the mod.
+
+A ZIP with a `progs.dat`, a `.pak` or a `.pk3` in it is a whole mod. Unpack that into a folder of its own.
 
 ## Go on
 

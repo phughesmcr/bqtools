@@ -6,7 +6,7 @@ Which console commands each of the five engines knows.
 
 This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. The others were read from their sources and not from running them, and [a test](../../apps/bqplay/pages_tests.blood) holds the column of bqtools against the program. [Settings](engines-settings.md) are on a page of their own, and [the console](console.md) says how to use those of bqtools. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
-FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 193. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
+FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 196. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
 
 ## Commands of two or more engines
 
@@ -57,6 +57,8 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 193. A
 | `cvarlist` | Yes | Yes | Yes | Yes | Yes | List the settings |
 | `cycle` | - | Yes | Yes | - | Yes | Change a setting to the next of several values |
 | `defer` | Yes | - | - | Yes | Yes | Run a command after some seconds |
+| `deletedemo` | - | - | - | - | Yes | Delete a recording of yours |
+| `deletesave` | - | - | - | - | Yes | Delete a saved game |
 | `demo_jump` | Yes | - | - | - | Yes | Go to a time in a recording |
 | `demo_setspeed` | Yes | - | - | - | Yes | How fast a recording plays |
 | `demos` | Yes | Yes | Yes | Yes | Yes | List the recordings |
@@ -129,6 +131,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 193. A
 | `menu_multiplayer` | - | - | Yes | Yes | Yes | Open that page of the menu |
 | `menu_options` | Yes | - | Yes | Yes | Yes | Open that page of the menu |
 | `menu_quit` | Yes | - | Yes | Yes | Yes | Open that page of the menu |
+| `menu_recordings` | - | - | - | - | Yes | Open that page of the menu |
 | `menu_restart` | Yes | Yes | - | Yes | - | restart menu system (reloads menu.dat) |
 | `menu_save` | Yes | - | Yes | Yes | Yes | Open that page of the menu |
 | `menu_setup` | Yes | - | Yes | Yes | Yes | Open that page of the menu |

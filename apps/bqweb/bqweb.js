@@ -400,7 +400,7 @@ const folderOf = place => place.split("/")[0];
 const isBase = place => ["id1", "data1", "baseq2", "valve"].includes(folderOf(place));
 
 /// Whether this is only a level, or something for one.
-const isExtra = place => /^\w+\/(maps\/.+|[^/]+\.wad)$/.test(place);
+const isExtra = place => /^\w+\/(maps\/.+|[^/]+\.(wad|zip))$/.test(place);
 
 /// Whether these files have a game itself among them, and not only a level or a mod for it. Levels of Quake II and Half-Life
 /// need nothing else for looking around in them.
@@ -512,10 +512,11 @@ class Page {
         const base = level && sorter.base(new Uint8Array(await level.arrayBuffer()));
         const places = sorter.sort(files.map(([path]) => path), base);
         const found = files.map(([, file], i) => [places[i], file]).filter(([place]) => place !== "");
-        if (found.length === 0) return this.openDoor("There's no game in that. It takes the folder that has id1 in it, a mod, a .pak or a .bsp.");
+        if (found.length === 0) return this.openDoor("There's no game in that. It takes the folder that has id1 in it, a mod, a .pak, a .bsp or a .zip with levels.");
         const mods = [...new Set(found.map(([place]) => place).filter(place => !isBase(place)).map(folderOf))].sort();
-        const levels = found.map(([place]) => place.match(/^\w+\/maps\/(.+)\.bsp$/)?.[1]).filter(name => name);
-        // Whoever brings a single level wants to be in it.
+        // A level goes by its name, and a ZIP by its path, as the game chooses a level in it.
+        const levels = found.map(([place]) => /^\w+\/[^/]+\.zip$/.test(place) ? `/quake/${place}` : place.match(/^\w+\/maps\/(.+)\.bsp$/)?.[1]).filter(name => name);
+        // Whoever brings a single one wants to be in it.
         const first = mods.length === 0 && levels.length === 1 && found.every(([place]) => isExtra(place)) ? levels[0] : "";
         const start = mod => this.play(found.filter(([place]) => isBase(place) || folderOf(place) === mod), mod === undefined ? [] : [mod], first);
         if (mods.length === 0 || mods.length === 1 && !haveBase(found)) return start(mods[0]);

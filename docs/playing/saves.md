@@ -6,7 +6,7 @@ How to save a game, what the game saves by itself, and how to record a game and 
 
 ## Saved games
 
-F6 saves as `quick` and F9 loads that. The menu has twelve more places, and `save NAME` and `load NAME` in the console take any name. A save has everyone who plays at your machine. You can't save while somebody plays from another one, or while every player at your machine is dead.
+F6 saves as `quick` and F9 loads that. The menu has twelve more places, and asks before it saves over something. Backspace or Delete there deletes a save, after a question. In the console, `save NAME` and `load NAME` take any name, and `deletesave NAME` deletes one. A save has everyone who plays at your machine. In a large level the game goes on while the save is written, which takes a few pictures, and the save is from when you asked for it. You can't save while somebody plays from another one, or while every player at your machine is dead.
 
 The game also saves by itself, as `auto-LEVEL`, about every half a minute. It waits until you stand still and haven't fought for three seconds. After a death, fire takes you to the newest save of the level, or to its start if there's none.
 
@@ -20,7 +20,9 @@ Saves from other engines work too, [within limits](../../pkg/qcserver/README.md#
 
 ## Recordings
 
-`record NAME` records what you see from now on, over as many levels as you play, and `stop` ends it. `record NAME LEVEL` starts that level first. QuakeSpasm and FTEQW can play the file too.
+`record NAME` records what you see from now on, over as many levels as you play, and `stop` ends it. `record NAME LEVEL` starts that level first. QuakeSpasm and FTEQW can play the file too. It's written while you play, so what you've done so far is there even if the game or the machine stops.
+
+The menu has them under **Single player** and **Recordings**: start one, end it, play one, or delete one of yours with Backspace or Delete. `deletedemo NAME` does that in the console.
 
 `playdemo NAME` plays one of yours, or one that comes with the game, such as `demo1`. `demos` lists them. QuakeWorld's `.qwd` and `.mvd` files work as well, and so does what FTEQW records. Unpack a `.gz` first. While one plays:
 

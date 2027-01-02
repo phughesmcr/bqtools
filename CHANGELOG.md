@@ -8,6 +8,15 @@ Not released yet.
 
 **The game and its server.**
 
+- **Levels from a ZIP.** Put the ZIP of a level [into `id1`](docs/playing/start.md#levels-that-you-download), and it's in the menu under Levels. `bqplay new.zip` starts it from anywhere, and you can drop one on the page in a browser.
+- **Recordings in the menu**, under Single player: start one, play it, delete it. A recording goes to its file while you play, so nothing is lost if the game ends badly.
+- **Saves.** The menu asks before it saves over another game, and Backspace deletes one. In a large level, F6 no longer stops the game for a moment.
+- **Restart level** is in the menu. It takes you to the level's start, and `restart` in the console does too. Until now you were back at the last save, as after a death.
+- **`Q` does nothing now.** It opened the question whether to quit, right beside `W`.
+- **The picture page explains itself**: each line says what it does.
+- **The time of a level** has thousandths at its end, for those who race. It was also 1/72 of a second short.
+- **Between levels the view sways** a little, as in Quake.
+- **Insert** can have something to do, as every other key that the window tells about.
 - **A log.** With `-condebug`, what the console says is also in [a file](docs/problems.md#a-log), `qconsole.log`. It begins with the version, the system and what draws the level, and has the error that ended the game.
 - **The graphics card on Windows.** It draws the level if you set `vid_renderer gl`, with OpenGL ES 3. While the card gets ready, or if it can't, the processor draws. It worked with an RTX 4090 and with the graphics inside a Ryzen 9900X, which were slower than that processor's cores, so the processor stays the default.
 - **Commands on Windows.** `bqserver` reads what's typed while it runs, and `bqagent --with-others` goes on with the game while it waits for a line.

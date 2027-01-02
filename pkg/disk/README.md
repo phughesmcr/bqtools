@@ -30,7 +30,7 @@ disk.stays_inside(name)                                // whether a name from an
 - The first folder wins, also with `find_first` if its file comes later in the list.
 - In a folder, loose files come first. Then come the archives without a number, such as `textures.pk3` or `mymod.pak`, and then `pak1.pak` before `pak0.pak`. Among each of these two, a `.pk3` comes before a PAK. That's FTEQW's order, so an archive that somebody adds beats the game's own. Ironwail only opens `pak0.pak`, `pak1.pak` and so on.
 - Of two archives without a number the later name wins, so `b.pak` beats `a.pak`. FTEQW takes the one that was written last, and goes by the names only if both are as old. For it, numbers also end at the first gap: a `pak3.pak` without a `pak2.pak` counts as one without a number.
-- A `.zip` in a game's folder isn't part of the game, as in FTEQW. Only a path that names it leads into it.
+- A `.zip` in a game's folder isn't part of the game, as in FTEQW, but its levels are there: `new.bsp`, `maps/new.bsp` and `new/maps/new.bsp` in it are all `maps/new.bsp`, and the sky, sounds, music, models and textures beside `maps` come along. Everything else counts before them. A ZIP with a program or an archive in it is a whole mod, and brings nothing. A `SearchPath` can have such a ZIP as one of its folders.
 - Capitals don't matter, not on Linux either: Steam has `Id1/PAK0.PAK`, and mods ask for `progs/Ogre.mdl`.
 - One damaged file doesn't keep the others from being read.
 - `maps\e1m1.bsp` in an archive is `maps/e1m1.bsp`, as in FTEQW.

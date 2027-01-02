@@ -13,7 +13,7 @@ provide { std.sys.Host, std.tasks.PoolTasks } {
     stage.see(view, events, scene.Kick {}, scene.Arrival { now, takes: qcserver.FRAME })
 
     // As often as the screen likes, at any time between two frames.
-    let options = scene.ViewOptions { angles, is_still: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
+    let options = scene.ViewOptions { angles, is_over: false, shows_weapon: true, fov: 90.0, pixel_aspect: 1.0 }
     stage.draw(options, [], now, mut picture)
 }
 ```
