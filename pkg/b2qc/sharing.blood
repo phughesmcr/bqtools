@@ -1,0 +1,493 @@
+/// The code that tells the players of what's shared, in the server's program, and the code that takes it in, in theirs.
+///
+/// A thing with a `SendEntity` isn't sent the ordinary way any more, so what's shared of it goes with an entity of its
+/// own, which nobody sees: a teller, one for each thing and audience, made when there's something to tell. An engine
+/// that runs no programs for players never calls `EndFrame`, and has none of them.
+namespace b2qc
+
+/// What `write_program` puts around the game's functions.
+struct Sharing {
+    before: str = ""
+    after: str = ""
+    /// What of the engine's it uses.
+    uses: Set<str> = Set.new()
+}
+
+// What the engine calls by these names.
+priv const SERVER_NAMES: [str; 4] = ["EndFrame", "SendEntity", "SendFlags", "pvsflags"]
+priv const PLAYERS_NAMES: [str; 5] =
+    ["CSQC_Ent_Update", "CSQC_Ent_Remove", "CSQC_UpdateView", "player_localentnum", "intermission"]
+
+/// How many fields one audience can be told of: the engine notes what has changed in 24 bits of a `float`, and keeps
+/// one for itself.
+priv const MOST_SHARED: u64 = 23
+
+/// What gets through at once to a player with a slow line.
+priv const LIGHT: u64 = 200
+
+/// One audience of one kind of thing.
+priv struct Group {
+    /// The constant that a message starts with.
+    kind: str
+    /// Its function in the server's program.
+    send: str
+    /// The field that has the teller, or the global if it's the world's.
+    teller: str
+    fields: Vec<Member>
+    of_world: bool
+}
+
+/// Where the value of a field is: on `%e`, or in a global.
+priv fn Group.on(g: Group) -> str { if g.of_world { "" } else { "%e." } }
+
+/// Writes the code, once everything else has its name.
+fn Game.add_sharing(mut game: Game, mut problems: Vec<Diagnostic>) {
+    let members = if game.types.side == .Server { game.globals } else { game.shared }
+    let groups = [
+        Group {
+            kind: "@OF_OWNER", send: "@send_to_owner", teller: "@to_owner"
+            fields: told(game.fields, .Owner), of_world: false
+        }
+        Group {
+            kind: "@OF_EVERYONE", send: "@send_to_everyone", teller: "@to_everyone"
+            fields: told(game.fields, .Everyone), of_world: false
+        }
+        Group {
+            kind: "@OF_WORLD", send: "@send_world", teller: "@world_teller"
+            fields: told(members, .Everyone), of_world: true
+        }
+    ]
+    if game.types.other is .None {
+        // Nothing reads it, and the server goes on as it would without.
+        for g in groups {
+            if g.fields.get_view(0) is .Some(Member { at: .Some((unit, at)), .. }) {
+                problems.push(game.at(unit, at, .Unread))
+                return
+            }
+        }
+        return
+    }
+    if game.types.side == .Server {
+        for g in groups { game.check_group(g, mut problems) }
+    }
+    let used = [g.clone() for g in groups if !g.fields.is_empty()]
+    if game.types.side == .Server && used.is_empty() { return }
+    let (before, after) = if game.types.side == .Server { game.telling(used) } else { game.hearing(used) }
+    // Our engine runs no program without them.
+    if game.types.side == .Players {
+        for name in ["self", "other", "world", "time"] { let _ = game.sharing.uses.insert(name.clone()) }
+    }
+    let helpers: Map<str, str> = Map.new()
+    game.sharing.before = game.named(before, mut helpers)
+    game.sharing.after = game.named(after, mut helpers)
+    for global in mut game.engine_globals {
+        if global.name == "player" && helpers.get_cloned("player") is .Some(name) { global.qc = name }
+    }
+    let nextent = game.operations.get_cloned("qc.Stage.nextent")
+    if helpers.get_cloned("next_thing") is .Some(name) && nextent is .Some(known) {
+        game.operations.insert("qc.Stage.nextent", Operation { builtin: name, ..known })
+    }
+}
+
+/// Refuses more than the engine has room for, and warns of what takes long to get there.
+priv fn Game.check_group(game: Game, g: Group, mut problems: Vec<Diagnostic>) {
+    // What kind of thing it is, the sum of the layout, which thing, and which fields.
+    let bytes = 5 + (g.fields.len() + 7) / 8
+    for i in 0..g.fields.len() {
+        let .Some((unit, at)) = g.fields[i].at else { continue }
+        if i == MOST_SHARED {
+            let name = g.fields[i].name
+            let what = "more than $MOST_SHARED fields shared with one audience, as `$name` is: put some in a struct"
+            problems.push(game.at(unit, at, .Unsupported { what }))
+            return
+        }
+        let before = bytes
+        bytes += game.types.weight(g.fields[i].ty)
+        if before <= LIGHT && bytes > LIGHT {
+            let all = bytes
+            for later in g.fields[i + 1..] { all += game.types.weight(later.ty) }
+            let to = if g.fields[i].to == .Some(.Owner) { "the owner of an entity" } else { "everyone" }
+            problems.push(game.at(unit, at, .Heavy { to, bytes: all }))
+        }
+    }
+}
+
+/// A number that two programs have in common only if they share the same fields in the same way.
+priv fn Game.layout(game: Game, groups: [Group]) -> u64 {
+    // It has to fit what `WriteShort` takes, and this is the largest prime that does.
+    let sum: u64 = 7
+    for g in groups {
+        for m in g.fields {
+            for b in std.bytes.of_str("${g.kind} ${game.types.layout_of(m.name, m.ty)};") {
+                sum = (sum * 257 + b.to_u64()) % 32749
+            }
+        }
+    }
+    sum
+}
+
+/// Gives each `@name` in the text a name that nothing else in the program has, and each `%name`, which is a variable
+/// of one function, one that nothing outside has. Notes what of the engine's it uses too.
+priv fn Game.named(mut game: Game, text: str, mut helpers: Map<str, str>) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let mark = text.byte(at)
+        let start = if mark == '@' || mark == '%' { at + 1 } else { at }
+        let end = start
+        while end < text.len() && is_word(text.byte(end)) { end += 1 }
+        if end == start {
+            out.push(text[at..at + 1])
+            at += 1
+            continue
+        }
+        let word = text[start..end].clone()
+        at = end
+        match mark {
+            '@' => {
+                if !helpers.contains(word) { helpers.insert(word.clone(), game.fix(word)) }
+                out.push(helpers.get_cloned(word) ?? word)
+            }
+            '%' => {
+                // The name is free again outside of the function.
+                let taken = game.taken.clone()
+                out.push(reserve(mut taken, word))
+            }
+            _ => {
+                if game.builtins.contains(word) || game.system.contains(word) {
+                    let _ = game.sharing.uses.insert(word.clone())
+                }
+                out.push(word)
+            }
+        }
+    }
+    out
+}
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// The constants that both programs have.
+priv fn Game.agreed(game: Game, groups: [Group]) -> str {
+    let out = """
+        // Another number in the other program means that it isn't from the same build.
+        float @LAYOUT = ${game.layout(groups)};
+        """
+    for i in 0..groups.len() { out.push("\nfloat ${groups[i].kind} = ${i + 1};") }
+    out.push("\n")
+    out
+}
+
+/// A declaration, as QuakeC writes it.
+priv fn declaration(ty: quakec.Type, name: str) -> str {
+    let bytes = quakec.File { name: "", definitions: [define(ty.clone(), name, .None)], places: [] }.to_source()
+    std.text.from_utf8(bytes) ?? ""
+}
+
+/// The bits of a message's first bytes that say which fields are in it, for the bytes from 0 on.
+priv fn masks(fields: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    loop (from: u64 = 0) {
+        if from >= fields { break out }
+        let count = std.num.min(fields - from, 8)
+        out.push((((1 << count) - 1) << from, 1 << from))
+        continue(from + 8)
+    }
+}
+
+/// The server's side: each thing's fields are held against what its teller last told. Those copies are on the teller,
+/// so that a player has as few fields more as can be. The world has none of them set, and an entity without a teller
+/// points at that.
+priv fn Game.telling(game: Game, groups: [Group]) -> (str, str) {
+    let before = "\n// What a teller has told the players' machines, and the tellers.\n"
+    let fns = ""
+    let comparing = ["", ""]
+    let uses_vectors = false
+    for g in groups {
+        let sends = ""
+        let teller = if g.of_world { g.teller.clone() } else { "%e.${g.teller}" }
+        let of = if g.of_world { "world" } else { "%e" }
+        let part: u64 = if g.of_world { 1 } else { 0 }
+        for i in 0..g.fields.len() {
+            let m = g.fields[i]
+            let ty = game.types.declared(m.ty)
+            let sent = "@${m.qc}_sent"
+            before.push(declaration(.Field(ty), sent))
+            let (now, then): (Vec<(str, Ty)>, Vec<(str, Ty)>) = ([], [])
+            game.types.leaves("${g.on()}${m.qc}", m.ty, mut now)
+            game.types.leaves(sent, m.ty, mut then)
+            let differs = std.text.join(["${now[n].0} != $teller.${then[n].0}" for n in 0..now.len()], "\n\t\t|| ")
+            comparing[part].push("""
+                	if ($differs)
+                	{
+                		if (!$teller)
+                			$teller = @spawn_teller($of, ${g.kind}, ${g.send});
+                		$teller.$sent = ${g.on()}${m.qc};
+                		$teller.SendFlags = $teller.SendFlags | ${1 << i};
+                	}
+
+                """)
+            sends.push("\tif (%changes & ${1 << i})\n\t{\n")
+            for (path, leaf) in then {
+                uses_vectors = uses_vectors || leaf == .Vector
+                sends.push("\t\t${game.types.writing("self.$path", leaf)};\n")
+            }
+            sends.push("\t}\n")
+        }
+        let bits = std.text.join([
+            "\tWriteByte(@MSG_ENTITY, ${if low == 1 { "%changes & $mask" } else { "(%changes & $mask) / $low" }});\n"
+            for (mask, low) in masks(g.fields.len())
+        ], "")
+        let only = if g.kind == "@OF_OWNER" { "\tif (%to != self.owner)\n\t\treturn 0;\n" } else { "" }
+        fns.push("""
+
+            float(entity %to, float %changes) ${g.send} =
+            {
+            $only	WriteByte(@MSG_ENTITY, ${g.kind});
+            	WriteShort(@MSG_ENTITY, @LAYOUT);
+            	WriteEntity(@MSG_ENTITY, self.owner);
+            $bits$sends	return 1;
+            };
+
+            """)
+    }
+    before.push("""
+        .entity @to_owner, @to_everyone;
+        // Which kind of teller an entity is, if it's one.
+        .float @tells;
+        entity @world_teller;
+        .float(entity %to, float %changes) SendEntity;
+        .float SendFlags, pvsflags;
+
+        void(float %to, float %f) @WriteFloat = #280;
+        float(entity %e) @wasfreed = #353;
+
+        float @MSG_ENTITY = 5;
+        // Whoever can't see a teller is told all the same.
+        float @PVSF_IGNOREPVS = 3;
+
+        """)
+    before.push(game.agreed(groups))
+    let after = ""
+    if uses_vectors {
+        after.push("""
+
+            void(vector %v) @write_vector =
+            {
+            	@WriteFloat(@MSG_ENTITY, %v_x);
+            	@WriteFloat(@MSG_ENTITY, %v_y);
+            	@WriteFloat(@MSG_ENTITY, %v_z);
+            };
+
+            """)
+    }
+    after.push(fns)
+    after.push("""
+
+        entity(entity %e, float %kind, float(entity %to, float %changes) %send) @spawn_teller =
+        {
+        	local entity %teller;
+        	%teller = spawn();
+        	%teller.owner = %e;
+        	%teller.@tells = %kind;
+        	%teller.SendEntity = %send;
+        	%teller.pvsflags = @PVSF_IGNOREPVS;
+        	return %teller;
+        };
+
+        void(entity %e) @share =
+        {
+        ${comparing[0]}};
+
+        // Only an engine that can run a program for players calls this.
+        void() EndFrame =
+        {
+        	local entity %e, %next;
+        ${comparing[1]}	%e = nextent(world);
+        	while (%e)
+        	{
+        		%next = nextent(%e);
+        		if (!%e.@tells)
+        			@share(%e);
+        		// Its thing is gone, or another has the same number by now.
+        		else if (%e.owner && (@wasfreed(%e.owner) || (%e.owner.@to_owner != %e && %e.owner.@to_everyone != %e)))
+        			remove(%e);
+        		%e = %next;
+        	}
+        };
+
+        """)
+    (before, after)
+}
+
+/// The players' side. A thing of the server's has one of this program's for as long as the level lasts, by its number,
+/// so that a field can have an entity that nothing has told of yet.
+priv fn Game.hearing(game: Game, groups: [Group]) -> (str, str) {
+    let before = """
+
+        float player_localentnum;
+        float intermission;
+        entity @player;
+        // Which of the server's things this is, and what tells of it.
+        .float @thing_number;
+        .entity @to_owner, @to_everyone;
+        // For a teller, what it tells of, and for whom.
+        .entity @thing;
+        .float @kind;
+
+        entity(entity %after, .float %field, float %value) @findfloat = #98;
+        void() @clearscene = #300;
+        void(float %mask) @addentities = #301;
+        float(float %property, ...) @setproperty = #303;
+        void() @renderscene = #304;
+        float() @readbyte = #360;
+        float() @readshort = #362;
+        string() @readstring = #366;
+        float() @readfloat = #367;
+        float() @readentitynum = #368;
+
+        float @MASK_ENGINE = 1;
+        float @MASK_VIEWMODEL = 2;
+        float @VF_DRAWENGINESBAR = 20;
+        float @VF_DRAWCROSSHAIR = 21;
+
+        """
+    before.push(game.agreed(groups))
+    before.push("""
+
+        entity(float %number) @thing_of =
+        {
+        	local entity %e;
+        	if (!%number)
+        		return world;
+        	%e = @findfloat(world, @thing_number, %number);
+        	if (!%e)
+        	{
+        		%e = spawn();
+        		%e.@thing_number = %number;
+        	}
+        	return %e;
+        };
+
+        // The next thing that the server has told of.
+        entity(entity %e) @next_thing =
+        {
+        	%e = nextent(%e);
+        	while (%e && !%e.@to_owner && !%e.@to_everyone)
+        		%e = nextent(%e);
+        	return %e;
+        };
+
+        """)
+    let after = ""
+    if groups.any({ g => g.fields.any({ m => game.types.has_vector(m.ty) }) }) {
+        after.push("""
+
+            vector() @read_vector =
+            {
+            	local vector %v;
+            	%v_x = @readfloat();
+            	%v_y = @readfloat();
+            	%v_z = @readfloat();
+            	return %v;
+            };
+
+            """)
+    }
+    let (updates, removals) = ("", "")
+    for g in groups {
+        updates.push("\tif (self.@kind == ${g.kind})\n\t{\n")
+        if !g.of_world { updates.push("\t\t%e.${g.teller} = self;\n") }
+        for (_, low) in masks(g.fields.len()) {
+            let read = if low == 1 { "@readbyte()" } else { "%changes + @readbyte() * $low" }
+            updates.push("\t\t%changes = $read;\n")
+        }
+        if !g.of_world {
+            // Another may tell of the same number by now.
+            removals.push("\tif (self.@kind == ${g.kind} && %e.${g.teller} == self)\n\t{\n")
+            removals.push("\t\t%e.${g.teller} = world;\n")
+        }
+        for i in 0..g.fields.len() {
+            let leaves: Vec<(str, Ty)> = []
+            game.types.leaves("${g.on()}${g.fields[i].qc}", g.fields[i].ty, mut leaves)
+            updates.push("\t\tif (%changes & ${1 << i})\n\t\t{\n")
+            for (path, leaf) in leaves {
+                updates.push("\t\t\t$path = ${game.types.reading(leaf)};\n")
+                if !g.of_world { removals.push("\t\t$path = ${nothing(leaf)};\n") }
+            }
+            updates.push("\t\t}\n")
+        }
+        updates.push("\t}\n")
+        if !g.of_world { removals.push("\t}\n") }
+    }
+    let draw = if game.function_ids.get_cloned(DRAW) is .Some(i) {
+        "\tif (!intermission)\n\t\t${game.functions[i].qc}([%width, %height, 0]);\n"
+    } else {
+        ""
+    }
+    after.push("""
+
+        void(float %is_new) CSQC_Ent_Update =
+        {
+        	local entity %e;
+        	local float %changes;
+        	self.@kind = @readbyte();
+        	if (@readshort() != @LAYOUT)
+        		error("csprogs.dat and the server's progs.dat aren't from the same build");
+        	%e = @thing_of(@readentitynum());
+        	self.@thing = %e;
+        $updates};
+
+        void() CSQC_Ent_Remove =
+        {
+        	local entity %e;
+        	%e = self.@thing;
+        $removals	remove(self);
+        };
+
+        void(float %width, float %height, float %is_clear) CSQC_UpdateView =
+        {
+        	@clearscene();
+        	@setproperty(@VF_DRAWENGINESBAR, 1);
+        	@setproperty(@VF_DRAWCROSSHAIR, 1);
+        	@addentities(@MASK_ENGINE | @MASK_VIEWMODEL);
+        	@renderscene();
+        	@player = @thing_of(player_localentnum);
+        $draw};
+
+        """)
+    (before, after)
+}
+
+priv fn TypeTable.has_vector(types: TypeTable, ty: Ty) -> bool {
+    ty == .Vector || ty is .Struct(i) && types.structs[i].members.any({ m => types.has_vector(m.ty) })
+}
+
+/// What writes the value at `path` into a message.
+priv fn TypeTable.writing(types: TypeTable, path: str, ty: Ty) -> str {
+    match ty {
+        .Vector => "@write_vector($path)"
+        .Text => "WriteString(@MSG_ENTITY, $path)"
+        .Entity => "WriteEntity(@MSG_ENTITY, $path)"
+        _ => if types.weight(ty) == 1 { "WriteByte(@MSG_ENTITY, $path)" } else { "@WriteFloat(@MSG_ENTITY, $path)" }
+    }
+}
+
+/// What reads it again.
+priv fn TypeTable.reading(types: TypeTable, ty: Ty) -> str {
+    match ty {
+        .Vector => "@read_vector()"
+        .Text => "@readstring()"
+        .Entity => "@thing_of(@readentitynum())"
+        _ => if types.weight(ty) == 1 { "@readbyte()" } else { "@readfloat()" }
+    }
+}
+
+/// What a value is before anything tells of it.
+priv fn nothing(ty: Ty) -> str {
+    match ty {
+        .Vector => "'0 0 0'"
+        .Text => "\"\""
+        .Entity => "world"
+        _ => "0"
+    }
+}

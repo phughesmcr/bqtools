@@ -26,12 +26,14 @@ pub enum Ty {
     World
     /// A `qc.Engine`, such as the world has. QuakeC has the builtins everywhere too.
     Engine
+    /// What a player's machine has of the world. It holds nothing either.
+    Shared
     /// What `return`, `break` and `continue` produce. It fits anywhere.
     Never
 }
 
 /// Whether there's anything to keep in a variable.
-fn Ty.has_value(t: Ty) -> bool { !(t is .Unit | .World | .Engine | .Never) }
+fn Ty.has_value(t: Ty) -> bool { !(t is .Unit | .World | .Engine | .Shared | .Never) }
 
 /// How many of a call's arguments one takes in QuakeC, where each has the size of a vector.
 fn TypeTable.places(types: TypeTable, t: Ty) -> u64 {
@@ -100,6 +102,7 @@ fn Shape.passed(s: Shape) -> [Ty] {
 
 /// The types that have names of their own.
 pub struct TypeTable {
+    priv side: Side = .Server
     pub enums: Vec<Enumeration> = []
     priv enum_ids: Map<str, u64> = Map.new()
     priv structs: Vec<Structure> = []
@@ -109,9 +112,11 @@ pub struct TypeTable {
     /// For each shape, the field of the world that stands for `.None`. It's never set, so it's zero.
     priv nulls: Vec<str> = []
     priv world: Option<World> = .None
+    /// The same for the game's other program, if it has two.
+    priv other: Option<World> = .None
 }
 
-/// The struct that's the game's world.
+/// The struct that's the game's world, or what it has on a player's machine.
 pub struct World {
     pub name: str
     priv at: Place
@@ -119,6 +124,8 @@ pub struct World {
     priv engine: str
     /// The struct that it has for each entity, if it has any.
     priv edict: Option<str>
+    /// On a player's machine, the field that has the world's shared fields, and that field's type.
+    priv shared: Option<(str, str)>
 }
 
 /// What the game calls its world. One without a world has nothing to call by this.
@@ -126,13 +133,22 @@ priv fn TypeTable.world_name(types: TypeTable) -> str {
     if types.world is .Some(world) { world.name.clone() } else { "World" }
 }
 
-/// Whether it's the name of the game's world, or of what that has for each entity.
+/// Whether it's the name of the game's world, or of what that has for each entity, in either of its programs.
 fn TypeTable.is_games_own(types: TypeTable, name: str) -> bool {
-    types.world is .Some(world) && (name == world.name || world.edict is .Some(edict) && name == edict)
+    types.world is .Some(world) && world.is_own(name) || types.other is .Some(other) && other.is_own(name)
+}
+
+priv fn World.is_own(world: World, name: str) -> bool {
+    name == world.name || world.edict is .Some(edict) && name == edict || world.shared is .Some((_, ty)) && name == ty
 }
 
 /// Whether the world's field with that name is its engine.
 fn TypeTable.is_engine(types: TypeTable, name: str) -> bool { types.world is .Some(world) && name == world.engine }
+
+/// Whether the field with that name has the world's shared fields.
+fn TypeTable.is_shared(types: TypeTable, name: str) -> bool {
+    types.world is .Some(World { shared: .Some((field, _)), .. }) && name == field
+}
 
 fn TypeTable.add_enum(mut types: TypeTable, move e: Enumeration) {
     types.enum_ids.insert(e.name.clone(), types.enums.len())
@@ -151,6 +167,14 @@ fn TypeTable.find_shape(types: TypeTable, shape: Shape) -> Option<u64> { types.s
 /// Notes the type of an array, if it's new.
 fn TypeTable.add_array(mut types: TypeTable, array: ArrayType) {
     if !types.arrays.contains(array) { types.arrays.push(array) }
+}
+
+/// What a game calls the engine.
+fn TypeTable.engine_name(types: TypeTable) -> str {
+    match types.side {
+        .Server => "qc.Engine"
+        .Players => "qc.Client"
+    }
 }
 
 /// How the type is written in Blood.
@@ -180,7 +204,8 @@ pub fn TypeTable.name_of(types: TypeTable, t: Ty) -> str {
         .Struct(i) => types.structs[i].name.clone()
         .Array(i) => "[${types.name_of(types.arrays[i].of)}; ${types.arrays[i].len}]"
         .World => types.world_name()
-        .Engine => "qc.Engine"
+        .Engine => types.engine_name()
+        .Shared => if types.world is .Some(World { shared: .Some((_, ty)), .. }) { ty.clone() } else { "World.Shared" }
         .Never => "!"
     }
 }
@@ -188,7 +213,7 @@ pub fn TypeTable.name_of(types: TypeTable, t: Ty) -> str {
 /// The QuakeC type that holds it. QuakeC has no `bool`, `u32`, `i32` or `enum`: each is a `float`.
 pub fn TypeTable.declared(types: TypeTable, t: Ty) -> quakec.Type {
     match t {
-        .Unit | .World | .Engine | .Never => .Void
+        .Unit | .World | .Engine | .Shared | .Never => .Void
         .Float | .Uint | .Int | .Bool | .Enum(_) => .Float
         .Text => .Str
         .Vector => .Vector
@@ -208,7 +233,7 @@ pub fn TypeTable.declared(types: TypeTable, t: Ty) -> quakec.Type {
 /// whatever else, but for structs and arrays.
 priv fn shape_of(params: [Ty], result: Ty) -> Option<Shape> {
     if params.len() < 2 || params[0] != .World || params[1] != .Entity { return .None }
-    if result is .World | .Engine | .Func(_) | .Struct(_) | .Array(_) { return .None }
+    if result is .World | .Engine | .Shared | .Func(_) | .Struct(_) | .Array(_) { return .None }
     let after: Vec<Ty> = []
     for i in 1..params.len() {
         if !params[i].has_value() || params[i] is .Struct(_) | .Array(_) { return .None }
@@ -239,9 +264,12 @@ priv fn resolve_type(
             "str" => .Text
             "qc.Vec3" => .Vector
             "qc.Entity" => .Entity
-            "qc.Engine" => .Engine
             _ => {
-                if types.world is .Some(world) && name == world.name { return .World }
+                if name == types.engine_name() { return .Engine }
+                if types.world is .Some(world) {
+                    if name == world.name { return .World }
+                    if world.shared is .Some((_, shared)) && name == shared { return .Shared }
+                }
                 if types.struct_ids.get_cloned(name) is .Some(i) { return .Struct(i) }
                 let .Some(i) = types.enum_ids.get_cloned(name) else {
                     fail .Unsupported { what: "the type `$name`" }

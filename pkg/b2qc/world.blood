@@ -6,46 +6,58 @@ namespace b2qc
 /// The field of the world that holds the entities.
 priv const ENTS: str = "ents"
 
-/// Finds the world, and through it the struct of an entity. A game without entities needs neither.
-fn Game.find_world(mut game: Game, mut problems: Vec<Diagnostic>) {
+/// Finds the world, and through it the struct of an entity, and the same on a player's machine. A game without entities
+/// needs none of them.
+fn Game.find_worlds(mut game: Game, mut problems: Vec<Diagnostic>) {
     for unit in 1..game.units.len() {
         for item in 0..game.tree(unit).items.len() {
             let .Struct { fields, .. } = game.tree(unit).items[item].kind else { continue }
-            let engine: Option<str> = .None
+            let engine: Option<(Side, str)> = .None
             let edict: Option<str> = .None
+            let shared: Option<(str, str)> = .None
             for field in fields {
                 match game.tree(unit).types[field.ty.index()].kind {
-                    .Path { name: "qc.Engine", .. } => engine = .Some(field.name.clone())
+                    .Path { name: "qc.Engine", .. } => engine = .Some((.Server, field.name.clone()))
+                    .Path { name: "qc.Client", .. } => engine = .Some((.Players, field.name.clone()))
                     .Path { name: "std.arena.Arena", args } if args.len() == 2 && field.name == ENTS =>
                         if game.tree(unit).types[args[1].index()].kind is .Path { name: of, .. } {
                             edict = .Some(of.clone())
                         }
+                    .Path { name, .. } if name.ends_with(".Shared") =>
+                        shared = .Some((field.name.clone(), name.clone()))
                     _ => {}
                 }
             }
-            let .Some(engine) = engine else { continue }
-            if game.types.world is .Some(_) {
-                problems.push(game.at_item(
-                    Place { unit, item },
-                    .Unsupported { what: "a second world: only one struct can have a `qc.Engine`" },
-                ))
-                continue
+            let .Some((side, engine)) = engine else { continue }
+            let at = Place { unit, item }
+            let name = game.tree(unit).items[item].name.clone()
+            if !game.types.add_world(side, World { name, at, engine, edict, shared }) {
+                let what: str = match side {
+                    .Server => "a second world: only one struct can have a `qc.Engine`"
+                    .Players => "a second struct with a `qc.Client`"
+                }
+                problems.push(game.at_item(at, .Unsupported { what }))
             }
-            game.types.world = .Some(
-                World { name: game.tree(unit).items[item].name.clone(), at: Place { unit, item }, engine, edict }
-            )
         }
     }
 }
 
-/// Notes the globals that the world's fields are, all but its entities and `engine`.
-fn Game.add_globals(mut game: Game, at: Place, engine: str) fails { Diagnostic } {
-    let .Struct { fields } = game.item(at).kind else { return }
+/// The globals that the fields of `world` are, all but its entities and its engine, or only those that are shared.
+fn Game.globals_of(game: Game, world: World, only_shared: bool) -> Vec<Member> fails { Diagnostic } {
+    let at = world.at
+    let .Struct { fields } = game.item(at).kind else { return [] }
     let globals: Vec<Member> = []
     for field in fields {
-        if field.name == engine || field.name == ENTS { continue }
+        if field.name == world.engine || field.name == ENTS { continue }
+        if world.shared is .Some((shared, _)) && field.name == shared { continue }
+        let to = game.audience(at.unit, field)?
+        if to == .Some(.Owner) {
+            let what = "an owner of the world: share it with `.Everyone`"
+            fail game.at(at.unit, field.span.lo, .Unsupported { what })
+        }
+        if only_shared && to is .None { continue }
         if (game.engine_globals.any { g => g.name == field.name }) {
-            let there = "${engine}.${field.name}"
+            let there = "${world.engine}.${field.name}"
             fail game.at(
                 at.unit,
                 field.span.lo,
@@ -62,7 +74,7 @@ fn Game.add_globals(mut game: Game, at: Place, engine: str) fails { Diagnostic }
         if field.default is .Some(value) && !game.is_zero(at.unit, value, global.ty) { global.first = .Some(value) }
         globals.push(move global)
     }
-    game.globals = globals
+    globals
 }
 
 /// Notes the fields that an entity has. One with the name of one of the engine's is that one.
@@ -72,6 +84,7 @@ fn Game.add_fields(mut game: Game, at: Place) fails { Diagnostic } {
     for field in written {
         // The engine knows this for itself, and a program has no way to ask.
         if field.name == "is_free" { continue }
+        if game.types.side == .Players && game.audience(at.unit, field)? is .None { continue }
         let member = game.member(at.unit, field)?
         if member.ty is .Array(_) {
             fail game.at(at.unit, field.span.lo, .Unsupported { what: "an array on an entity" })
@@ -172,7 +185,11 @@ priv fn Game.member(game: Game, unit: u64, field: blood_syntax.SurfaceField) -> 
         problem => fail game.at(unit, field.span.lo, problem)
     }
     if !ty.has_value() { fail game.at(unit, field.span.lo, .Unsupported { what: "a field of this type" }) }
-    Member { name: field.name.clone(), ty }
+    let to = game.audience(unit, field)?
+    if to is .Some(_) && ty is .Func(_) | .Array(_) {
+        fail game.at(unit, field.span.lo, .Unsupported { what: "sharing a function or an array" })
+    }
+    Member { name: field.name.clone(), ty, to, at: .Some((unit, field.span.lo)) }
 }
 
 /// Whether `Name { .. }`, which the file with the number `unit` writes with these fields, is all zeros.

@@ -1,0 +1,148 @@
+/// Games that share fields, of which `b2qc` writes two programs.
+namespace b2qc
+
+/// What both machines have, on the first two lines.
+priv const SHARES: str =
+    "struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict>, @qc.Shared(to: .Everyone) wave: f32, budget: f32 } struct Stage { engine: qc.Client, ents: std.arena.Arena<qc.Entity, Edict.Shared>, world: World.Shared }\nstruct Edict { health: f32, @qc.Shared(to: .Owner) shells: u32, @qc.Shared(to: .Everyone) is_lit: bool }\n"
+
+/// Both programs of a game with those structs.
+priv fn both(text: str) -> (str, str) fails { Refused, std.Malformed } {
+    let made = transpile([Source { path: "game.blood", text: "$SHARES$text" }])?
+    (std.text.from_utf8(made.server)?, std.text.from_utf8(made.players ?? [])?)
+}
+
+/// Everything that's wrong with the files or looks it, as `line:column: message`.
+priv fn remarks(text: str) -> Vec<str> {
+    let found = try { transpile([Source { path: "game.blood", text: text.clone() }])?.warnings } catch {
+        Refused { diagnostics } => diagnostics
+    }
+    [
+        if d.location is .Some(at) { "${at.line}:${at.column}: ${d.problem.message()}" } else { d.problem.message() }
+        for d in found
+    ]
+}
+
+/// A struct of entities with this many shared numbers, which nothing but the players' program reads.
+priv fn sharing(count: u64, ty: str, to: str) -> str {
+    let fields = std.text.join(["@qc.Shared(to: .$to) n$i: $ty" for i in 0..count], "\n")
+    """
+        struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> }
+        struct Stage { engine: qc.Client, ents: std.arena.Arena<qc.Entity, Edict.Shared> }
+        struct Edict {
+        $fields
+        }
+        """
+}
+
+test "a game with a stage is two programs, each with the functions for its side and those that both call" {
+    let (server, players) = both("""
+        fn worldspawn(mut w: World, me: qc.Entity) {}
+        fn is_low(shells: u32) -> bool { shells < 5 }
+        fn put_client_in_server(mut w: World, me: qc.Entity) { if is_low(w.ents[me].shells) { w.ents[me].shells = 9 } }
+        fn draw_hud(mut stage: Stage, page: qc.Vec3) {
+            if is_low(stage.ents[stage.engine.player].shells) { stage.engine.drawfill(page, page, page) }
+        }
+        """)?
+    assert server.contains("is_low") && players.contains("is_low")
+    assert server.contains("PutClientInServer =") && !players.contains("PutClientInServer")
+    assert players.contains("draw_hud =") && !server.contains("draw_hud")
+    assert players.contains("drawfill(page, page, page, 1, 0);")
+    // Only what's shared is there at all.
+    assert !players.contains("health") && !players.contains("budget") && players.contains(".float shells;")
+    for program in [server, players] { let _ = quakec.parse("game.qc", std.bytes.of_str(program))? }
+}
+
+test "without a stage a game is the one program that it always was" {
+    let made = transpile([Source {
+        path: "game.blood"
+        text: "struct World { engine: qc.Engine, ents: std.arena.Arena<qc.Entity, Edict> } struct Edict { health: f32 }"
+    }])?
+    assert made.players is .None && made.warnings.is_empty()
+    assert !std.text.from_utf8(made.server)?.contains("SendEntity")
+}
+
+/// The line with the number that both programs have to have.
+priv fn layout_line(program: [u8]) -> str fails { std.Malformed } {
+    let lines = std.text.from_utf8(program.to_vec())?.lines()
+    (lines.find { line => line.starts_with("float LAYOUT = ") }) ?? ""
+}
+
+test "both programs have the same number for the layout, and another if the game shares anything else" {
+    let sums: Set<str> = Set.new()
+    for (from, to) in [("", ""), ("shells: u32", "nails: u32"), ("shells: u32", "shells: f32"), (".Owner", ".Everyone")] {
+        let text = if from.is_empty() { SHARES.clone() } else { SHARES.replace(from, to) }
+        let made = transpile([Source { path: "game.blood", text }])?
+        let (here, there) = (layout_line(made.server)?, layout_line(made.players ?? [])?)
+        assert here.contains("LAYOUT") && here == there && sums.insert(here)
+    }
+}
+
+test "the names that the engine looks for are left to it, and the game keeps its own" {
+    let (server, players) = both("""
+        fn end_frame(mut w: World) {}
+        fn share(mut w: World) { end_frame(mut w) }
+        fn spawn_teller(mut w: World) { share(mut w) }
+        fn start_frame(mut w: World) { spawn_teller(mut w) }
+        fn thing_of(mut stage: Stage) {}
+        fn draw_hud(mut stage: Stage, page: qc.Vec3) { thing_of(mut stage) }
+        """)?
+    assert server.contains("void() share =") && server.contains("void(entity e) share_2 =")
+    assert server.contains("void() EndFrame =") && players.contains("void() thing_of =")
+    for program in [server, players] { let _ = quakec.parse("game.qc", std.bytes.of_str(program))? }
+}
+
+test "what reads something that the other side doesn't have is told where" {
+    let share_it = "a player's machine has it if it's marked `@qc.Shared(to: .Owner)` or `(to: .Everyone)`"
+    let only_reads = "is the server's: a player's machine only reads it"
+    for (text, want) in [
+        ("fn f(mut stage: Stage, e: qc.Entity) -> f32 { stage.ents[e].health }", "3:47: `health` isn't shared: $share_it"),
+        ("fn f(mut stage: Stage) -> f32 { stage.world.budget }", "3:33: `budget` isn't shared: $share_it"),
+        ("fn f(mut stage: Stage, e: qc.Entity) { stage.ents[e].shells = 1 }", "3:40: `shells` $only_reads"),
+        ("fn f(mut stage: Stage) { stage.world.wave = 1.0 }", "3:26: `wave` $only_reads"),
+        ("fn f(mut w: World) {}\nfn g(mut stage: Stage) { f(mut stage) }",
+            "4:26: `f` runs on the server, as it takes the world: a player's machine has only what's shared"),
+        ("fn f(mut stage: Stage) {}\nfn g(mut w: World) { f(mut w) }",
+            "4:22: `f` runs on a player's machine, and not on the server"),
+        ("fn f(mut stage: Stage) { stage.engine.sound(qc.WORLD, \"x\") }", "3:26: unknown engine operation `sound`"),
+        ("fn draw_hud(mut stage: Stage) {}",
+            "3:1: there's no QuakeC for this `draw_hud`: it's called with what a player's machine has and the size of the page, as a `qc.Vec3`"),
+    ] {
+        assert remarks("$SHARES$text") == [want.clone()]
+    }
+}
+
+test "what can't be shared is refused at the field" {
+    let write_this = "there's no QuakeC for this: write `@qc.Shared(to: .Owner)` or `(to: .Everyone)`"
+    for (from, to, want) in [
+        ("shells: u32", "think: Option<fn(mut World, qc.Entity)>",
+            "2:29: there's no QuakeC for sharing a function or an array"),
+        ("shells: u32", "shells: [u32; 4]", "2:29: there's no QuakeC for sharing a function or an array"),
+        ("(to: .Everyone) wave", "(to: .Owner) wave",
+            "1:76: there's no QuakeC for an owner of the world: share it with `.Everyone`"),
+        ("(to: .Owner)", "", "2:29: $write_this"),
+        ("(to: .Owner)", "(to: .All)", "2:29: $write_this"),
+    ] {
+        assert remarks(SHARES.replace(from, to)) == [want.clone()]
+    }
+}
+
+test "the engine has room for so many fields, and a slow line for so many bytes" {
+    assert remarks(sharing(23, "bool", "Owner")).is_empty() && remarks(sharing(23, "f32", "Everyone")).is_empty()
+    let too_many = "more than 23 fields shared with one audience, as `n23` is: put some in a struct"
+    assert remarks(sharing(24, "bool", "Owner")) == ["27:1: there's no QuakeC for $too_many"]
+    assert remarks(sharing(18, "qc.Vec3", "Owner")) == [
+        "20:1: what's shared with the owner of an entity comes to 224 bytes, besides the text in it: above 200, it gets to players late"
+    ]
+}
+
+test "a field that's shared with nobody to read it is worth a word" {
+    let (world, rest) = (SHARES.split(" struct Stage")[0].clone(), SHARES.split("\n")[1].clone())
+    assert remarks("$world\n$rest") == ["2:29: this is shared, but no struct has a `qc.Client`, so nothing reads it"]
+}
+
+test "fields past the eighth have a byte of their own that says whether they're there" {
+    let made = transpile([Source { path: "game.blood", text: sharing(10, "f32", "Owner") }])?
+    let (server, players) = (std.text.from_utf8(made.server)?, std.text.from_utf8(made.players ?? [])?)
+    assert server.contains("WriteByte(MSG_ENTITY, changes & 255);\n\tWriteByte(MSG_ENTITY, (changes & 768) / 256);")
+    assert players.contains("changes = readbyte();\n\t\tchanges = changes + readbyte() * 256;")
+}

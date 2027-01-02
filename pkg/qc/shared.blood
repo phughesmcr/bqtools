@@ -1,0 +1,262 @@
+/// `@derive(qc.Shared)`: which fields the players' machines are told of.
+namespace qc
+
+/// Who is told of a shared field.
+@derive(Copy, Eq, Show)
+pub enum Audience {
+    /// The player whose entity it's on.
+    Owner
+    /// Every player, whether they can see the entity or not.
+    Everyone
+}
+
+/// What `@qc.Shared(to: ..)` says of a field.
+@derive(Copy)
+pub struct SharedOptions { pub to: Audience }
+
+/// A single number, text, place or entity of a shared field, as it goes to a player.
+@derive(Eq)
+pub enum Part { Number(f32), Text(str), Place(Vec3), Thing(Entity) }
+
+/// A struct with shared fields: what a game keeps on an entity, or its world. Each of those has one line above it:
+///
+///     @derive(qc.Shared)
+///     pub struct Edict {
+///         @qc.Shared(to: .Owner)
+///         pub loadout: Loadout = Loadout {}
+///         // ..
+///     }
+///
+/// The derive writes `Edict.Shared`, a struct of just those fields, which is all that a player's machine has of an
+/// entity. A whole struct can be shared, and so can numbers, strings, enums, `qc.Vec3`s and entities.
+///
+/// A world that a `qc.Wire` carries needs the derive too, also if it shares nothing of its own.
+@deriver(
+    qc.derive_shared
+    attrs: qc.SharedOptions
+    outputs: ["struct {T}.Shared", "default", "impl qc.Told for {T}.Shared"]
+    uses: [qc.Told, qc.Carried]
+)
+pub trait Shared {
+    /// Each of its fields for `to`, in order, taken apart.
+    fn told(x: Self, to: Audience) -> Vec<Vec<Part>>
+    /// Those of one of its entities, if it's a world.
+    fn told_of(_x: Self, _e: Entity, _to: Audience) -> Vec<Vec<Part>> { [] }
+}
+
+/// How many fields of an entity one audience can be told of, as the engine has a bit for each.
+pub const MOST_SHARED: u64 = 23
+
+/// What a player's machine has of such a struct.
+pub trait Told {
+    /// One with nothing in it, as everything is before the server tells of it.
+    fn blank() -> Self
+    /// Puts together the field number `field` of those for `to`.
+    fn hear(mut x: Self, to: Audience, field: u64, parts: [Part])
+}
+
+/// Notes the shared fields, and how each is taken apart and put together.
+@budget(max_steps: 2000000)
+pub fn derive_shared(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let (x, to) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1))
+    let (field, parts) = (std.meta.param(mut b, 2), std.meta.param(mut b, 3))
+    let fields: Vec<std.meta.StructField> = []
+    let blanks: Vec<std.meta.FieldInit> = []
+    let hearing: Vec<std.meta.Expr> = []
+    let telling: Vec<Vec<std.meta.Expr>> = [[], []]
+    let nothing = quote { [] }
+    for f in s.fields() {
+        let .Some(audience) = std.meta.attr_variant(f.attrs, "to")? else { continue }
+        if audience == "Owner" && is_world_of(s) {
+            fail std.meta.Refused { field: f.name.clone(), reason: "a world has no owner: share it with `.Everyone`" }
+        }
+        let list: u64 = if audience == "Owner" { 0 } else { 1 }
+        let name = f.name.clone()
+        let taken: Vec<std.meta.Expr> = []
+        let value = quote { $x.$(name) }
+        take_apart(s, mut b, f, value, mut taken)?
+        let number = std.meta.u64_lit(mut b, telling[list].len())
+        if telling[list].len() == MOST_SHARED {
+            fail std.meta.Refused {
+                field: name, reason: "more than $MOST_SHARED fields for one audience: put some of them in a struct"
+            }
+        }
+        telling[list].push(quote { [..$taken] })
+        let whole = put_together(s, mut b, f, parts, mut 0)?
+        let is_right = if list == 0 { quote { is_owner($to) } } else { quote { !is_owner($to) } }
+        hearing.push(quote { if $field == $number && $is_right { put(mut $x.$(name), $whole) } })
+        blanks.push(std.meta.FieldInit { name, value: put_together(s, mut b, f, nothing, mut 0)? })
+        fields.push(std.meta.StructField { name: f.name.clone(), ty: f.ty })
+    }
+    let (owners, everyones) = (telling[0].clone(), telling[1].clone())
+    let fns: Vec<std.meta.ImplFn> = [method("told", quote { if is_owner($to) { [..$owners] } else { [..$everyones] } })]
+    if s.fields().find_index({ f => path_of(s, f.ty) == "std.arena.Arena" }) is .Some(at) {
+        let (ents, this) = (s.fields()[at].name.clone(), s.trait_def)
+        let e = std.meta.param(mut b, 1)
+        let audience = std.meta.param(mut b, 2)
+        fns.push(method("told_of", quote { $this.told($x.$(ents)[$e], $audience) }))
+    }
+    let own = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let (told, shared) = (std.meta.declared_use(s, "qc.Told")?, std.meta.emitted_def(0))
+    let received = std.meta.push_ty(mut b, .Emitted { item: 0 })
+    std.meta.items(b, [
+        .Struct { name: "${std.meta.def_info(s, s.target).name}.Shared", fields }
+        .Impl {
+            trait_def: s.trait_def,
+            self_type: own,
+            fns,
+        }
+        .Impl {
+            trait_def: told,
+            self_type: received,
+            fns: [
+                method("blank", quote { $shared { ..$blanks } }), method("hear", std.meta.block_stmts(mut b, hearing)),
+            ],
+        }
+    ])
+}
+
+/// Whether the struct is a world, which has the engine in it.
+priv fn is_world_of(s: std.meta.Schema) -> bool { s.fields().any { f => path_of(s, f.ty) == "qc.Engine" } }
+
+/// Adds what makes parts of `value`, which is the field `f`, to `out`: one for each number and string in it.
+priv fn take_apart(
+    s: std.meta.Schema, mut b: std.meta.Builder, f: std.meta.Field, value: std.meta.Expr, mut out: Vec<std.meta.Expr>
+) fails { std.meta.Refused } {
+    let carried = std.meta.declared_use(s, "qc.Carried")?
+    match kind_of(s, f)? {
+        .Leaf => out.push(quote { $carried.part($value) })
+        .Struct { fields, .. } => for inner in fields {
+            let name = inner.name.clone()
+            let its = quote { $value.$(name) }
+            take_apart(s, mut b, inner, its, mut out)?
+        }
+        .Enum { def, variants } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            for i in 0..variants.len() {
+                let pat = std.meta.push_pat(mut b, .Variant { ty: def, variant: variants[i].clone(), fields: [] })
+                let number = std.meta.u64_lit(mut b, i)
+                arms.push(std.meta.arm(mut b, pat, quote { $carried.part($number) }))
+            }
+            out.push(std.meta.match_expr(mut b, value, arms))
+        }
+    }
+}
+
+/// What makes the field `f` of `parts`, from the number `at` on, which then counts those that it took.
+priv fn put_together(
+    s: std.meta.Schema, mut b: std.meta.Builder, f: std.meta.Field, parts: std.meta.Expr, mut at: u64
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let carried = std.meta.declared_use(s, "qc.Carried")?
+    let i = std.meta.u64_lit(mut b, at)
+    match kind_of(s, f)? {
+        .Leaf => {
+            at += 1
+            quote { $carried.from_part(part_at($parts, $i)) }
+        }
+        .Struct { def, fields } => {
+            let inits: Vec<std.meta.FieldInit> = []
+            for inner in fields {
+                let value = put_together(s, mut b, inner, parts, mut at)?
+                inits.push(std.meta.FieldInit { name: inner.name.clone(), value })
+            }
+            quote { $def { ..$inits } }
+        }
+        .Enum { def, variants } => {
+            at += 1
+            let whole = std.meta.enum_unit(mut b, def, variants[0])
+            for n in 1..variants.len() {
+                let variant = std.meta.enum_unit(mut b, def, variants[n])
+                let number = std.meta.u64_lit(mut b, n)
+                whole = quote { if index_at($parts, $i) == $number { $variant } else { $whole } }
+            }
+            whole
+        }
+    }
+}
+
+/// How a field gets to a player's machine: in one part, or as the fields of a struct, or as the number of a variant.
+priv enum Kind {
+    Leaf
+    Struct { def: std.meta.Def, fields: Vec<std.meta.Field> }
+    Enum { def: std.meta.Def, variants: Vec<str> }
+}
+
+priv fn kind_of(s: std.meta.Schema, f: std.meta.Field) -> Kind fails { std.meta.Refused } {
+    match s.types[f.ty.id] {
+        .Scalar { kind: .F32 | .U32 | .I32 } | .Bool | .Str => .Leaf
+        .Named { def, .. } => match std.meta.def_info(s, def) {
+            std.meta.DefInfo { path: "qc.Vec3" | "qc.Entity", .. } => .Leaf
+            std.meta.DefInfo { shape: .Struct { fields, .. }, .. } => .Struct { def, fields: fields.clone() }
+            std.meta.DefInfo { shape: .Enum { variants, .. }, .. } => {
+                if variants.any({ v => !v.fields.is_empty() }) { fail not_shared(f) }
+                .Enum { def, variants: [v.name.clone() for v in variants] }
+            }
+            _ => fail not_shared(f)
+        }
+        _ => fail not_shared(f)
+    }
+}
+
+priv fn not_shared(f: std.meta.Field) -> std.meta.Refused {
+    std.meta.Refused {
+        field: f.name.clone(),
+        reason: "what can be shared is numbers, `bool`, `str`, `qc.Vec3`, `qc.Entity`, enums without values, and structs of those",
+    }
+}
+
+/// What goes in one part.
+pub trait Carried {
+    fn part(x: Self) -> Part
+    /// What was in it. It's zero if something else was.
+    fn from_part(part: Part) -> Self
+}
+
+impl Carried for f32 {
+    fn part(x: f32) -> Part { .Number(x) }
+    fn from_part(part: Part) -> f32 { if part is .Number(x) { x } else { 0.0 } }
+}
+
+impl Carried for u32 {
+    fn part(x: u32) -> Part { .Number(x.to_f32()) }
+    fn from_part(part: Part) -> u32 { if part is .Number(x) { x.to_u32() } else { 0 } }
+}
+
+impl Carried for i32 {
+    fn part(x: i32) -> Part { .Number(x.to_f32()) }
+    fn from_part(part: Part) -> i32 { if part is .Number(x) { x.to_i32() } else { 0 } }
+}
+
+/// The number of an enum's variant.
+impl Carried for u64 {
+    fn part(x: u64) -> Part { .Number(x.to_f32()) }
+    fn from_part(part: Part) -> u64 { if part is .Number(x) { x.to_u64() } else { 0 } }
+}
+
+impl Carried for bool {
+    fn part(x: bool) -> Part { .Number(if x { 1.0 } else { 0.0 }) }
+    fn from_part(part: Part) -> bool { part is .Number(x) && x != 0.0 }
+}
+
+impl Carried for str {
+    fn part(x: str) -> Part { .Text(x.clone()) }
+    fn from_part(part: Part) -> str { if part is .Text(text) { text.clone() } else { "" } }
+}
+
+impl Carried for Vec3 {
+    fn part(x: Vec3) -> Part { .Place(x) }
+    fn from_part(part: Part) -> Vec3 { if part is .Place(place) { place } else { Vec3 {} } }
+}
+
+impl Carried for Entity {
+    fn part(x: Entity) -> Part { .Thing(x) }
+    fn from_part(part: Part) -> Entity { if part is .Thing(e) { e } else { WORLD } }
+}
+
+// What the derived code calls.
+
+pub fn part_at(parts: [Part], i: u64) -> Part { if i < parts.len() { parts[i].clone() } else { .Number(0.0) } }
+pub fn index_at(parts: [Part], i: u64) -> u64 { Carried.from_part(part_at(parts, i)) }
+pub fn is_owner(to: Audience) -> bool { to == .Owner }
+pub fn put<T>(mut field: T, move value: T) { field = value }

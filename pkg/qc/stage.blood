@@ -1,0 +1,129 @@
+/// A player's machine, as the half of a game that runs there sees it.
+namespace qc
+
+/// The engine on a player's machine. It draws the level and its things by itself, and then asks the game to draw over
+/// that.
+pub struct Client {
+    /// The time of the newest thing that the server has told of.
+    pub time: f32 = 0.0
+    /// How long the last picture took.
+    pub frametime: f32 = 0.0
+    /// The entity of whoever plays here. Until the server has told of it, there's nothing on it.
+    pub player: Entity = WORLD
+    // The rest is for whoever runs the game, which can't see it.
+    /// How many tell of each entity: none, if this machine knows nothing of it.
+    pub known: std.arena.Arena<Entity, u32> = std.arena.Arena.new()
+    /// What the player sees of what the game draws.
+    pub events: Vec<str> = []
+}
+
+@derive(Copy)
+pub struct DrawOptions {
+    /// How much of what's behind it it covers, from 0 to 1.
+    pub alpha: f32 = 1.0
+}
+
+/// Writes one line of text. Its top left corner is at `at`, in units of which the page has as many as `draw_hud` is
+/// told, and a letter has the size `size`. Red, green and blue go from 0 to 1.
+pub fn Client.drawstring(
+    mut client: Client, at: Vec3, text: str, size: Vec3, color: Vec3, options: DrawOptions = DrawOptions {}
+) {
+    client.events.push("drawstring $text ${vtos(at)} ${vtos(size)} ${vtos(color)} ${ftos(options.alpha)}")
+}
+
+/// Fills a rectangle.
+pub fn Client.drawfill(
+    mut client: Client, at: Vec3, size: Vec3, color: Vec3, options: DrawOptions = DrawOptions {}
+) {
+    client.events.push("drawfill ${vtos(at)} ${vtos(size)} ${vtos(color)} ${ftos(options.alpha)}")
+}
+
+/// What a game has on a player's machine: of each entity, only the shared fields, and of the world too. A function
+/// that takes it runs there, one that takes the world runs on the server, and one that takes neither runs on both.
+///
+///     @derive(qc.Stage)
+///     pub struct Stage {
+///         pub engine: qc.Client = qc.Client {}
+///         pub world: World.Shared
+///         pub ents: std.arena.Arena<qc.Entity, Edict.Shared> = std.arena.Arena.new()
+///     }
+///
+/// A game that shares nothing of its world needs no `world` there. The derive also writes `Stage.new`.
+@deriver(qc.derive_stage, outputs: ["default", "fn {T}.new"], uses: [qc.Told])
+pub trait Stage {
+    fn client(stage: Self) -> view Client
+    fn with_client(mut stage: Self, change: (mut Client) -> ())
+    /// Makes room for an entity.
+    fn make_room(mut stage: Self, e: Entity)
+    /// Takes in one field of an entity, or of the world if it's `WORLD`.
+    fn hear(mut stage: Self, e: Entity, to: Audience, field: u64, parts: [Part])
+
+    /// The entity after `after` that the server has told of, or `WORLD` once there are no more.
+    /// The order isn't the same in every engine.
+    fn nextent(stage: Self, after: Entity) -> Entity {
+        let client = stage.client()
+        for i in (after.i + 1)..client.known.len() {
+            if client.known[Entity { i }] > 0 { return Entity { i } }
+        }
+        WORLD
+    }
+}
+
+@budget(max_steps: 500000)
+pub fn derive_stage(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let own = s.fields()
+    let .Some(engine_at) = own.find_index { f => path_of(s, f.ty) == "qc.Client" } else {
+        fail std.meta.Refused { field: "", reason: "a player's machine needs a `qc.Client`" }
+    }
+    let .Some(ents_at) = own.find_index { f => path_of(s, f.ty) == "std.arena.Arena" } else {
+        fail std.meta.Refused {
+            field: "", reason: "a player's machine needs a `std.arena.Arena` of what it has of each entity"
+        }
+    }
+    let (engine, ents) = (own[engine_at].name.clone(), own[ents_at].name.clone())
+    let (_, args) = generic(s, own[ents_at])?
+    if args.len() != 2 || path_of(s, args[0]) != "qc.Entity" || !path_of(s, args[1]).ends_with(".Shared") {
+        fail std.meta.Refused {
+            field: ents, reason: "this has to be a `std.arena.Arena<qc.Entity, ..>` of the `Shared` of what an entity has"
+        }
+    }
+    let told = std.meta.declared_use(s, "qc.Told")?
+    let b = std.meta.builder(s)
+    let stage = std.meta.param(mut b, 0)
+    let e = std.meta.param(mut b, 1)
+    let (to, field, parts) = (std.meta.param(mut b, 2), std.meta.param(mut b, 3), std.meta.param(mut b, 4))
+    let change = std.meta.param(mut b, 1)
+    let blank = quote { $(told).blank() }
+    let inits: Vec<std.meta.FieldInit> =
+        [std.meta.FieldInit { name: ents.clone(), value: quote { std.arena.Arena.from_vec([$blank]) } }]
+    let hear = quote { hear_of(mut $stage.$(ents), $e, $to, $field, $parts) }
+    if own.find_index({ f => path_of(s, f.ty).ends_with(".Shared") }) is .Some(at) {
+        let world = own[at].name.clone()
+        inits.push(std.meta.FieldInit { name: world.clone(), value: blank })
+        hear = quote { if is_world($e) { $(told).hear(mut $stage.$(world), $to, $field, $parts) } else { $hear } }
+    }
+    let this = s.target
+    let whole = std.meta.push_ty(mut b, .Named { def: this, args: [] })
+    let fns: Vec<std.meta.ImplFn> = [
+        method("client", quote { $stage.$(engine) })
+        method("with_client", quote { lend_client(mut $stage.$(engine), $change) })
+        method("make_room", quote { std.arena.Arena.ensure_for(mut $stage.$(ents), $e, $blank) })
+        method("hear", hear)
+    ]
+    let new = function("${std.meta.def_info(s, this).name}.new", [], whole, quote { $this { ..$inits } })
+    std.meta.items(b, [.Impl { trait_def: s.trait_def, self_type: whole, fns }, new])
+}
+
+/// Lets `change` at the engine.
+pub fn lend_client(mut client: Client, change: (mut Client) -> ()) { change(mut client) }
+
+pub fn is_world(e: Entity) -> bool { e == WORLD }
+
+/// Takes in one field of an entity.
+pub fn hear_of<T: Told + std.Clone>(
+    mut ents: std.arena.Arena<Entity, T>, e: Entity, to: Audience, field: u64, parts: [Part]
+) {
+    let x = ents[e].clone()
+    Told.hear(mut x, to, field, parts)
+    ents.set_at(e, x)
+}

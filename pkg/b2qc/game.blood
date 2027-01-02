@@ -84,6 +84,9 @@ pub struct Member {
     priv is_system: bool = false
     /// Its default, for a part of a struct, or if that's anything but zero for a global.
     priv first: Option<blood_syntax.SurfaceExprId> = .None
+    /// Who's told of it, if it's shared, and where that's written.
+    priv to: Option<Audience> = .None
+    priv at: Option<(u64, u32)> = .None
 }
 
 /// Everything the files declare. Functions are numbered from 0, in the order they're found.
@@ -95,6 +98,8 @@ pub struct Game {
     pub types: TypeTable = TypeTable {}
     priv fields: Vec<Member> = []
     priv globals: Vec<Member> = []
+    /// On a player's machine, the shared fields of the world. They're globals too.
+    priv shared: Vec<Member> = []
     pub engine_globals: Vec<Member> = []
     priv functions: Vec<Signature> = []
     /// Those on an enum or a struct have it in front, as in `Gun.name`.
@@ -112,15 +117,25 @@ pub struct Game {
     priv for_engine: bool = false
     /// The functions that only the game's native side has.
     priv left_out: Set<str> = Set.new()
+    /// The functions that only the game's other program has.
+    priv elsewhere: Set<str> = Set.new()
+    /// The code that tells the players of what's shared, or that takes it in.
+    priv sharing: Sharing = Sharing {}
     /// The names that the program has in QuakeC.
     priv taken: Set<str> = Set.new()
     /// Names that are never assigned in QuakeC.
     priv fixed: Set<str> = Set.new()
 }
 
-/// Parses the files and collects their declarations, so that any of them can use any other.
-pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
-    let game = Game { system: quakec.system_names(), builtins: quakec.builtins() }
+/// Parses the files and collects their declarations for the program that runs on `side`, so that any of them can use
+/// any other.
+pub fn Game.declare(sources: [Source], side: Side, mut problems: Vec<Diagnostic>) -> Game {
+    let game = Game { types: TypeTable { side }, system: quakec.system_names(), builtins: quakec.builtins() }
+    if side == .Players {
+        for (name, builtin) in quakec.client_builtins().entries() {
+            game.builtins.insert(name.clone(), builtin.clone())
+        }
+    }
     // The shapes of the engine's own function fields: `think`, then `touch`.
     let _ = game.types.shape(Shape { params: [.Entity] })
     let _ = game.types.shape(Shape { params: [.Entity, .Entity] })
@@ -129,7 +144,9 @@ pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
     game.parse_all(sources, mut problems)
     if !problems.is_empty() { return game }
 
-    game.find_world(mut problems)
+    game.find_worlds(mut problems)
+    try { game.check_sides()? } catch { diagnostic => problems.push(diagnostic) }
+    if !problems.is_empty() || game.types.world is .None && side == .Players { return game }
     // Enums and structs come first, as anything can name them, and next what's made of those.
     let structs: Map<str, Place> = Map.new()
     let rest: Vec<Place> = []
@@ -142,6 +159,7 @@ pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
             }
         }
     }
+    rest = [at for at in rest if !game.is_elsewhere(at, mut problems)]
     if !problems.is_empty() { return game }
     for unit in 1..game.units.len() {
         game.note_types(unit)
@@ -164,8 +182,13 @@ pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
     }
     try {
         if game.types.world.clone() is .Some(world) {
-            game.add_globals(world.at, world.engine)?
-            if world.edict is .Some(edict) {
+            game.globals = game.globals_of(world, false)?
+            // A player's machine has the shared fields of the server's structs.
+            let servers = game.types.world_of(.Server) ?? world
+            if world.shared is .Some(_) {
+                game.shared = game.globals_of(servers, true)?
+            }
+            if servers.edict is .Some(edict) {
                 let .Some(at) = structs.get_cloned(edict) else {
                     fail Diagnostic { location: .None, problem: .Unknown { what: "struct", name: edict.clone() } }
                 }
@@ -175,8 +198,23 @@ pub fn Game.declare(sources: [Source], mut problems: Vec<Diagnostic>) -> Game {
     } catch {
         diagnostic => problems.push(diagnostic)
     }
+    if !problems.is_empty() { return game }
     game.name_all()
+    game.add_sharing(mut problems)
     game
+}
+
+/// Whether only the game's other program has the function at `at`. Notes it if so.
+priv fn Game.is_elsewhere(mut game: Game, at: Place, mut problems: Vec<Diagnostic>) -> bool {
+    let side = try { game.side_of(at)? } catch {
+        problem => {
+            problems.push(game.at_item(at, problem))
+            return false
+        }
+    }
+    if side is .None || side == .Some(game.types.side) { return false }
+    let _ = game.elsewhere.insert(game.item(at).name.clone())
+    true
 }
 
 /// Parses the files that a game is made of. Its tests and its package aren't part of it.
@@ -226,7 +264,8 @@ priv fn Game.declare_engine(mut game: Game) fails { Problem } {
         let name = game.units[0].tree.items[at].name.clone()
         match game.units[0].tree.items[at].kind {
             .Const => game.consts.insert("qc.$name", Declared { at: Place { unit: 0, item: at } })
-            .Struct { fields } if name == "Engine" => {
+            .Struct { fields } => {
+                if "qc.$name" != game.types.engine_name() { continue }
                 for field in fields {
                     let ty = resolve_type(game.types, game.units[0].tree, field.ty)?
                     game.engine_globals.push(Member { name: field.name.clone(), ty, qc: field.name.clone() })
@@ -319,7 +358,10 @@ priv fn Game.check_attributes(game: Game, at: Place, mut problems: Vec<Diagnosti
         }
         .Struct { fields } => {
             for f in fields {
-                game.refuse_attributes(at.unit, f.attrs, "", mut problems)
+                // What's shared is a field of the world, or of what that has for each entity.
+                game.refuse_attributes(
+                    at.unit, f.attrs, if game.types.is_games_own(item.name) { SHARED } else { "" }, mut problems
+                )
             }
             "derive"
         }
@@ -374,7 +416,10 @@ priv fn Game.declare_item(mut game: Game, at: Place) fails { Problem } {
                 fail .Unsupported { what: "`requires` and `ensures`" }
             }
             let signature = game.signature(at, name)?
-            if game.for_engine { check_entry(signature)? }
+            match game.types.side {
+                .Server => if game.for_engine { check_entry(signature)? }
+                .Players => if name == DRAW { check_draw(signature)? }
+            }
             if owner_of(name) is .Some(_) { let _ = game.methods.insert(last_part(name)) }
             game.function_ids.insert(name, game.functions.len())
             game.functions.push(move signature)
@@ -398,7 +443,7 @@ priv fn Game.signature(game: Game, at: Place, name: str) -> Signature fails { Pr
         }
         if ret is .Some(id) { result = resolve_type(game.types, game.tree(at.unit), id)? }
     }
-    if result is .World | .Engine { fail .Unsupported { what: "returning the world" } }
+    if result is .World | .Engine | .Shared { fail .Unsupported { what: "returning the world" } }
     if result is .Func(_) { fail .Unsupported { what: "returning a function" } }
     if result is .Array(_) { fail .Unsupported { what: "returning an array" } }
     let types = [p.ty for p in taken]
@@ -428,5 +473,17 @@ priv fn check_entry(signature: Signature) fails { Problem } {
     if [p.ty for p in signature.params] != takes || signature.ret != .Unit {
         let with = if has_entity { "the world and an entity" } else { "the world alone" }
         fail .Unsupported { what: "this `$name`: the engine calls it with $with, and takes nothing back" }
+    }
+}
+
+/// The function that draws over what a player sees.
+priv const DRAW: str = "draw_hud"
+
+/// Checks that `draw_hud` can be called as a player's machine does.
+priv fn check_draw(signature: Signature) fails { Problem } {
+    if [p.ty for p in signature.params] != [.World, .Vector] || signature.ret != .Unit {
+        fail .Unsupported {
+            what: "this `$DRAW`: it's called with what a player's machine has and the size of the page, as a `qc.Vec3`"
+        }
     }
 }

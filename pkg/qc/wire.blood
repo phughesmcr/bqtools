@@ -1,0 +1,158 @@
+/// The way between a server and a player's machine, with both of them in one test.
+namespace qc
+
+/// Carries the shared fields of a world to one player's machine, late and with losses, as a network does:
+///
+///     let wire = qc.Wire { delay: 0.075, loss: 0.2 }
+///     // After each frame of the world:
+///     wire.carry(w, mut stage, player)
+///
+/// A new wire and a new stage are a player who has just come in.
+pub struct Wire {
+    /// How many seconds something takes to get there. What gets lost is sent again after twice that, as the server
+    /// hears of it no sooner.
+    pub delay: f32 = 0.0
+    /// How much of what's sent gets lost, from 0 to 1.
+    pub loss: f32 = 0.0
+    /// What picks that. It's the same each time, unless a test has a number of its own here.
+    pub random: std.rand.Rng = std.rand.seeded(1)
+    priv tellers: Vec<Teller> = []
+    priv letters: Vec<Letter> = []
+}
+
+/// What tells one audience of an entity. Another that's spawned later with the same number has one of its own.
+priv struct Teller {
+    e: Entity
+    to: Audience
+    /// What the fields were when it last looked.
+    told: Vec<Vec<Part>>
+    /// Which of them are still to be sent.
+    changes: Set<u64>
+    /// Whether the entity is gone, and whether that's still to be sent.
+    is_gone: bool = false
+    is_over: bool = false
+    /// Whether the player's machine knows of it.
+    is_known: bool = false
+}
+
+/// Something on its way.
+priv struct Letter {
+    /// When it gets there, or when the server hears that it didn't.
+    at: f32
+    is_lost: bool
+    /// Which of the tellers it's from.
+    from: u64
+    /// The fields in it, by their numbers.
+    fields: Vec<(u64, Vec<Part>)>
+    /// Whether it says that the entity is gone.
+    is_last: bool
+}
+
+/// Sends what has changed in the world, and gives the player's machine what gets there by now.
+pub fn Wire.carry<W: Game + Shared, S: Stage>(mut wire: Wire, w: W, mut stage: S, player: Entity) {
+    let now = w.engine().time
+    for i in 0..w.edict_count() {
+        let e = Entity { i }
+        for to in [Audience.Owner, Audience.Everyone] {
+            // Only the player who owns it is told of the rest.
+            if to == .Owner && e != player { continue }
+            let told = if e == WORLD { w.told(to) } else if w.is_free(e) { [] } else { w.told_of(e, to) }
+            wire.look(e, to, told)
+        }
+    }
+    wire.send(now)
+    wire.arrive(now, mut stage)
+    stage.make_room(player)
+    let time = std.num.max(now - wire.delay, 0.0)
+    stage.with_client { client =>
+        client.frametime = time - client.time
+        client.time = time
+        client.player = player
+    }
+}
+
+/// Notes what has changed since the last look. Without any fields the entity is gone.
+priv fn Wire.look(mut wire: Wire, e: Entity, to: Audience, move told: Vec<Vec<Part>>) {
+    let at = wire.tellers.find_index { t => t.e == e && t.to == to && !t.is_gone }
+    let .Some(at) = at else {
+        // What has nothing in it yet needn't be told of.
+        if told.all({ parts => parts.all { part => part.is_zero() } }) { return }
+        let changes: Set<u64> = Set.new()
+        for field in 0..told.len() { let _ = changes.insert(field) }
+        wire.tellers.push(Teller { e, to, told, changes })
+        return
+    }
+    if told.is_empty() {
+        wire.tellers[at].is_gone = true
+        return
+    }
+    for field in 0..told.len() {
+        if told[field] != wire.tellers[at].told[field] { let _ = wire.tellers[at].changes.insert(field) }
+    }
+    wire.tellers[at].told = told
+}
+
+priv fn Part.is_zero(part: Part) -> bool {
+    match part {
+        .Number(x) => x == 0.0
+        .Text(text) => text.is_empty()
+        .Place(place) => place == Vec3 {}
+        .Thing(e) => e == WORLD
+    }
+}
+
+/// Writes a letter for each teller that has something to say.
+priv fn Wire.send(mut wire: Wire, now: f32) {
+    for from in 0..wire.tellers.len() {
+        let teller = wire.tellers[from]
+        let is_last = teller.is_gone && !teller.is_over
+        if teller.is_over || teller.changes.is_empty() && !is_last { continue }
+        let fields = if is_last { [] } else { [(f, teller.told[f].clone()) for f in teller.changes.items_view()] }
+        let is_lost = wire.random.unit_f32() < wire.loss
+        let at = now + wire.delay * (if is_lost { 2.0 } else { 1.0 })
+        wire.letters.push(Letter { at, is_lost, from, fields, is_last })
+        wire.tellers[from].changes = Set.new()
+        wire.tellers[from].is_over = is_last
+    }
+}
+
+/// Takes in the letters that are due.
+priv fn Wire.arrive<S: Stage>(mut wire: Wire, now: f32, mut stage: S) {
+    let later: Vec<Letter> = []
+    for letter in std.mem.take(mut wire.letters) {
+        if letter.at > now {
+            later.push(letter.clone())
+        } else if letter.is_lost {
+            // What's sent again is what it is by then.
+            for (field, _) in letter.fields { let _ = wire.tellers[letter.from].changes.insert(field) }
+            if letter.is_last { wire.tellers[letter.from].is_over = false }
+        } else {
+            wire.deliver(letter, mut stage)
+        }
+    }
+    wire.letters = later
+}
+
+priv fn Wire.deliver<S: Stage>(mut wire: Wire, letter: Letter, mut stage: S) {
+    let Teller { e, to, is_known, .. } = wire.tellers[letter.from].clone()
+    stage.make_room(e)
+    for (field, parts) in letter.fields {
+        for part in parts {
+            if part is .Thing(other) { stage.make_room(other) }
+        }
+        stage.hear(e, to, field, parts)
+    }
+    if is_known == !letter.is_last { return }
+    wire.tellers[letter.from].is_known = !letter.is_last
+    stage.with_client { client => client.count(e, !letter.is_last) }
+    // Another may tell of the same number by now.
+    if letter.is_last && !wire.tellers.any({ t => t.is_known && t.e == e && t.to == to }) {
+        for field in 0..wire.tellers[letter.from].told.len() { stage.hear(e, to, field, []) }
+    }
+}
+
+/// Notes that one more tells of an entity, or one less.
+priv fn Client.count(mut client: Client, e: Entity, is_more: bool) {
+    client.known.ensure_for(e, 0)
+    client.known.set_at(e, if is_more { client.known[e] + 1 } else { client.known[e] - 1 })
+}

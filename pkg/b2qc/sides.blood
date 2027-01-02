@@ -1,0 +1,136 @@
+/// A game can be two programs: one for the server, and one for the machines that the players sit at, which has only what
+/// the server shares. Both are written from the same files.
+namespace b2qc
+
+/// Where a program runs.
+@derive(Copy, Eq, Show)
+pub enum Side { Server, Players }
+
+/// Who's told of a shared field.
+@derive(Copy, Eq)
+enum Audience { Owner, Everyone }
+
+/// What marks a shared field.
+priv const SHARED: str = "qc.Shared"
+
+/// What the world or an entity has of the struct named `name` on a player's machine.
+fn shared_of(name: str) -> str { "$name.Shared" }
+
+/// Notes that the game's struct `found` is the world of the program for `side`.
+fn TypeTable.add_world(mut types: TypeTable, side: Side, move found: World) -> bool {
+    let known = if side == types.side { types.world is .Some(_) } else { types.other is .Some(_) }
+    if known { return false }
+    if side == types.side { types.world = .Some(found) } else { types.other = .Some(found) }
+    true
+}
+
+/// The struct that's the world of the program for `side`, if the game has one.
+fn TypeTable.world_of(types: TypeTable, side: Side) -> Option<World> {
+    if side == types.side { types.world.clone() } else { types.other.clone() }
+}
+
+/// Checks that what a player's machine has is of this game's world.
+fn Game.check_sides(game: Game) fails { Diagnostic } {
+    let .Some(stage) = game.types.world_of(.Players) else { return }
+    let .Some(world) = game.types.world_of(.Server) else {
+        fail game.at_item(stage.at, .Unsupported { what: "a `qc.Client` in a game without a world" })
+    }
+    if stage.shared is .Some((_, got)) && got != shared_of(world.name) {
+        fail game.at_item(stage.at, .Mismatch { want: shared_of(world.name), got: got.clone() })
+    }
+    if stage.edict is .Some(got) && world.edict is .Some(edict) && got != shared_of(edict) {
+        fail game.at_item(stage.at, .Mismatch { want: shared_of(edict), got: got.clone() })
+    }
+}
+
+/// Where the function at `at` runs, going by what it takes. There's no answer if both programs can have it.
+fn Game.side_of(game: Game, at: Place) -> Option<Side> fails { Problem } {
+    let .Fn { params, .. } = game.item(at).kind else { return .None }
+    let .Some(world) = game.types.world_of(.Server) else { return .None }
+    let .Some(stage) = game.types.world_of(.Players) else { return .None }
+    let tree = game.tree(at.unit)
+    let of_server = params.any { p => mentions(tree, p.ty, [world.name.clone(), "qc.Engine"]) }
+    let of_players = params.any { p => mentions(tree, p.ty, [stage.name.clone(), "qc.Client", shared_of(world.name)]) }
+    match (of_server, of_players) {
+        (true, true) => fail .Unsupported { what: "a function that's on the server and on a player's machine at once" }
+        (true, false) => .Some(.Server)
+        (false, true) => .Some(.Players)
+        (false, false) => .None
+    }
+}
+
+/// Whether one of the names is in the type at `id`.
+fn mentions(tree: blood_syntax.Surface, id: blood_syntax.SurfaceTyId, names: [str]) -> bool {
+    match tree.types[id.index()].kind {
+        .Path { name, args } => names.any({ n => n == name }) || args.any({ a => mentions(tree, a, names) })
+        .Fn { params, .. } => params.any { p => mentions(tree, p.ty, names) }
+        _ => false
+    }
+}
+
+/// Who a field is shared with, if it is.
+fn Game.audience(game: Game, unit: u64, field: blood_syntax.SurfaceField) -> Option<Audience> fails { Diagnostic } {
+    let .Some(i) = field.attrs.find_index { a => a.path == SHARED } else { return .None }
+    let args = field.attrs[i].args
+    let tree = game.tree(unit)
+    if args.len() == 1 && args[0].key == "to" {
+        let to: str = match kind_of(tree, args[0].value) {
+            .ImplicitVariant { name } => name.clone()
+            _ => path_of(tree, args[0].value) ?? ""
+        }
+        match last_part(to) {
+            "Owner" => return .Some(.Owner)
+            "Everyone" => return .Some(.Everyone)
+            _ => {}
+        }
+    }
+    fail game.at(
+        unit, field.attrs[i].span.lo, .Unsupported { what: "this: write `@$SHARED(to: .Owner)` or `(to: .Everyone)`" }
+    )
+}
+
+/// The shared ones of the members, for `to`.
+fn told(members: [Member], to: Audience) -> Vec<Member> { [m.clone() for m in members if m.to == .Some(to)] }
+
+/// What the server and the players' program know a shared field as, whatever each calls it in QuakeC.
+fn TypeTable.layout_of(types: TypeTable, name: str, ty: Ty) -> str {
+    match ty {
+        .Struct(i) => {
+            let inside = [types.layout_of(m.name, m.ty) for m in types.structs[i].members]
+            "$name{${std.text.join(inside, ",")}}"
+        }
+        .Enum(i) => "$name:${std.text.join(types.enums[i].variants, "|")}"
+        _ => "$name:${types.name_of(ty)}"
+    }
+}
+
+/// The values that a shared field is sent as: itself, or those that its struct is made of, as QuakeC reads them.
+fn TypeTable.leaves(types: TypeTable, path: str, ty: Ty, mut out: Vec<(str, Ty)>) {
+    if ty is .Struct(i) {
+        for m in types.structs[i].members {
+            types.leaves("$path.${m.qc}", m.ty, mut out)
+        }
+    } else {
+        out.push((path.clone(), ty))
+    }
+}
+
+/// How many bytes it takes on its way, besides any text.
+fn TypeTable.weight(types: TypeTable, ty: Ty) -> u64 {
+    match ty {
+        .Struct(i) => {
+            let sum: u64 = 0
+            for m in types.structs[i].members {
+                sum += types.weight(m.ty)
+            }
+            sum
+        }
+        .Vector => 12
+        .Entity => 2
+        .Bool | .Text => 1
+        .Enum(i) if types.enums[i].fits_byte() => 1
+        _ => 4
+    }
+}
+
+fn Enumeration.fits_byte(e: Enumeration) -> bool { e.custom is .None && e.variants.len() <= 256 }
