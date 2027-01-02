@@ -1,0 +1,231 @@
+/// The player's weapons in a game on another machine, which fire with the key and not once the server says so.
+///
+/// This machine has the game's program too, and runs it for each step of the player's, ahead of the server. What's
+/// shown of that is only the gun: its sounds, its light, its kick, its ammunition and its looks. What a shot hits is up
+/// to the server.
+///
+/// The server says when the program's state was another one than this machine takes it for. Then the steps since that
+/// run once more from there.
+namespace play
+
+struct Foresight {
+    priv twin: Option<qcserver.Twin> = .None
+    /// The state after each of the server's last corrections, by its mark.
+    priv known: Vec<(u8, Vec<u32>)> = []
+    /// Whether the last of them was all of it.
+    priv is_running: bool = false
+    /// Whether that will never come to anything on this level.
+    priv is_off: bool = false
+    /// The player's own clock after the last step that ran, in milliseconds, and the step's number.
+    priv clock: u32 = 0
+    priv done: u32 = 0
+    /// The last step that ever ran. What comes after it, nobody has seen yet.
+    priv newest: u32 = 0
+    /// What the player has seen and heard of the gun that the server hasn't confirmed.
+    priv cues: Vec<Cue> = []
+    /// The last step that the server had taken by the last snapshot.
+    priv heard: u32 = 0
+    /// Whether the gun lights up in the next picture.
+    priv flashes: bool = false
+    /// How often the program has failed.
+    priv faults: u64 = 0
+}
+
+/// Something about the gun that the player sees or hears once.
+priv struct Cue {
+    /// The step that it came with.
+    step: u32
+    kind: CueKind
+    /// What the gun had left then.
+    ammo: i32
+    /// Whether the step that ran once more has come to the same.
+    is_sure: bool = true
+}
+
+@derive(Eq)
+priv enum CueKind { Flash, Sound(str) }
+
+/// The channel on which a player's weapon sounds.
+priv const WEAPON_CHANNEL: i32 = 1
+
+/// How many steps lie between a shot here and the same one there at most, and how many if the gun has as much left.
+priv const CLOSE: u32 = 3
+priv const CLOSE_ENOUGH: u32 = 10
+
+/// A shot that this machine only finds out about so many steps later is for the server to show.
+priv const MAX_LATE: u32 = 8
+
+/// How many of the server's corrections the next one may build on.
+priv const MAX_KNOWN: u64 = 16
+
+/// A program that fails so often doesn't get any further here.
+priv const GIVES_UP_AFTER: u64 = 20
+
+/// Whether the player's guns fire with the key in a game on another machine.
+const SHOOTS_AT_ONCE: str = "cl_predict_weapons"
+
+/// Whether this machine runs the game's program ahead of the server. If not, it forgets what the server has told.
+fn Round.may_foresee(mut r: Round, mut link: netclient.Link) -> bool {
+    if !link.takes_forecasts() { return false }
+    if r.is_on(SHOOTS_AT_ONCE) && !r.waits_for_body() && !r.abroad.foresight.is_off { return true }
+    let _ = link.take_corrections()
+    r.abroad.foresight.rest()
+    false
+}
+
+priv fn Foresight.rest(mut f: Foresight) {
+    f.is_running = false
+    f.known.clear()
+    f.cues.clear()
+}
+
+/// Takes in what the server has put right, and runs all steps that haven't run since.
+fn Round.foresee(mut r: Round, mut link: netclient.Link) {
+    let f = std.mem.replace(mut r.abroad.foresight, Foresight {})
+    for (step, correction) in move link.take_corrections() { r.correct(mut f, step, correction) }
+    if f.is_running {
+        for taken in link.steps_since(f.done) { f.run(taken, r.seat.client.player, mut r.seat.echoes) }
+        f.forget_unsure()
+    }
+    r.abroad.foresight = f
+}
+
+/// Goes back to the state that the server had after this step.
+priv fn Round.correct(mut r: Round, mut f: Foresight, step: u32, correction: qw.Correction) {
+    if f.twin is .None {
+        f.twin = r.start_twin(correction.program)
+        if f.twin is .None { f.is_off = true }
+    }
+    let .Some(twin) = f.twin.take() else { return }
+    defer { f.twin = .Some(twin) }
+    if twin.layout().program != correction.program {
+        f.is_off = true
+        return
+    }
+    let words = if correction.base == qw.NO_MARK {
+        twin.first_state()
+    } else if f.known.find({ one => one.0 == correction.base }) is .Some(base) {
+        base.1
+    } else {
+        return
+    }
+    twin.keep_texts(correction.words)
+    for (place, word) in correction.words {
+        if place.to_u64() < words.len() { words[place.to_u64()] = qcserver.stored_word(word) }
+    }
+    f.is_running = correction.is_whole && (try twin.put(words)) is .Ok(_)
+    f.clock = correction.time
+    f.done = step
+    f.known.push((correction.mark, words))
+    if f.known.len() > MAX_KNOWN { f.known.drop_front(1) }
+    for cue in mut f.cues { if cue.step > step { cue.is_sure = false } }
+}
+
+/// The game's program on this level, if it's the one with this checksum.
+priv fn Round.start_twin(r: Round, program: u32) -> Option<qcserver.Twin> {
+    let server = r.game.server
+    if server.vm.program().checksum() != program { return .None }
+    let started = try qcserver.Twin.start(
+        server.vm.program().to_owned(), r.game.map, server.level()?, server.model_names()
+    )
+    started.ok()?
+}
+
+/// What to tell the server before the next step.
+fn Foresight.forecast(f: Foresight) -> qw.Forecast {
+    let .Some(twin) = f.twin else { return qw.Forecast { time: 0, sum: 0, base: qw.NO_MARK } }
+    qw.Forecast {
+        time: (f.clock & 0xffff).to_u16(), sum: twin.sum()
+        base: if f.known.is_empty() { qw.NO_MARK } else { f.known[f.known.len() - 1].0 }
+    }
+}
+
+/// Runs a step, and shows what the gun does in it.
+priv fn Foresight.run(mut f: Foresight, taken: qw.Taken, player: qcvm.Entity, mut echoes: Vec<Echo>) {
+    let .Some(twin) = f.twin.take() else { return }
+    defer { f.twin = .Some(twin) }
+    let qw.Taken { packet, step, before, after } = taken
+    f.done = packet
+    if step.milliseconds == 0 { return }
+    let result = provide { qcvm.Outside.Null } { try twin.step(step, f.clock, before, after) }
+    f.clock += step.milliseconds.to_u32()
+    let is_new = packet > f.newest
+    f.newest = std.num.max(f.newest, packet)
+    let .Ok(foreseen) = result else {
+        f.faults += 1
+        if f.faults >= GIVES_UP_AFTER { f.is_off = true }
+        return
+    }
+    let ammo = if (try twin.status()) is .Ok(status) { status.ammo } else { 0 }
+    if foreseen.flashes && f.cue(packet, .Flash, ammo, is_new) { f.flashes = true }
+    for event in move foreseen.events {
+        let .Sound { to, entity, channel, name, volume, attenuation, origin, options } = move event else { continue }
+        if channel != WEAPON_CHANNEL || !f.cue(packet, .Sound(name.clone()), ammo, is_new) { continue }
+        echoes.push(Echo {
+            events: [.Sound { to, entity: player, channel, name, volume, attenuation, origin, options }], sounds: []
+        })
+    }
+}
+
+/// Notes what the gun does, and says whether the player should see or hear it now.
+priv fn Foresight.cue(mut f: Foresight, step: u32, move kind: CueKind, ammo: i32, is_new: bool) -> bool {
+    if !is_new {
+        for cue in mut f.cues {
+            if cue.is_sure || !cue.is_same(step, kind, ammo) { continue }
+            cue.is_sure = true
+            return false
+        }
+        if f.newest - step > MAX_LATE { return false }
+    }
+    f.cues.push(Cue { step, kind, ammo })
+    true
+}
+
+/// Whether this is the same as what `step` did, which may be one with another number.
+priv fn Cue.is_same(c: Cue, step: u32, kind: CueKind, ammo: i32) -> bool {
+    let slack = if c.ammo == ammo { CLOSE_ENOUGH } else { CLOSE }
+    c.kind == kind && c.step + slack >= step && c.step <= step + slack
+}
+
+/// What ran once more and came to something else has been shown anyway, and the server won't.
+priv fn Foresight.forget_unsure(mut f: Foresight) { for cue in mut f.cues { cue.is_sure = true } }
+
+/// Has a snapshot show the gun as it is here, and nothing twice.
+fn Foresight.show_in(mut f: Foresight, mut snapshot: seen.Snapshot) {
+    if !f.is_running || f.is_off { return }
+    let .Some(twin) = f.twin else { return }
+    let .Ok(own) = try twin.status() else { return }
+    let told = snapshot.view.status.ammo
+    let (since, heard) = (f.heard, snapshot.heard)
+    f.heard = heard
+    let player = snapshot.player
+    snapshot.events.retain { event =>
+        !(event is .Sound { entity, channel, name, .. } && entity == player && channel == WEAPON_CHANNEL
+            && f.was_shown(.Sound(name.clone()), since, heard, told))
+    }
+    for thing in mut snapshot.view.things {
+        if thing.entity != player { continue }
+        if thing.effects & seen.EF_MUZZLEFLASH != 0 && f.was_shown(.Flash, since, heard, told) {
+            thing.effects &= ~seen.EF_MUZZLEFLASH
+        }
+        if f.flashes { thing.effects |= seen.EF_MUZZLEFLASH }
+    }
+    f.flashes = false
+    f.cues.retain { cue => cue.step + CLOSE_ENOUGH >= heard }
+    snapshot.view.status = seen.Status {
+        weapon: own.weapon, weapon_model: own.weapon_model, weapon_frame: own.weapon_frame, ammo: own.ammo
+        shells: own.shells, nails: own.nails, rockets: own.rockets, cells: own.cells, punch: own.punch
+        ..snapshot.view.status
+    }
+}
+
+/// Whether the player has had this already, which the server did in one of the steps after `since` and up to `heard`.
+priv fn Foresight.was_shown(mut f: Foresight, kind: CueKind, since: u32, heard: u32, ammo: i32) -> bool {
+    let at = f.cues.find_index { cue =>
+        let slack = if cue.ammo == ammo { CLOSE_ENOUGH } else { CLOSE }
+        cue.kind == kind && cue.step + slack > since && cue.step <= heard + slack
+    }
+    let .Some(found) = at else { return false }
+    let _ = f.cues.remove(found) catch { NotFound => return false }
+    true
+}

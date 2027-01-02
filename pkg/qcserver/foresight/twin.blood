@@ -1,0 +1,162 @@
+/// A server that plays one player ahead of the real one, on that player's own machine.
+///
+/// It has the level and the player, and nothing else: no monsters, no doors and no other players. So it's good for what
+/// the player's own code does with the controls, and not for what comes of that. The body's way isn't its business
+/// either. `movement` has worked that out already.
+namespace qcserver
+
+/// The player's place, that of `SOMETHING`, and the first place for what a step makes. Between those two are places to
+/// start from, without which a program can't bring a player back.
+priv const HERO: qcvm.Entity = qcvm.Entity { index: PLAYER_THEMSELF }
+priv const STARTS: [str; 3] = ["info_player_start", "info_player_coop", "info_player_deathmatch"]
+priv const FIRST_MADE: u64 = 6
+
+/// How much the program may do in one step. Of the mods that we have, none needs a hundredth of it.
+priv const WORK_A_STEP: u64 = 5_000_000
+
+pub struct Twin {
+    pub sv: Server
+    layout: PlayerLayout
+    /// The texts that came from the server, by what a state has for them.
+    texts: Map<u32, u32> = Map.new()
+    /// The program's variables that stand for an entity, whoever they belong to.
+    entity_globals: Vec<u64> = []
+}
+
+/// What a step did that the player sees or hears at once.
+@derive(Eq, Show)
+pub struct Foreseen {
+    pub events: Vec<seen.Event> = []
+    /// Whether the player's gun lights up.
+    pub flashes: bool = false
+}
+
+/// Starts a program on the level that the player is in. `models` are the game's models by their numbers. It's none if
+/// nobody could compare what the program keeps.
+pub fn Twin.start(move program: progs.Program, map: str, move level: collide.Level, models: [str]) -> Option<Twin>
+    fails { qcvm.Fault.Kind }
+{
+    let entity_globals = [
+        def.at for def in program.global_defs() if def.kind == .Entity && def.at < program.globals().len()
+    ]
+    let sv = Server.new(move program)
+    sv.vm.limits.work = .Some(WORK_A_STEP)
+    let hero = Client { name: "", parms: .Some([0.0; 16]), machine: .Ready, sends_steps: true }
+    sv.load_for_client(map, move level, models, [.Some(move hero)])?
+    let .Some(layout) = sv.player_layout() else { return .None }
+    while sv.vm.entities.len() < FIRST_MADE { let _ = sv.vm.entities.push() }
+    for i in 0..STARTS.len() {
+        let start = qcvm.Entity.at(FIRST_MADE - STARTS.len() + i)
+        sv.vm.set_word(start, .Classname, sv.vm.strings.keep(std.bytes.of_str(STARTS[i])))?
+    }
+    // Nothing is ever there, and no new entity gets the place.
+    sv.vm.entities.free(qcvm.Entity { index: SOMETHING }, std.f32.MAX)
+    .Some(Twin { sv, layout, entity_globals })
+}
+
+pub fn Twin.layout(t: Twin) -> view PlayerLayout { t.layout }
+
+/// Keeps the texts of a correction, which later ones may count on.
+pub fn Twin.keep_texts(mut t: Twin, words: [(u16, qw.StateWord)]) {
+    for (_, word) in words {
+        let .Text(text) = word else { continue }
+        let stored = stored_word(word)
+        if !t.texts.contains(stored) { t.texts.insert(stored, t.sv.vm.strings.keep(text.clone())) }
+    }
+}
+
+/// Goes back to what the server had.
+pub fn Twin.put(mut t: Twin, words: [u32]) fails { qcvm.Fault.Kind } {
+    t.sv.put_player_state(t.layout, HERO, words, t.texts)?
+}
+
+/// What the program keeps now.
+pub fn Twin.state(t: Twin) -> Vec<u32> { t.sv.player_state(t.layout, HERO) }
+
+/// A short sum over it, which the server compares with its own.
+pub fn Twin.sum(t: Twin) -> u16 { t.sv.player_sum(t.layout, HERO) }
+
+/// What it keeps before anything has run.
+pub fn Twin.first_state(t: Twin) -> Vec<u32> { t.sv.first_player_state(t.layout) }
+
+pub fn Twin.status(t: Twin) -> seen.Status fails { qcvm.Fault.Kind } { t.sv.status(HERO)? }
+
+/// Runs the program's part of a step that begins `at` this time on the player's own clock. The body goes from `before`
+/// to `after` in it.
+pub fn Twin.step(
+    mut t: Twin, step: movement.Step, at: u32, before: movement.Outcome, after: movement.Outcome
+) -> Foreseen needs { qcvm.Outside } fails { Failure } {
+    t.sv.vm.rest(std.u64.MAX)
+    t.sv.put_out_flash() ?? {}
+    let clock = at
+    let stand = before
+    for part in step.parts() {
+        t.sv.vm.time = seconds_of(clock)
+        try { t.take_step(part, stand, after)? } catch {
+            kind => {
+                let _ = t.sv.take_events()
+                fail t.sv.failure(HERO, move kind)
+            }
+        }
+        clock += part.milliseconds.to_u32()
+        stand = after
+    }
+    let flashes = (t.sv.whole(HERO, .Effects) ?? 0) & seen.EF_MUZZLEFLASH != 0
+    Foreseen { events: t.sv.take_events(), flashes }
+}
+
+/// Takes the light off the gun, as a server does after each frame.
+priv fn Server.put_out_flash(mut sv: Server) fails { qcvm.Fault.Kind } {
+    let effects = sv.whole(HERO, .Effects)?
+    sv.vm.set_float(HERO, .Effects, (effects & ~seen.EF_MUZZLEFLASH).to_f32())?
+}
+
+priv fn Twin.take_step(mut t: Twin, step: movement.Step, before: movement.Outcome, after: movement.Outcome)
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    t.sv.stand_as(before)?
+    let dt = t.sv.hold_controls(HERO, step)?
+    if t.sv.begin_step(HERO, dt)? {
+        t.sv.stand_as(after)?
+        t.sv.run_if_any(HERO, .PlayerPostThink)?
+    }
+    t.forget_things()
+}
+
+/// Puts the player's body where it is by now.
+priv fn Server.stand_as(mut sv: Server, stand: movement.Outcome) fails { qcvm.Fault.Kind } {
+    let movement.Outcome { body, depth, liquid, .. } = stand
+    sv.vm.set_vector(HERO, .Origin, body.origin)?
+    sv.vm.set_vector(HERO, .Oldorigin, body.origin)?
+    sv.vm.set_vector(HERO, .Velocity, body.velocity)?
+    // Whoever turned the player's head has done so by now.
+    sv.vm.set_float(HERO, .Fixangle, 0.0)?
+    sv.vm.set_float(HERO, .Waterlevel, depth.to_f32())?
+    sv.vm.set_float(HERO, .Watertype, liquid.to_f32())?
+    if body.is_on_ground {
+        sv.stand_on(HERO, qcvm.WORLD)?
+    } else {
+        sv.vm.remove_flag(HERO, qcvm.FL_ONGROUND)?
+    }
+}
+
+/// Takes away what the step has made, such as a rocket. Whatever names it means `SOMETHING` from then on, which has
+/// nothing.
+priv fn Twin.forget_things(mut t: Twin) {
+    t.sv.vm.entities.zero(qcvm.Entity { index: SOMETHING })
+    if t.sv.vm.entities.len() <= FIRST_MADE { return }
+    for i in FIRST_MADE..t.sv.vm.entities.len() { t.sv.unlink(qcvm.Entity.at(i)) }
+    t.sv.vm.entities.truncate(FIRST_MADE)
+    for at in t.entity_globals {
+        if t.sv.vm.globals.word(at) > SOMETHING { t.sv.vm.globals.set_word(at, SOMETHING) }
+    }
+    let row = HERO.slot() * t.sv.vm.entities.width()
+    for slot in t.layout.slots {
+        let at = match slot.place {
+            .Own(at) if slot.kind == .Entity => row + at
+            .World(at) if slot.kind == .Entity => at
+            _ => continue
+        }
+        if t.sv.vm.entities.fields().word(at) > SOMETHING { t.sv.vm.entities.set_word(at, SOMETHING) }
+    }
+}

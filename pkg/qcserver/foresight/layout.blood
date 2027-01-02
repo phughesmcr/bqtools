@@ -1,0 +1,152 @@
+/// What a program keeps of one player, as a row of numbered words that two machines with the same program can compare.
+///
+/// Those are the fields of the player, the globals, the fields of the world, and what the player brought into the
+/// level. What the engine sets itself isn't in it: each side knows that anyway, or has it from elsewhere.
+namespace qcserver
+
+/// Which words there are. Every machine with the same program comes to the same ones in the same order.
+pub struct PlayerLayout {
+    /// The checksum of the program.
+    pub program: u32
+    priv slots: Vec<Slot>
+    /// How many of them are the player's own fields. Those come first.
+    priv own: u64
+}
+
+@derive(Copy)
+priv struct Slot {
+    place: WordPlace
+    kind: WordKind = .Plain
+    /// These bits of a whole number are left out.
+    hidden: i32 = 0
+}
+
+@derive(Copy)
+priv enum WordPlace {
+    /// One of the player's fields.
+    Own(u64)
+    Global(u64)
+    /// One of the world's fields.
+    World(u64)
+    /// What the player brought into the level.
+    Parm(u64)
+}
+
+@derive(Copy, Eq)
+priv enum WordKind { Plain, Text, Entity }
+
+/// The most words that a layout has. Their numbers go over the wire in two bytes.
+priv const MAX_SLOTS: u64 = 1 << 16
+
+// What the engine sets before each call, or leaves behind from the last one, and what it counts.
+priv const ENGINES_GLOBALS: [str; 45] = [
+    "self", "other", "world", "time", "frametime", "force_retouch", "mapname", "msg_entity", "newmis", "activator"
+    "trace_allsolid", "trace_startsolid", "trace_fraction", "trace_endpos", "trace_plane_normal", "trace_plane_dist"
+    "trace_ent", "trace_inopen", "trace_inwater", "v_forward", "v_up", "v_right", "input_angles", "input_movevalues"
+    "input_buttons", "input_impulse", "input_timelength", "physics_mode", "clientcommandframe", "servercommandframe"
+    "trace_endcontents", "trace_surfaceflags", "trace_surfacename", "trace_dphitcontents", "trace_dphittexturename"
+    "trace_dpstartcontents", "trace_dphitq3surfaceflags", "trace_networkentity", "trace_brush_id", "serverflags"
+    "total_monsters", "killed_monsters", "framecount", "movedist", "found_secrets"
+]
+
+// What follows from the body or comes with every packet, and what others leave on a player without asking.
+priv const ENGINES_FIELDS: [str; 29] = [
+    "origin", "oldorigin", "velocity", "absmin", "absmax", "angles", "v_angle", "button0", "button1", "button2"
+    "button3", "button4", "button5", "button6", "button7", "button8", "buttonuse", "movement", "groundentity"
+    "waterlevel", "watertype", "idealpitch", "fixangle", "dmg_take", "dmg_save", "dmg_inflictor", "ping", "chain"
+    // How fast the player fell, which only the sound of landing needs. A guess at the body is never quite right.
+    "jump_flag"
+]
+
+/// The words of this server's program, or none if there are too many.
+pub fn Server.player_layout(sv: Server) -> Option<PlayerLayout> {
+    let program = sv.vm.program()
+    let fields = fields_of(program)
+    let left_out = names_among(ENGINES_FIELDS)
+    if sv.is_for_quakeworld() { let _ = left_out.insert("teleport_time") }
+    let slots: Vec<Slot> = []
+    for at in 0..fields.len() {
+        let (name, kind) = fields[at]
+        if left_out.contains(name) { continue }
+        let hidden = match name {
+            "flags" => qcvm.FL_ONGROUND | qcvm.FL_PARTIALGROUND
+            "effects" => seen.EF_MUZZLEFLASH
+            _ => 0
+        }
+        slots.push(Slot { place: .Own(at), kind, hidden })
+    }
+    let own = slots.len()
+    slots.append_move(global_slots(program))
+    for at in 0..fields.len() { slots.push(Slot { place: .World(at), kind: fields[at].1 }) }
+    for i in 0..PARM_COUNT { slots.push(Slot { place: .Parm(i) }) }
+    if slots.len() > MAX_SLOTS { return .None }
+    .Some(PlayerLayout { program: program.checksum(), slots, own })
+}
+
+/// How many numbers a player takes from one level into the next.
+priv const PARM_COUNT: u64 = 16
+
+/// The names, with those of the parts of a vector.
+priv fn names_among(names: [str]) -> Set<str> {
+    let all: Set<str> = Set.new()
+    for name in names {
+        for part in ["", "_x", "_y", "_z"] { let _ = all.insert("$name$part") }
+    }
+    all
+}
+
+/// The name and the kind of each word that an entity has in the program's file. A machine can add more for itself.
+priv fn fields_of(program: progs.Program) -> Vec<(str, WordKind)> {
+    let fields: Vec<(str, WordKind)> = Vec.filled(program.entity_width(), ("", .Plain))
+    for def in program.field_defs() {
+        for at in def.at..std.num.min(def.at + width_of(def), fields.len()) {
+            fields[at] = (program.name(def.name), kind_of(def))
+        }
+    }
+    fields
+}
+
+/// The program's variables, without its constants, the locals of its functions, and what's the engine's.
+priv fn global_slots(program: progs.Program) -> Vec<Slot> {
+    let is_known = Vec.filled(program.globals().len(), false)
+    for at in 0..progs.RESERVED { is_known[at] = true }
+    for f in program.functions() {
+        for at in f.first_local..std.num.min(f.first_local + f.locals, is_known.len()) { is_known[at] = true }
+    }
+    let left_out = names_among(ENGINES_GLOBALS)
+    let slots: Vec<Slot> = []
+    for def in program.global_defs() {
+        if !def.is_saved || left_out.contains(program.name(def.name)) { continue }
+        for at in def.at..def.at + width_of(def) {
+            if is_known[at] { continue }
+            is_known[at] = true
+            slots.push(Slot { place: .Global(at), kind: kind_of(def) })
+        }
+    }
+    slots
+}
+
+priv fn width_of(def: progs.Def) -> u64 { if def.kind == .Void { 0 } else { def.kind.width() } }
+
+priv fn kind_of(def: progs.Def) -> WordKind {
+    match def.kind {
+        .Text => .Text
+        .Entity => .Entity
+        _ => .Plain
+    }
+}
+
+pub fn PlayerLayout.len(l: PlayerLayout) -> u64 { l.slots.len() }
+
+/// What a word is about, for somebody who looks for a mistake.
+pub fn Server.slot_name(sv: Server, l: PlayerLayout, place: u64) -> str {
+    let program = sv.vm.program()
+    let (defs, at, owner) = match l.slots[place].place {
+        .Own(at) => (program.field_defs(), at, "player.")
+        .World(at) => (program.field_defs(), at, "world.")
+        .Global(at) => (program.global_defs(), at, "")
+        .Parm(i) => return "parm${i + 1}"
+    }
+    let def = defs.find { def => def.at <= at && at < def.at + width_of(def) }
+    "$owner${if def is .Some(found) { program.name(found.name) } else { "?" }}"
+}

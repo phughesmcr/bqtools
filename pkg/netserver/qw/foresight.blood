@@ -1,0 +1,177 @@
+/// Players whose machines run the game's own program ahead of the server, so that their weapons fire at once.
+///
+/// Each packet says what such a machine takes for the program's state before its step. Here that's compared with what
+/// the state is. If they differ, or the machine doesn't know the state yet, an answer says what it is.
+///
+/// The program compares times all the time, and has to find the same one in the same step at both ends. So each of
+/// these players has a clock of their own, which goes by the lengths of their steps. It stays close to the server's.
+namespace netserver
+
+/// What the server knows of such a machine.
+struct Foresight {
+    priv layout: qcserver.PlayerLayout
+    /// What came with this packet, for its steps.
+    priv forecast: Option<qw.Forecast> = .None
+    /// When the player's last step ended, by their own clock in milliseconds. They have none while their machine
+    /// foresees nothing, as they don't want it to.
+    priv clock: Option<u32> = .None
+    /// The last correction that the machine has, by its mark.
+    priv base: u8 = qw.NO_MARK
+    /// Whether the machine has something wrong, as far as the last packet tells.
+    priv is_wrong: bool = false
+    /// The mark of the last correction.
+    priv mark: u8 = qw.NO_MARK
+    /// The corrections that the next one may build on, from the oldest on.
+    priv told: Vec<Told> = []
+    /// How many answers have gone out since the last correction.
+    priv silent: u64 = 0
+}
+
+/// The state as the player's machine has it after a correction.
+priv struct Told {
+    mark: u8
+    is_whole: bool
+    words: Vec<u32>
+}
+
+/// How far a player's clock may be from the server's, in milliseconds.
+priv const MAX_APART: u32 = 150
+
+/// While a correction is on its way, what the machine says is wrong anyway. Others follow in case it gets lost, the
+/// first after so many answers and each of the next an answer later.
+priv const RESENDS_AFTER: u64 = 2
+
+/// How many corrections are remembered that the machine may have.
+priv const MAX_TOLD: u64 = 16
+
+/// A word takes two or three bytes, and its number before that.
+priv const MAX_WORD: u64 = 7
+/// What a correction has besides its words.
+priv const CORRECTION_HEAD: u64 = 14
+/// The largest correction. What doesn't fit goes with the next one.
+priv const MAX_CORRECTION: u64 = 1000
+/// And how much of an answer one may take.
+priv const CORRECTIONS_SHARE: f64 = 0.7
+
+/// The server's own time in milliseconds.
+priv fn clock_of(server: qcserver.Server) -> u32 { (server.vm.time * 1000.0).to_u32_sat() }
+
+/// How many milliseconds two bytes have room for.
+priv const ROUND: u32 = 1 << 16
+priv const HALF_ROUND: u32 = ROUND / 2
+
+/// The time with the last two bytes `short` that's closest to `now`.
+priv fn unshortened(short: u16, now: u32) -> u32 {
+    let same = (now & ~0xffff) + short.to_u32()
+    if same >= now + HALF_ROUND { return same.saturating_sub(ROUND) }
+    if same + HALF_ROUND < now { same + ROUND } else { same }
+}
+
+/// Notes what a player's machine foresees. One that says nothing of the kind plays as everywhere else.
+fn Seat.take_forecast(mut seat: Seat, server: qcserver.Server, forecast: qw.Forecast) {
+    seat.with_qw { _, state =>
+        if !state.extensions.takes_corrections() || state.watch is .Some(_) { return }
+        let program = server.vm.program().checksum()
+        if state.foresight is .Some(known) && known.layout.program == program {
+            slot.change(mut state.foresight) { mut foresight => foresight.forecast = .Some(forecast) }
+            return
+        }
+        // A new program has other words, and nothing of what was told means anything now.
+        let .Some(layout) = server.player_layout() else { return }
+        state.foresight = .Some(Foresight { layout, forecast: .Some(forecast) })
+    }
+}
+
+/// Takes the steps that came with a packet, of which the one with this `number` is new.
+fn Foresight.walk(
+    mut f: Foresight, mut server: qcserver.Server, e: qcvm.Entity, steps: [movement.Step], number: u32
+) -> Vec<qcserver.Failure> needs { qcvm.Outside } {
+    let .Some(forecast) = f.forecast.take() else {
+        f.rest()
+        return step_through(mut server, e, steps)
+    }
+    f.base = forecast.base
+    let now = clock_of(server)
+    let claimed = unshortened(forecast.time, now)
+    let is_close = claimed + MAX_APART >= now && claimed <= now + MAX_APART
+    let start = if is_close { claimed } else { now }
+    let before: u32 = 0
+    for step in steps { if step.number != number { before += step.milliseconds.to_u32() } }
+    let clock = std.num.max(f.clock ?? 0, start.saturating_sub(before))
+    let failures: Vec<qcserver.Failure> = []
+    for step in steps {
+        if step.number == number {
+            clock = std.num.max(clock, start)
+            let has_all = f.told.any { told => told.mark == f.base && told.is_whole }
+            f.is_wrong = clock != claimed || !has_all || forecast.sum != server.player_sum(f.layout, e)
+        }
+        if server.step_player(e, step, .Some(clock)) is .Some(failure) { failures.push(failure) }
+        clock += step.milliseconds.to_u32()
+    }
+    f.clock = .Some(clock)
+    failures
+}
+
+/// Has the player go by the server's clock again, and forgets what their machine knows. The marks go on, as a
+/// correction may still be on its way.
+priv fn Foresight.rest(mut f: Foresight) {
+    f.clock = .None
+    f.is_wrong = false
+    f.told.clear()
+}
+
+/// Takes a step of somebody from whom nothing comes.
+fn Foresight.idle(mut f: Foresight, mut server: qcserver.Server, e: qcvm.Entity, step: movement.Step)
+    -> Option<qcserver.Failure> needs { qcvm.Outside }
+{
+    let .Some(clock) = f.clock else { return server.step_player(e, step) }
+    let start = std.num.max(clock, clock_of(server))
+    f.clock = .Some(start + step.milliseconds.to_u32())
+    server.step_player(e, step, .Some(start))
+}
+
+/// What an answer has to say about the player's guess, if anything. It has up to `room` bytes.
+fn Foresight.correct(
+    mut f: Foresight, server: qcserver.Server, e: qcvm.Entity, room: u64
+) -> Option<qw.Correction> {
+    f.silent += 1
+    if !f.is_wrong { return .None }
+    let (base, known) = if f.told.find_index({ told => told.mark == f.base }) is .Some(at) {
+        // Nothing builds on an older one again.
+        f.told.drop_front(at)
+        (f.base, f.told[0].words.clone())
+    } else {
+        (qw.NO_MARK, server.first_player_state(f.layout))
+    }
+    let is_up_to_date = f.told.is_empty() || f.told[f.told.len() - 1].mark == f.base
+    if !is_up_to_date && f.silent < RESENDS_AFTER + f.told.len() { return .None }
+    let now = server.player_state(f.layout, e)
+    let share = (room.to_f64() * CORRECTIONS_SHARE).to_u64()
+    let left = std.num.min(share, MAX_CORRECTION).saturating_sub(CORRECTION_HEAD)
+    let words: Vec<(u16, qw.StateWord)> = []
+    let is_whole = for place in 0..now.len() {
+        if now[place] == known[place] { continue }
+        let word = server.state_word(f.layout, e, place)
+        let cost = MAX_WORD + if word is .Text(text) { text.len() } else { 0 }
+        if cost > left { break false }
+        left -= cost
+        known[place] = now[place]
+        words.push((place.to_u16(), word))
+    } else {
+        true
+    }
+    // With no room for any of it, the next answer may have some.
+    if words.is_empty() && !is_whole { return .None }
+    f.mark = qw.next_mark(f.mark)
+    if f.told.len() == MAX_TOLD { f.told.drop_front(1) }
+    f.told.push(Told { mark: f.mark, is_whole, words: known })
+    f.silent = 0
+    .Some(qw.Correction { mark: f.mark, base, program: f.layout.program, time: f.clock ?? 0, is_whole, words })
+}
+
+/// The same for a player of whom it isn't sure that their machine foresees anything.
+fn QwState.correct(mut s: QwState, server: qcserver.Server, e: qcvm.Entity, room: u64) -> Option<qw.Correction> {
+    let foresight = s.foresight.take()?
+    defer { s.foresight = .Some(foresight) }
+    foresight.correct(server, e, room)
+}

@@ -1,0 +1,150 @@
+/// What lets a player's machine run the game's own program ahead of the server, for our own machines at both ends.
+///
+/// With each step the player's machine says what it takes for the state of the program before it: a `Forecast`. As long
+/// as that's right, the server says nothing. Otherwise it answers with a `Correction`, which builds on the last one
+/// that arrived. What the numbered words of a state are is up to both sides, which have the same program.
+namespace qw
+
+/// The state of the program before a player's step, as the player's machine has worked it out.
+@derive(Copy, Eq, Show)
+pub struct Forecast {
+    /// When the step begins by the player's own clock, in milliseconds. It starts over after a minute.
+    pub time: u16
+    /// A short sum over the state.
+    pub sum: u16
+    /// The mark of the last correction that's in it, or `NO_MARK`.
+    pub base: u8
+}
+
+/// The mark of what a program starts with. All corrections have others.
+pub const NO_MARK: u8 = 0
+
+/// The mark of the correction after the one with this mark, or of the first after `NO_MARK`.
+pub fn next_mark(mark: u8) -> u8 { mark % 255 + 1 }
+
+/// The state after the last step that the server has.
+@derive(Eq, Show)
+pub struct Correction {
+    pub mark: u8
+    /// The mark of the correction that it builds on.
+    pub base: u8
+    /// The checksum of the server's program. With another one, the numbers of the words mean something else.
+    pub program: u32
+    /// The player's own clock then, in milliseconds.
+    pub time: u32
+    /// Whether that's all. Otherwise the rest comes with the next one, which builds on this.
+    pub is_whole: bool
+    /// The words that differ, in the order of their places.
+    pub words: Vec<(u16, StateWord)>
+}
+
+/// A word of a program's state.
+@derive(Eq, Show)
+pub enum StateWord {
+    Number(u32)
+    /// A text that isn't in the program's file.
+    Text(Vec<u8>)
+}
+
+// How a word is written. That's in the upper bits of its first byte. The others say how many words lie between it and
+// the last one.
+priv const NOTHING: u8 = 0
+/// A float that's a whole number, in one byte or in two.
+priv const SMALL: u8 = 1
+priv const LARGER: u8 = 2
+/// What stands for 0 in them.
+priv const SMALL_ZERO: f32 = 128.0
+priv const LARGER_ZERO: f32 = 32_768.0
+/// The number of something, in two bytes.
+priv const SHORT: u8 = 3
+priv const ALL_BYTES: u8 = 4
+priv const LETTERS: u8 = 5
+priv const KIND_SHIFT: u8 = 5
+/// Instead of a distance: the place comes in two bytes of its own.
+priv const FAR: u8 = 31
+
+fn Writer.forecast(mut w: Writer, f: Forecast) {
+    w.base.byte(REQUEST_FORECAST)
+    w.base.bytes.push_u16_le(f.time)
+    w.base.bytes.push_u16_le(f.sum)
+    w.base.byte(f.base)
+}
+
+fn Reader.forecast(mut r: Reader) -> Forecast fails { protocol.Error } {
+    Forecast { time: r.base.short()?.to_u16(), sum: r.base.short()?.to_u16(), base: r.base.byte()? }
+}
+
+fn Writer.correction(mut w: Writer, c: Correction) fails { protocol.Unfit } {
+    if !w.extensions.takes_corrections() { fail protocol.Unfit {} }
+    w.base.byte(CORRECTION)
+    w.base.pair(c.mark, c.base)
+    w.base.bytes.push_u32_le(c.program)
+    w.base.bytes.push_u32_le(c.time)
+    w.base.byte(if c.is_whole { 1 } else { 0 })
+    w.base.short(std.num.min(c.words.len(), 65_536).to_u32())?
+    let next: u32 = 0
+    for (place, word) in c.words {
+        if place.to_u32() < next { fail protocol.Unfit {} }
+        w.state_word(place, place.to_u32() - next, word)?
+        next = place.to_u32() + 1
+    }
+}
+
+priv fn Writer.state_word(mut w: Writer, place: u16, distance: u32, word: StateWord) fails { protocol.Unfit } {
+    let kind = word.kind() << KIND_SHIFT
+    if distance < FAR.to_u32() {
+        w.base.byte(kind | distance.to_u8())
+    } else {
+        w.base.byte(kind | FAR)
+        w.base.bytes.push_u16_le(place)
+    }
+    match word {
+        .Text(text) => w.counted(text)?
+        .Number(x) => match word.kind() {
+            NOTHING => {}
+            SMALL => w.base.byte((std.f32.from_bits(x) + SMALL_ZERO).to_u8())
+            LARGER => w.base.bytes.push_u16_le((std.f32.from_bits(x) + LARGER_ZERO).to_u16())
+            SHORT => w.base.bytes.push_u16_le(x.to_u16())
+            _ => w.base.bytes.push_u32_le(x)
+        }
+    }
+}
+
+/// The shortest way to write it.
+priv fn StateWord.kind(word: StateWord) -> u8 {
+    let .Number(x) = word else { return LETTERS }
+    if x == 0 { return NOTHING }
+    if x < 65_536 { return SHORT }
+    let number = std.f32.from_bits(x)
+    let is_whole = number.abs() < LARGER_ZERO && number.to_i16().to_f32().to_bits() == x
+    if !is_whole { ALL_BYTES } else if number.abs() < SMALL_ZERO { SMALL } else { LARGER }
+}
+
+fn Reader.correction(mut r: Reader) -> Correction fails { protocol.Error } {
+    let (mark, base) = (r.base.byte()?, r.base.byte()?)
+    if mark == NO_MARK { fail .Nonsense }
+    let (program, time, is_whole) = (r.base.unsigned()?, r.base.unsigned()?, r.base.byte()? != 0)
+    let words: Vec<(u16, StateWord)> = []
+    let next: u32 = 0
+    for _ in 0..r.base.short()? {
+        let head = r.base.byte()?
+        let distance = head & FAR
+        let place = if distance == FAR { r.base.short()? } else { next + distance.to_u32() }
+        if place < next || place > 65_535 { fail .Nonsense }
+        words.push((place.to_u16(), r.state_word(head >> KIND_SHIFT)?))
+        next = place + 1
+    }
+    Correction { mark, base, program, time, is_whole, words }
+}
+
+priv fn Reader.state_word(mut r: Reader, kind: u8) -> StateWord fails { protocol.Error } {
+    match kind {
+        NOTHING => .Number(0)
+        SMALL => .Number((r.base.byte()?.to_f32() - SMALL_ZERO).to_bits())
+        LARGER => .Number((r.base.short()?.to_f32() - LARGER_ZERO).to_bits())
+        SHORT => .Number(r.base.short()?)
+        ALL_BYTES => .Number(r.base.unsigned()?)
+        LETTERS => .Text(r.counted()?)
+        _ => fail .Nonsense
+    }
+}
