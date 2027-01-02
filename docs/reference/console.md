@@ -10,7 +10,7 @@ The key `` ` `` opens it, under Escape on most keyboards. It takes commands, set
 
 | Key | What it does |
 |---|---|
-| Tab | Finish a name: a command, a level after `map`, a mod after `game`, a save after `load` |
+| Tab | Finish a name: a command, a level after `map`, a mod after `game`, a save after `load`, a recording after `playdemo` |
 | Up and Down | Lines from before, also from the last time |
 | Page Up and Page Down | Look back at what was said. With Ctrl, Home and End go to the first and the last of it |
 | Ctrl and `U` | Clear the line |
