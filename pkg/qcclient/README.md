@@ -46,6 +46,8 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |
 | It can change | Its own sounds while they play, with `soundupdate` and `stopsound`. `getsoundtime` says how far they are |
 
+**A weapon that fires with the key**, and not once the server has answered, takes both halves of a mod. The server's half sends the weapon's state with `SendEntity`, as it is after `input_sequence`. The player's half starts from there, and goes through the steps that the server hasn't had: `getinputstate(step)` from `servercommandframe + 1` to `clientcommandframe`. Both call the same function for a step. In QuakeWorld's protocol, which players get from our servers, the news and the step it's about come together. [A test](../play/together/predicted_gun_tests.blood) has all of such a gun. With 150 ms to the server it fires in the picture of the key press, and its ammunition never goes back. The same source did that in FTEQW too.
+
 If a program has `CSQC_UpdateView`, that draws all that shows, and its `CSQC_DrawHud` isn't called, as in FTEQW. Ironwail only knows `CSQC_DrawHud` and `CSQC_DrawScores`, so Arcane Dimensions, which has all three, draws its bar in another way there.
 
 A `menu.dat` has `m_init`, `m_shutdown`, `m_toggle`, `m_draw`, `m_keydown`, `m_keyup`, `Menu_InputEvent` and `m_consolecommand`. It can ask about [the window, the game and the other games](../qcvm/table/menu.blood), and about keys and settings. It can't ask for servers to join or open a web page.
@@ -66,7 +68,8 @@ What programs may do:
 - **In a joined game, `cvar("teamplay")` is the server's**, and so are the other rules of a game. In FTEQW it's the player's own setting, and a program has to ask with `serverkey`.
 - **`CSQC_Parse_Print` always hears of level 2**, as Quake's servers don't tell how important a text is.
 - **Places and angles come in full**, a place as a float and an angle in 65,536ths of a circle. FTEQW does the same on most of its servers. On the others, and on servers of bqtools before 0.1.6, a place has steps of an eighth and ends at 4096.
-- **What a program's own things touch** calls functions that have the builtins of the game's side only, so they can't draw or read messages.
+- **A program that reads a message wrong is told**, when it reads more or less than the game wrote: "CSQC_Ent_Update read 7 bytes, and the game wrote 9, the first of them 3, for entity 41, monster_ogre, by ogre_send". Each function hears it once for messages that begin with the same byte. FTEQW has less to say, and says it each time.
+- **`touch` and `blocked` of a program's own things** are called once the move that met something is over, or at the end of the builtin that made it. In FTEQW that's in the middle of the move.
 
 What the page looks like:
 
