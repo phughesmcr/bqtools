@@ -35,6 +35,8 @@ Some games ask which team you want. Press the digit of an answer, or choose with
 
 Your weapons fire with the key too, in any mod, if the server is bqserver or a game that bqplay hosts, and both are 0.1.7 or newer. You hear the shot, see the flash and the kick, and have a round less in the same picture. Your machine runs the mod's own program for that, ahead of the server.
 
+https://github.com/user-attachments/assets/55b24ec8-e23c-48a8-b1a0-de0bc2205e8a
+
 - **What you hit is up to the server.** Blood, damage, rockets and nails show as soon as it says so.
 - **Now and then a shot wasn't one.** If something happened that your machine couldn't know yet, such as that you were hit and died, it has shown a shot that the server never fired.
 - **Some shots still wait.** In Quake it was 1 in 190 at most. In Alkaline, a large mod, it was between 3 and 10 in 100, depending on the level, and in Arcane Dimensions fewer than 1 in 100. [How we measured that](../../bench/README.md#guns-on-bad-lines).
