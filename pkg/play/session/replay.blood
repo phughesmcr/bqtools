@@ -1,0 +1,174 @@
+/// Plays a level again as the player played it, and lets them take over at any moment.
+///
+/// A recording has what the player saw, and any engine can show it. A replay has what the player did, and the game
+/// itself runs again with that. So whoever watches is in a real game, and only has to fire to play on from there.
+namespace play
+
+/// How many times as fast as life a replay can go by.
+priv const FASTEST: u64 = 8
+
+/// A level from a save on, with all that came to the game since.
+struct Replay {
+    /// The name of its file, with its ending.
+    name: str
+    save: Vec<u8>
+    ticks: Vec<Tick>
+    /// Each with the number of the tick that it came before.
+    deeds: Vec<(u64, Deed)>
+    /// What the game left behind at the start of some ticks: see `qcserver.Mark.footprint`.
+    footprints: Vec<(u64, u64)>
+    /// How many ticks have been.
+    at: u64 = 0
+    /// How many pictures of it go by in the time of one.
+    speed: u64 = 1
+    /// Whether the game has gone another way than it did, and the player knows.
+    has_strayed: bool = false
+}
+
+/// What there was since the tape began, for who starts from this save of that moment.
+fn Tape.replay(t: Tape, name: str, move save: Vec<u8>) -> Replay {
+    Replay {
+        name: name.clone()
+        save
+        ticks: t.ticks.clone()
+        deeds: t.deeds.clone()
+        footprints: [(moored.tick, moored.mark.footprint()) for moored in t.marks]
+    }
+}
+
+/// What a file is called that the player gave no name for, and how all of them end.
+priv const REPLAY: str = engine.REPLAY
+
+/// Writes down the level so far, from its start or from the save that it went on from.
+fn Round.save_replay(mut r: Round, name: str, now: f64) needs { std.sys.Fs } {
+    let .Some(folder) = r.folder else { return r.say("Can't save a replay: $NO_FOLDER", now) }
+    if r.reason_for_no_past() is .Some(why) { return r.say(why, now) }
+    let .Some(tape) = r.rewind.tape else { return }
+    let file = if name.is_empty() { next_name(folder, r.game.map, REPLAY) } else { with_ending(name, REPLAY) }
+    let then = r.game.clone()
+    then.server.go_back(tape.start())
+    try {
+        let save = then.save_to_share(r.seat.client.title)?
+        r.tell_of(file, folder.write(.Recording, file, tape.replay(file, move save).to_file())?, now)
+    } catch {
+        error => r.say(lettering.readable("Can't save a replay: ${error.message()}"), now)
+    }
+}
+
+/// Starts the replay of that name, and returns whether there is one.
+fn Session.play_replay(mut s: Session, name: str, now: f64) -> bool needs { std.sys.Fs, qcvm.Outside, Printed } {
+    let file = with_ending(name, REPLAY)
+    let .Some(folder) = s.round.folder else { return false }
+    let .Ok(.Some(bytes)) = try folder.read(.Recording, file) else { return false }
+    let replay = Replay.from_file(file, bytes) catch {
+        bad => {
+            s.round.say(lettering.readable("Can't play $file: ${bad.message()}"), now)
+            return true
+        }
+    }
+    // Whoever asks for one wants to see it, and not the menu.
+    s.round.seat.client.cover = .Clear
+    s.set_off(.Replay(move replay), now)
+    true
+}
+
+/// Goes on with a replay, now that the game is where it begins.
+fn Round.begin_replay(mut r: Round, move replay: Replay, now: f64) {
+    // That has done its work, and can be large.
+    replay.save = []
+    r.replay = .Some(move replay)
+    r.say("Fire to play on yourself", now)
+}
+
+/// Whether the game goes on as it did once, and not by what the player does.
+pub fn Round.shows_replay(r: Round) -> bool { r.replay is .Some(_) }
+
+/// How many pictures of the game go by in the time of one.
+fn Round.haste(r: Round) -> u64 { if r.replay is .Some(replay) { replay.speed } else { 1 } }
+
+/// Runs the next picture of the replay: one tick, or several if the game went faster than life.
+fn Session.run_replay(mut s: Session, move replay: Replay, now: f64) needs { qcvm.Outside } fails { engine.Error } {
+    let player = s.round.seat.client.player
+    s.round.look_for_footprint(mut replay, now)
+    let is_first = true
+    while replay.at < replay.ticks.len() && (is_first || !replay.ticks[replay.at].is_first) {
+        for (at, deed) in replay.deeds[replay.deeds_before(replay.at)..] {
+            if at > replay.at { break }
+            s.round.do_as_then(deed, now)
+        }
+        let tick = replay.ticks[replay.at]
+        s.round.seat.client.controls.face(tick.input.angles)
+        s.round.game.server.set_input(player, tick.input) catch { kind => s.round.complain(kind, now) }
+        s.round.keep_tick(tick.step, is_first)
+        s.round.report(s.round.game.frame(tick.step, is_first)?, now)
+        replay.at += 1
+        is_first = false
+        if s.round.game.wanted_level() is .Some(_) { return }
+    }
+    if replay.at == replay.ticks.len() { return s.round.rewind.stop_at_end() }
+    s.round.replay = .Some(move replay)
+}
+
+/// How many deeds came before those of this tick.
+priv fn Replay.deeds_before(r: Replay, tick: u64) -> u64 {
+    let (low, high) = (0u64, r.deeds.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if r.deeds[middle].0 < tick { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// Has something come to the game again. A file can say anything, so only what changes the level counts.
+priv fn Round.do_as_then(mut r: Round, deed: Deed, now: f64) needs { qcvm.Outside } {
+    if deed is .Line(text, _) {
+        let .Some(line) = console.Line.from_text(text) else { return }
+        if !r.game.server.changes_level(line) { return }
+    }
+    r.keep_deed(deed.clone())
+    r.do_again(deed) catch { kind => r.complain(kind, now) }
+}
+
+/// Compares the game with how it was, and tells the player once if it has gone another way.
+priv fn Round.look_for_footprint(mut r: Round, mut replay: Replay, now: f64) {
+    if replay.has_strayed { return }
+    let .Some(known) = replay.footprints.find { entry => entry.0 == replay.at } else { return }
+    if r.game.server.footprint() == known.1 { return }
+    replay.has_strayed = true
+    r.say("From here on the game goes another way than it did", now)
+    r.note("Another version of bqtools, of the mod or of the level can do that, and so can a setting.")
+}
+
+/// Has the player play on from here.
+priv fn Session.take_over(mut s: Session, now: f64) {
+    s.round.replay = .None
+    s.round.seat.client.controls.impulse = 0
+    s.round.say("You play on from here", now)
+}
+
+/// Goes back in the replay too, by as many ticks as the game did.
+fn Round.turn_replay_back(mut r: Round, ticks: u64) {
+    slot.change(mut r.replay) { mut replay => replay.at = std.u64.saturating_sub(replay.at, ticks) }
+}
+
+/// Does what a key says while a replay shows.
+fn Session.press_in_replay(mut s: Session, key: keys.Key, now: f64) needs { qcvm.Outside } {
+    let name = key.name ?? ""
+    if s.round.bindings.find(name) is .Some(command) && command.text == "+${Control.Attack.name()}" {
+        s.take_over(now)
+        return s.run_key(key, now)
+    }
+    match name {
+        "SPACE" | "PAUSE" => s.round.put_cover(.Pause)
+        "UPARROW" => s.round.hurry(2, 1, now)
+        "DOWNARROW" => s.round.hurry(1, 2, now)
+        _ => s.run_key(key, now)
+    }
+}
+
+priv fn Round.hurry(mut r: Round, times: u64, parts: u64, now: f64) {
+    slot.change(mut r.replay) { mut replay =>
+        replay.speed = std.num.clamp(replay.speed * times / parts, 1, FASTEST)
+    }
+    r.say(if r.haste() == 1 { "As fast as it was" } else { "${r.haste()} times as fast" }, now)
+}

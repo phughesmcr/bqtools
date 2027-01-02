@@ -27,6 +27,8 @@ priv enum Rewinding {
     Back(Retreat)
     /// For a key, after it went so many seconds back.
     Waits(f64)
+    /// For a key, at the end of a replay.
+    AtEnd
 }
 
 @derive(Copy)
@@ -55,10 +57,19 @@ fn Rewind.is_going_back(w: Rewind) -> bool { w.state is .Back(_) }
 /// Forgets how the level was, as this isn't the same any more.
 fn Rewind.forget(mut w: Rewind) { w = Rewind {} }
 
+/// The same, and ends the replay that shows.
+fn Round.forget_past(mut r: Round) {
+    r.rewind.forget()
+    r.replay = .None
+}
+
 /// The key is up, or nobody can tell any more.
 fn Rewind.let_go(mut w: Rewind) {
     if w.state is .Back(way) { w.state = .Back(Retreat { is_over: true, ..way }) }
 }
+
+/// Has the game wait, as a replay is over.
+fn Rewind.stop_at_end(mut w: Rewind) { w.state = .AtEnd }
 
 /// Takes in a key, and returns whether it's for the game. The first one after going back has the game go on.
 fn Rewind.takes_key(mut w: Rewind) -> bool {
@@ -70,17 +81,17 @@ fn Rewind.takes_key(mut w: Rewind) -> bool {
 /// Sets out for the past.
 fn Round.go_back(mut r: Round, now: f64) {
     if r.rewind.is_going_back() || r.seat.client.is_paused() { return }
-    if !r.is_alone() || r.abroad.game is .Some(_) {
-        return r.say("Only a game that you have for yourself can go back", now)
-    }
-    if r.rewind.tape is .None {
-        return r.say(
-            if r.is_on(REMEMBERS) { "There's nothing to go back to" } else { "$REMEMBERS 1 has the game remember" }, now
-        )
-    }
+    if r.reason_for_no_past() is .Some(why) { return r.say(why, now) }
     let from = r.game.server.vm.time
     r.rewind.state = .Back(Retreat { from, at: from, since: now })
     r.pace.wait(now)
+}
+
+/// Why the game doesn't know how it was, if it doesn't.
+fn Round.reason_for_no_past(mut r: Round) -> Option<str> {
+    if !r.is_alone() || r.abroad.game is .Some(_) { return .Some("Only a game that you have for yourself can do that") }
+    if r.rewind.tape is .Some(_) { return .None }
+    .Some(if r.is_on(REMEMBERS) { "There's nothing to go back to" } else { "$REMEMBERS 1 has the game remember" })
 }
 
 /// Keeps what the player does in the next step.
@@ -146,7 +157,9 @@ priv fn Session.land(mut s: Session, way: Retreat, now: f64) needs { std.sys.Fs,
     s.round.rewind.state = .Not
     let .Some(tape) = s.round.rewind.tape.take() else { return }
     let tick = if tape.sight_at(way.at) is .Some(sight) { sight.tick } else { 0 }
+    let ticks = tape.len()
     s.round.run_again(tape.cut(tick)) catch { kind => s.round.complain(kind, now) }
+    s.round.turn_replay_back(ticks - tape.len())
     // All of that has been said and heard before.
     let _ = Printed.take()
     let _ = s.round.game.server.take_events()
@@ -171,7 +184,8 @@ fn Round.run_again(mut r: Round, way: WayBack) needs { qcvm.Outside } fails { qc
     let done: u64 = 0
     for i in 0..way.ticks.len() {
         while done < way.deeds.len() && way.deeds[done].0 == i {
-            r.do_again(way.deeds[done].1)
+            // If that failed, it did so before, and the player knows.
+            let _ = (try r.do_again(way.deeds[done].1)).ok()
             done += 1
         }
         let tick = way.ticks[i]
@@ -186,29 +200,32 @@ fn Round.run_again(mut r: Round, way: WayBack) needs { qcvm.Outside } fails { qc
     if !way.ticks.is_empty() { r.glance() }
 }
 
-priv fn Round.do_again(mut r: Round, deed: Deed) needs { qcvm.Outside } {
+/// Has something come to the game once more.
+fn Round.do_again(mut r: Round, deed: Deed) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
     let player = r.seat.client.player
     match deed {
         .Line(text, source) => {
-            let _ = try r.game.server.run_line(text, source, player)
+            let _ = r.game.server.run_line(text, source, player)?
         }
-        .Event(event) => {
-            let _ = try r.game.server.run_client_event(player, event)
-        }
+        .Event(event) => r.game.server.run_client_event(player, event) catch { fault => fail fault.kind.clone() }
     }
 }
 
 priv fn Round.glance(mut r: Round) needs { qcvm.Outside } {
     let _ = r.game.server.take_events()
-    let _ = try r.game.server.view(r.seat.client.player)
+    let _ = (try r.game.server.view(r.seat.client.player)).ok()
 }
 
 /// What to say in the middle of the screen, if anything. `has_pages` is as for `Client.centre`.
 pub fn Round.centre(r: Round, has_pages: bool, now: f64) -> Option<Words> {
     match r.rewind.state {
         .Back(way) => .Some(Words { text: lasting(way.from - way.at), colour: sheets.TITLE })
-        .Waits(back) if r.seat.client.cover == .Clear =>
-            .Some(Words { text: "${lasting(back)}\nPress any key to go on from here", colour: sheets.TITLE })
+        .Waits(back) if r.seat.client.cover == .Clear => {
+            let next = if r.shows_replay() { "Fire to play on, or any other key to watch" } else { ANY_KEY }
+            .Some(Words { text: "${lasting(back)}\n$next", colour: sheets.TITLE })
+        }
+        .AtEnd if r.seat.client.cover == .Clear =>
+            .Some(Words { text: "The replay ends here\n$ANY_KEY", colour: sheets.TITLE })
         _ => {
             let words = r.seat.client.centre(has_pages, now)?
             if words.colour == sheets.ALARM && r.rewind.tape is .Some(_) {
@@ -219,6 +236,8 @@ pub fn Round.centre(r: Round, has_pages: bool, now: f64) -> Option<Words> {
         }
     }
 }
+
+priv const ANY_KEY: str = "Press any key to go on from here"
 
 priv fn lasting(seconds: f64) -> str {
     let whole = std.f64.max(seconds, 0.0).round().to_u64()

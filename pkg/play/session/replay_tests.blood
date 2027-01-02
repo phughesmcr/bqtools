@@ -1,0 +1,139 @@
+namespace play
+
+/// A game whose player walked about for eight seconds, saw the gravity change, and kept that as a replay.
+priv fn walked_and_kept() -> Session needs { std.sys.Fs, qcvm.Outside, Printed } fails { std.sys.IoError, engine.Error } {
+    let s = walked_for(4.0)?
+    s.run_line_now("sv_gravity 300")
+    s.walk_until(4.0, 8.0)?
+    s.round.seat.client.controls.release(.Forward, "w")
+    s.run_line_now("savereplay mine")
+    s
+}
+
+/// Goes on for so long without the player, and returns the time by then.
+priv fn Session.wait(mut s: Session, from: f64, seconds: f64) -> f64
+    needs { std.sys.Fs, qcvm.Outside, Printed } fails { engine.Error }
+{
+    let now = from
+    while now < from + seconds {
+        let _ = s.advance(now)?
+        now += BEAT
+    }
+    now
+}
+
+test "a replay goes as the game did, to its end, and the player goes on from there"
+    provide { std.sys.MemFs, Printed.Outside }
+{
+    let s = walked_and_kept()?
+    let (time, view) = s.state()?
+    s.walk_until(8.0, 9.0)?
+    s.run_line_now("sv_gravity 800; playdemo mine")
+    let now = s.wait(9.0, 1.0)?
+    assert s.round.shows_replay() && s.round.game.server.vm.time < time
+    now = s.wait(now, 9.0)?
+    assert !s.round.shows_replay() && s.round.game.server.vm.time == time
+    assert s.round.game.server.view(PLAYER)? == view
+    assert s.round.game.server.setting_text("sv_gravity") == "300"
+    assert !(s.round.seat.client.messages.shown(now).any { text => text.contains("another way") })
+    assert s.round.centre(false, now) is .Some(words) && words.text.starts_with("The replay ends here")
+    s.key(.Down(key("x")), now)
+    let _ = s.wait(now, 1.0)?
+    assert s.round.game.server.vm.time > time
+}
+
+test "fire takes over, and then the player decides" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_and_kept()?
+    s.run_line_now("bind MOUSE1 +attack; playdemo mine.replay")
+    let now = s.wait(8.0, 3.0)?
+    assert s.round.shows_replay()
+    s.key(.Down(key("MOUSE1")), now)
+    assert !s.round.shows_replay()
+    let _ = s.wait(now, BEAT)?
+    assert s.round.game.server.input(PLAYER)?.fire && s.round.game.server.input(PLAYER)?.forward == 0.0
+    // What came later in the replay doesn't come any more.
+    let _ = s.wait(now + BEAT, 4.0)?
+    assert s.round.game.server.setting_text("sv_gravity") != "300"
+}
+
+test "only the replay decides what happens while it shows" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_and_kept()?
+    s.run_line_now("bind w +forward; playdemo mine")
+    let now = s.wait(8.0, 1.0)?
+    s.run_line_now("sv_gravity 50")
+    s.key(.Down(key("w")), now)
+    let _ = s.wait(now, 9.0)?
+    assert s.round.game.server.setting_text("sv_gravity") == "300"
+    assert !s.round.shows_replay() && s.round.rewind.is_on()
+}
+
+test "a player goes back in a replay, and watches on or takes over" provide { std.sys.MemFs, Printed.Outside } {
+    for (name, watches) in [("x", true), ("MOUSE1", false)] {
+        let s = walked_and_kept()?
+        let end = s.round.game.server.vm.time
+        let view = s.round.game.server.view(PLAYER)?
+        s.run_line_now("bind MOUSE1 +attack; playdemo mine")
+        let now = s.wait(8.0, 6.5)?
+        now = s.hold_back(now, 1.5)?
+        assert s.round.shows_replay()
+        assert s.round.centre(false, now) is .Some(words) && words.text.ends_with("or any other key to watch")
+        s.key(.Down(key(name)), now)
+        assert s.round.shows_replay() == watches
+        if !watches { continue }
+        let _ = s.wait(now, 9.0)?
+        assert s.round.game.server.vm.time == end && s.round.game.server.view(PLAYER)? == view
+    }
+}
+
+test "a replay can go by faster, and comes to the same end" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_and_kept()?
+    let end = s.round.game.server.vm.time
+    let view = s.round.game.server.view(PLAYER)?
+    s.run_line_now("playdemo mine")
+    let now = s.wait(8.0, 0.5)?
+    for _ in 0..5 { s.key(.Down(key("UPARROW")), now) }
+    assert s.round.haste() == 8
+    let _ = s.wait(now, 1.5)?
+    assert s.round.game.server.vm.time == end && s.round.game.server.view(PLAYER)? == view
+}
+
+test "a replay has no password and nothing else that's only the player's" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(1.0)?
+    s.run_line_now("seta mine xyzzy1; set rcon_password xyzzy2; password xyzzy3; savereplay mine")
+    let .Some(folder) = s.round.folder else { return assert false }
+    let .Some(file) = folder.read(.Recording, "mine.replay")? else { return assert false }
+    let save = std.text.from_utf8_lossy(Replay.from_file("mine.replay", file)?.save)
+    assert save.contains("skill") && !save.contains("xyzzy")
+}
+
+test "a replay can't run commands, and a strange one goes its own way" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_and_kept()?
+    let .Some(folder) = s.round.folder.clone() else { return assert false }
+    let .Some(file) = folder.read(.Recording, "mine.replay")? else { return assert false }
+    let replay = Replay.from_file("mine.replay", file)?
+    for line in ["quit", "bind x quit", "seta cl_rewind 0", "rcon_password mine", "playdemo other"] {
+        replay.deeds.insert(0, (1, .Line(std.bytes.of_str(line), .Player)))?
+    }
+    replay.footprints = [(0, 1)]
+    let _ = folder.write(.Recording, "other.replay", replay.to_file())?
+    s.run_line_now("playdemo other")
+    let now = s.wait(8.0, 2.0)?
+    assert s.round.shows_replay() && !s.round.seat.client.is_over && s.round.is_on("cl_rewind")
+    assert s.round.game.server.setting_text("rcon_password").is_empty() && s.round.bindings.find("x") is .None
+    assert s.round.seat.client.messages.shown(now).any { text => text.contains("goes another way") }
+}
+
+test "nobody saves a replay of what nobody remembers, or plays one that's damaged"
+    provide { std.sys.MemFs, Printed.Outside }
+{
+    let s = walked_for(1.0)?
+    let .Some(folder) = s.round.folder.clone() else { return assert false }
+    let _ = folder.write(.Recording, "bad.replay", std.bytes.of_str("bqtools replay 1\nno"))?
+    s.run_line_now("playdemo bad")
+    assert s.round.seat.client.messages.shown(0.0).any { text => text == "Can't play bad.replay: it's damaged" }
+    s.run_line_now("cl_rewind 0")
+    let _ = s.wait(1.0, 0.1)?
+    s.run_line_now("savereplay")
+    assert s.round.seat.client.messages.shown(0.0).any { text => text == "cl_rewind 1 has the game remember" }
+    assert folder.recordings().len() == 1
+}

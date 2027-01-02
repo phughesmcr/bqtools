@@ -26,6 +26,23 @@ You can go back to where the level began, or to the save that you loaded. In the
 
 This is for a game that you have for yourself, so not with others, and not while you watch a recording. A recording that you're making goes on from the moment that you went back to.
 
+## Play on from a replay
+
+`savereplay NAME` keeps all that you did on this level so far, from its start or from the save that you loaded. You can ask for it at any time on the level, also once it's over. The menu has it under **Single player** and **Recordings**.
+
+`playdemo NAME` plays it. It looks like a recording, but it's the game itself, which does everything again. So you can press fire at any moment, and play on from there yourself. Send the file to others who have the same game, and they can take over in the middle of your fight.
+
+| Key | |
+|---|---|
+| Your key for fire | Take over |
+| Backspace | Go back in time while it's down. Then fire takes over, and any other key watches on |
+| Up and Down | Go twice or half as fast, up to eight times |
+| Space | Hold it, until any key |
+
+At the end the game waits for a key, and you play on from there. To change anything with a command, take over first.
+
+A replay needs the same level and the same mod, and a version of bqtools in which the game does the same. If it goes another way than it did, the game tells you so. It's for a game without others, and needs `cl_rewind 1`, which is the default. Your passwords and your own settings aren't in the file, but a mod's settings are, and so is each command that changed the level. `record` makes what other engines can play.
+
 ## Recordings
 
 `record NAME` records what you see from now on, over as many levels as you play, and `stop` ends it. `record NAME LEVEL` starts that level first. QuakeSpasm and FTEQW can play the file too. It's written while you play, so what you've done so far is there even if the game or the machine stops.
