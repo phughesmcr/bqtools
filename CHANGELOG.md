@@ -16,6 +16,7 @@ Your weapons fire with the key in a game on another machine, in any mod. And a g
 - **Structs in a game in Blood.** `bqcc` takes one [on an entity](docs/modding/in-blood.md#a-struct-on-an-entity), as a parameter and as a result, and functions on it. So all that a player shoots with can be in one place. [Horde's guns](examples/horde/weapons.blood) are written that way now, and play as before.
 - **`mut` parameters in a game in Blood**, for numbers, text and structs. They become `__inout` in the QuakeC.
 - **`__inout` with `--std=qcc`.** What a call passed there never arrived, and of a struct only the first three words did. `bqcc` passes all of it now.
+- **Structs on entities, from QuakeC to Blood.** [`bqcc --emit=blood`](docs/reference/quakec-to-blood.md) takes `.Loadout loadout;`, `__inout`, and `__out` for a result. So Horde can go to QuakeC and back, and plays the same afterwards.
 - **When a part of a struct is read.** In a game in Blood, `f(w.gun.kick, g(mut w))` passes the vector as `g` leaves it. Compiled, it passed the one from before, and now both do the same.
 
 ## 0.1.6
