@@ -13,7 +13,7 @@ All options of bqcc, how it compiles as `fteqcc` or as id's `qcc`, and its warni
 | `bqcc path/to` | Compiles the `progs.src` in that folder, or else the game in its Blood files |
 | `bqcc server csqc/csprogs.src` | Compiles several programs at once. If one is wrong, the others are still written |
 | `bqcc a.qc b.qc` | Compiles these files, in order, to `progs.dat` |
-| `bqcc a.blood b.blood` | Compiles the game in these Blood files, to `progs.dat` |
+| `bqcc a.blood b.blood` | Compiles the game in these Blood files, to `progs.dat`, and to `csprogs.dat` beside it if it has [something for the players' machines](../modding/in-blood.md#what-a-players-machine-shows) |
 | `bqcc --emit=qc a.blood b.blood` | Writes the game in these Blood files [as QuakeC](blood-to-quakec.md), to `game.qc` |
 | `bqcc --emit=blood progs.src -o FOLDER` | Writes QuakeC [as a game in Blood](translating.md) |
 | `bqcc --emit=fgd progs.src -o mymod.fgd` | Writes what a level can have for [TrenchBroom](../mapping/trenchbroom.md#your-own-mods-classes), from the comments in QuakeC or in Blood. Without `-o` it's `game.fgd` |

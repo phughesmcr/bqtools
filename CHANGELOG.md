@@ -4,16 +4,18 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.7
 
-Your weapons fire with the key in a game on another machine, in any mod. And a game in Blood can keep a `struct` for each entity.
+Your weapons fire with the key in a game on another machine, in any mod. And a game in Blood can say which of its fields a player's machine gets, and draw with them.
 
 **The game and its server.**
 
 - **Weapons that fire at once.** With others, a shot waited until the server had said so. Now you [hear it, see the flash and have a round less](docs/playing/with-others.md#weapons-that-fire-at-once) in the picture after the key, however far away the server is. It works in any mod, and nobody has to change one for it. What you hit still comes from the server. Now and then you see a shot that it never fired, because you had just been killed. Both ends need this version, and the same version of the mod. Hexen II waits as before. `cl_predict_weapons 0` turns it off, and so does **Shoot at once** in the menu.
 - **A shot that gets lost is heard.** If the packet with your own shot didn't arrive, the shot was silent. With weapons that fire at once, it isn't.
 - **Files that a mod writes.** What a mod had written to a file without closing it was lost when you quit, went to another server, or came to a level with another program. Now it's kept.
+- **Horde says how it's going.** In the upper right corner are the wave, how many machines are up, and how long the rest, quad damage and protection last.
 
 **For those who make things.**
 
+- **Shared fields in a game in Blood.** Write [`@qc.Shared(to: .Owner)`](docs/modding/in-blood.md#what-a-players-machine-shows) above a field, or `(to: .Everyone)`, and the player's machine has it. A `draw_hud` in the same files draws with it there. `bqcc` writes both programs, `progs.dat` and `csprogs.dat`, with all that sends and reads the fields. They also work in FTEQW. A test can run both sides, with a slow line that loses things, and needs no engine.
 - **Structs in a game in Blood.** `bqcc` takes one [on an entity](docs/modding/in-blood.md#a-struct-on-an-entity), as a parameter and as a result, and functions on it. So all that a player shoots with can be in one place. [Horde's guns](examples/horde/weapons.blood) are written that way now, and play as before.
 - **`mut` parameters in a game in Blood**, for numbers, text and structs. They become `__inout` in the QuakeC.
 - **`__inout` with `--std=qcc`.** What a call passed there never arrived, and of a struct only the first three words did. `bqcc` passes all of it now.

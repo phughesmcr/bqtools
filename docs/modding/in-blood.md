@@ -4,7 +4,7 @@
 
 How to write a game in [Blood](https://github.com/anomalyco/blood) for Quake's engines. [What a game can use](../reference/blood-to-quakec.md) lists the parts of the language that work, and the limits.
 
-bqcc compiles the Blood to a `progs.dat`, by way of QuakeC. `bqcc --emit=qc` writes that QuakeC, to read it or to give it to another compiler. The same files also build and run as ordinary Blood, so you can test a game without an engine.
+bqcc compiles the Blood to a `progs.dat`, by way of QuakeC, and to a `csprogs.dat` if the game has [something to draw at the player](#what-a-players-machine-shows). `bqcc --emit=qc` writes that QuakeC, to read it or to give it to another compiler. The same files also build and run as ordinary Blood, so you can test a game without an engine.
 
 ## Try it
 
@@ -189,6 +189,80 @@ void() use_gun =
 - **`Loadout.step` doesn't take the world**, so a test needs no game for it: make a `Loadout`, call `step`, and look at what's left.
 
 [Horde](../../examples/horde/weapons.blood) has all eight guns this way.
+
+## What a player's machine shows
+
+The rules of a game run on the server. What a player reads over the picture is drawn by their own machine, which may be far away and knows only what it's told. So mark each field that it needs:
+
+```rust
+@derive(qc.Shared)
+pub struct Edict {
+    // The engine's fields, and then:
+    @qc.Shared(to: .Owner)
+    pub loadout: Loadout = Loadout {}
+    @qc.Shared(to: .Everyone)
+    pub has_quad: bool = false
+}
+```
+
+What's shared with the `.Owner` goes only to the player whose entity it's on. `.Everyone` is every player, near or far, whether they see the entity or not, so don't share what would give something away. The world's fields can be shared too, with `.Everyone` and a `@derive(qc.Game, qc.Shared)`, such as the number of a wave.
+
+`Edict.Shared` and `World.Shared` are structs of just these fields. They make up what the other machine has of the game, and a function that takes that runs there:
+
+```rust
+@derive(qc.Stage)
+pub struct Stage {
+    pub engine: qc.Client = qc.Client {}
+    pub ents: std.arena.Arena<qc.Entity, Edict.Shared> = std.arena.Arena.new()
+}
+
+/// The engine calls this for each picture. `page` is how wide and high it is.
+pub fn draw_hud(mut stage: Stage, page: qc.Vec3) {
+    let shells = stage.ents[stage.engine.player].loadout.shells
+    let color = if shells < 5.0 { qc.vec3(1.0, 0.3, 0.2) } else { qc.vec3(1.0, 1.0, 1.0) }
+    stage.engine.drawstring(qc.vec3(8.0, page.y - 72.0, 0.0), qc.ftos(shells), qc.vec3(16.0, 16.0, 0.0), color)
+}
+```
+
+If the world shares something, `Stage` has a `pub world: World.Shared` as well, and `stage.world.wave` reads it.
+
+That's all of it. bqcc writes two programs now, and puts `csprogs.dat` beside the `progs.dat`:
+
+```bash
+./bqcc mygame/*.blood -o mymod/progs.dat
+```
+
+The sending and the reading are in them, and each field goes only when it has changed. What gets lost is sent again. `--emit=qc` writes both as QuakeC, if you want to see how.
+
+- **A function that takes the world runs on the server**, one that takes the `Stage` on the player's machine, and one that takes neither runs on both, such as `Loadout.step`. What reads something that its side doesn't have isn't compiled, and the message points at it.
+- **The player's machine only reads.** It can't change a shared field, and nothing it does reaches the server.
+- **It's as late as the line is.** A gun [fires with the key](../playing/with-others.md#weapons-that-fire-at-once) in our engine, and the engine's own bar counts the round at once. A number that you draw from a shared field changes when the server has said so.
+- **The game goes on without it.** An engine that runs no `csprogs.dat` plays as before, and shows nothing of this.
+- **Give out both files together.** They know if they aren't from the same build, and the player's then stops with an error.
+
+We tried it in our own engine and in FTEQW.
+
+### Test it
+
+`qc.Wire` is the line between the two, so a test has both sides and needs no engine:
+
+```rust
+test "the player reads how many shells are left" {
+    let (w, stage) = (World.new(), Stage.new())
+    let wire = qc.Wire.new(delay: 0.075, loss: 0.2)
+    let me = w.spawn()
+    put_client_in_server(mut w, me)
+    for _ in 0..40 {
+        w.frame(0.05)
+        wire.carry(w, mut stage, me)
+    }
+    assert stage.ents[me].loadout.shells == 25.0
+}
+```
+
+`delay` is in seconds, and a `loss` of 0.2 loses every fifth message, more or less. The world needs the `qc.Shared` derive for this, even if none of its own fields are shared.
+
+[Horde](../../examples/horde/hud.blood) shows its waves and what a player has picked up this way.
 
 ## In Quake
 

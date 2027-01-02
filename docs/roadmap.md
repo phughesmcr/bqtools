@@ -16,9 +16,8 @@ A game that's running [goes on in the level that you save](modding/live.md#a-lev
 
 [bqcc](reference/blood-to-quakec.md) turns a game in Blood, such as [horde](../examples/horde/README.md), into QuakeC. It takes [part of Blood](reference/blood-to-quakec.md#what-a-game-can-use) so far, and will take more as games need it.
 
-So far a game in Blood only has the server's half. These should come next:
+A game can [share fields](modding/in-blood.md#what-a-players-machine-shows) with the players' machines, and draw text and boxes there. This should come next:
 
-- **Shared fields.** In QuakeC, a mod that draws its own things writes each value in one program and reads it in another, and the two have to match by hand. A game in Blood should only say which fields a player's machine gets. bqcc then writes both halves, as QuakeC that other engines can run too.
 - **Weapons that fire at once in other engines.** Here [any mod's do](playing/with-others.md#weapons-that-fire-at-once). Elsewhere a mod's own weapon waits for the server unless the mod predicts it, which takes the same code in both programs. In Blood that could be one function, which bqcc puts in both.
 
 ## In a browser

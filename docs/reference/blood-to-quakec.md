@@ -12,6 +12,8 @@ Which parts of Blood a game can use to run on Quake's virtual machine, and what 
 | `bqcc --emit=qc FILE...` | Writes its QuakeC to `game.qc`, to read or to give to another compiler |
 | `bqcc --emit=qc FILE... -o OUT` | Writes it to another file |
 
+If the game has a struct for [what a player's machine has](../modding/in-blood.md#what-a-players-machine-shows), there are two programs. The second goes beside the first, as `csprogs.dat`, or `csprogs.qc` with `--emit=qc`.
+
 ## What a game can use
 
 | Blood | QuakeC |
@@ -59,6 +61,31 @@ All the files in a game's folder can be given, as `examples/slice/*.blood`, alth
 - functions with a `needs`, such as `main`
 
 Anything else is refused, with a message that points at it, and so is a call of something left out. bqcc checks only what it needs, so run `blood check` too.
+
+## Shared fields
+
+| Blood | QuakeC |
+|---|---|
+| `@qc.Shared(to: .Owner)` above a field of an entity | The field in both programs, and what sends it to that player |
+| `@qc.Shared(to: .Everyone)` above a field of an entity or the world | The same, for all players |
+| `@derive(qc.Stage) struct Stage { engine: qc.Client, world: World.Shared, ents: .. }` | Nothing by itself. Without it, there's no second program |
+| `fn draw_hud(mut stage: Stage, page: qc.Vec3)` | A function that `CSQC_UpdateView` calls, after the engine's own view and status bar |
+| `stage.ents[e].shells`, `stage.world.wave` | `e.shells`, `wave` |
+| `stage.engine.time`, `stage.engine.frametime` | `time`, `frametime` |
+| `stage.engine.player` | The entity of whoever plays there |
+| `stage.nextent(e)` | The next entity that the server has told of |
+| `stage.engine.drawstring(at, text, size, color, alpha: 0.5)` | `drawstring(at, text, size, color, 0.5, 0)` |
+| `stage.engine.drawfill(at, size, color)` | `drawfill(at, size, color, 1, 0)` |
+
+- **What can be shared** is numbers, `bool`, `str`, `qc.Vec3`, `qc.Entity`, enums without values, and structs of these. A function or an array can't.
+- **Whole numbers and enums go whole, and an `f32` in full.** No number is rounded on the way, as the engine's own coordinates are.
+- **A struct goes as a whole** when any part of it has changed.
+- **23 fields of a kind**: the engine has no room for more with one audience, and bqcc refuses the next. A struct counts as one. It warns if all fields for one audience come to more than 200 bytes for a single thing, since they can all change at once.
+- **What's sent is as the server's frame ends.** What a field was in between, nobody hears of.
+- **Each entity that has something to tell gets another** that does so, which nobody sees or touches. There's one for each audience, and they count towards the engine's limit. On the server, `nextent` comes by them too. An engine that runs no programs for players makes none.
+- **The engine needs** `SendEntity` on the server, and `CSQC_Ent_Update` and `CSQC_UpdateView` at the player. That's ours and FTEQW. We haven't tried others.
+- **Another `csprogs.dat` in its place** has to take what the server sends. In FTEQW, a player whose program has no `CSQC_Ent_Update` gets thrown out of the game.
+- **It can't come back.** `--emit=blood` has no Blood for the code that sends. Leave out the file that has the `Stage`, and the rest goes to QuakeC and back.
 
 ## Limits
 
