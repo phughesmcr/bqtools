@@ -1,4 +1,4 @@
-This is a Blood workspace: tools in `apps/`, what they share in `pkg/`, example games in `examples/`, copies of others' code in `vendor/`, and benchmarks and fuzzing in `bench/`.
+This is a Blood workspace: tools in `apps/`, what they share in `pkg/`, example games in `examples/`, copies of others' code in `vendor/`, what editors need in `editors/`, and benchmarks and fuzzing in `bench/`.
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
 CONTRIBUTING.md has what to run, how to test and what to leave out.
 
