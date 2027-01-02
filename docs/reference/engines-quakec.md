@@ -665,8 +665,8 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `getlightstyle` |  | SC | - | - | - | Yes |
 | `getlightstylergb` |  | SC | - | - | - | Yes |
 | `getlocalinfo` |  | S | - | - | - | Yes |
-| `getlocaluserinfo` |  | CM | - | - | - | Nothing |
-| `getlocaluserinfoblob` |  | CM | - | - | - | Nothing |
+| `getlocaluserinfo` |  | CM | - | - | - | Yes |
+| `getlocaluserinfoblob` |  | CM | - | - | - | Yes |
 | `getlocationname` |  | C | - | - | - | Nothing |
 | `getmodeleventidx` |  | SCM | - | - | - | Yes |
 | `getmodelindex` | 200 | SCM | - | - | - | Yes |
@@ -970,8 +970,8 @@ The letters say which programs can call it: S is the server's, C the client's an
 | `setkeydest` | 601 | M | M | - | M | Yes |
 | `SetListener` | 351 | C | C | - | C | Yes |
 | `setlocalinfo` |  | S | - | - | - | Yes |
-| `setlocaluserinfo` |  | CM | - | - | - | Nothing |
-| `setlocaluserinfoblob` |  | CM | - | - | - | Nothing |
+| `setlocaluserinfo` |  | CM | - | - | - | Yes |
+| `setlocaluserinfoblob` |  | CM | - | - | - | Yes |
 | `setmodel` | 3 | SCM | SCM | S | SC | Yes |
 | `setmodelindex` | 333 | C | SC | - | SC | Yes |
 | `setmousepos` |  | CM | - | - | - | Nothing |

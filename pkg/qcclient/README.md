@@ -29,6 +29,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | | |
 |---|---|
 | Settings | It has a copy of them, without passwords and what `Server.hide_setting` names. What it changes there changes nothing for the player |
+| What the player says | It reads it with `getlocaluserinfo`, and can't change it with `setlocaluserinfo` |
 | Keys | A key bound to a command with a password in it says nothing about it |
 | Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
 | Memory | 64 MiB for its things, texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures. Smaller copies, for where they're drawn small, take a third more |
