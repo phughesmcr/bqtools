@@ -33,7 +33,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | What the player says | It reads it with `getlocaluserinfo`, and can't change it with `setlocaluserinfo` |
 | Keys | A key bound to a command with a password in it says nothing about it |
 | Work | 5 million statements in one call. In all, it has 100 million at once, and 30 million more in each second. A builtin counts as several, by what it goes through |
-| Memory | 64 MiB for its things, texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures. Smaller copies, for where they're drawn small, take a third more |
+| Memory | 64 MiB for its things, what they wear, its texts, files, and the settings and commands that it makes, 64 KiB for a single text, and 16 million pixels for its pictures. Smaller copies, for where they're drawn small, take a third more |
 
 ## What works
 
@@ -44,7 +44,7 @@ A program that came from a server is held to [a stranger's limits](stranger.bloo
 | It can ask | [`getstatf` and its relatives, and about players](../qcvm/table/clients.blood). `sendevent` asks the game's own program |
 | It can draw | [Pictures, letters, lines and boxes](../qcvm/table/drawing.blood), turned, cut out or cut off, and text in lines that fit a box. A picture can be a frame of a sprite, or the program's own, from its memory or the bytes of a file |
 | It can show | [Views of the level](../qcvm/table/views.blood), any number of them, with the game's things, its own, and dynamic lights. One of those can stay until the program changes it, and a model can have light of its own, from all around or more of it from one side |
-| It can dress | Its things in [pictures, skins and colours](outfits.blood) other than those of their models, with `setcustomskin` or `loadcustomskin`. The lines are those of a `.skin` file, and `qwskin`, `q1upper` and `q1lower` |
+| It can dress | Its things in [pictures, skins and colours](outfits.blood) other than those of their models, with `setcustomskin` or `loadcustomskin`. The lines are those of a `.skin` file, and `qwskin`, `q1upper` and `q1lower`. Up to 128 of them can name pictures |
 | It can make | [Shapes, lines and ribbons](../qcvm/table/shapes.blood) in the level or on the page, and pictures on the level's walls |
 | It can set off | [Effects of a mod](../scene/README.md#effects-of-a-mod) by their names, at a place, along a way or all over a box |
 | It can move | [The bones](../qcvm/table/skeletons.blood) of its things, if their models have any |

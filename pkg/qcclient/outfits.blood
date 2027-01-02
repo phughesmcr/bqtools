@@ -8,19 +8,25 @@ namespace qcclient
 priv const MAX_OUTFITS: u64 = 1024
 priv const MAX_OUTFIT_BYTES: u64 = 65536
 
+/// How many statements a program could run while the text of one is read, however short it is.
+priv const OUTFIT_WORK: u64 = 1000
+
 priv struct Outfits {
     /// By their numbers, the first of which is 1. One that was released leaves its place free.
-    priv loaded: Vec<Option<Loaded>> = []
+    priv loaded: Vec<Loaded> = []
+    /// Where the files that are loaded have their places, and nothing for a file that isn't there or is too long. A
+    /// program may ask for such a one in every picture.
+    priv files: Map<str, Option<u64>> = Map.new()
     /// By the numbers of the things.
     priv worn: Map<u32, Worn> = Map.new()
 }
 
 priv struct Loaded {
-    /// The name of its file, or nothing.
-    name: str
+    /// Its file, unless it came as text.
+    file: Option<str> = .None
     outfit: models.Outfit
-    /// How often it was loaded, and not yet released.
-    uses: u64
+    /// How often it was loaded, and not yet released. A place without any is free.
+    uses: u64 = 0
 }
 
 /// A thing has an outfit of its own, so that it keeps it when the program releases the number.
@@ -30,78 +36,108 @@ priv struct Worn {
     turn: u32
 }
 
-/// The number of an outfit, or 0 if its file isn't there. A file that's loaded already gets no second number.
-priv fn Outfits.load(mut o: Outfits, name: str, text: [u8], folders: qcvm.Folders) -> u64 needs { qcvm.Outside } {
-    // Those that came as text have no name to ask for.
-    if text.is_empty() && !name.is_empty() {
-        for i in 0..o.loaded.len() {
-            if o.loaded[i] is .Some(known) && known.name == name {
-                o.loaded[i] = .Some(Loaded { uses: known.uses + 1, ..known.clone() })
-                return i + 1
-            }
-        }
+/// The number of the outfit in a text, or 0 if there's no room for it.
+priv fn Outfits.load_text(mut o: Outfits, text: [u8], mut vm: qcvm.Vm) -> u64 fails { qcvm.Fault.Kind } {
+    let .Some(outfit) = read_outfit(text, mut vm)? else { return 0 }
+    o.keep(Loaded { outfit, uses: 1 }, mut vm)?
+}
+
+/// The number of the outfit in the file of this name, or 0. A file that's loaded already gets no second number.
+priv fn Outfits.load_file(mut o: Outfits, asked: [u8], mut vm: qcvm.Vm) -> u64
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    let .Some(file) = qcvm.file_name(asked) else { return 0 }
+    if o.files.get_cloned(file) is .Some(place) {
+        let .Some(i) = place else { return 0 }
+        o.loaded[i].uses += 1
+        return i + 1
     }
-    let .Some(outfit) = outfit_of(name, text, folders) else { return 0 }
-    let free: u64 = for i in 0..o.loaded.len() { if o.loaded[i] is .None { break i } } else { o.loaded.len() }
+    if o.files.len() >= MAX_NAMES { return 0 }
+    vm.work(FILE_WORK)?
+    if qcvm.Outside.read_file(vm.folders, file) is .Some(bytes) && read_outfit(bytes, mut vm)? is .Some(outfit) {
+        return o.keep(Loaded { file: .Some(file), outfit, uses: 1 }, mut vm)?
+    }
+    o.files.insert(move file, .None)
+    0
+}
+
+/// The outfit in a text, unless that's too long.
+priv fn read_outfit(text: [u8], mut vm: qcvm.Vm) -> Option<models.Outfit> fails { qcvm.Fault.Kind } {
+    vm.work(OUTFIT_WORK + text.len())?
+    if text.len() <= MAX_OUTFIT_BYTES { .Some(models.Outfit.from_bytes(text)) } else { .None }
+}
+
+/// Finds a place for an outfit, and returns its number, or 0 if there are too many.
+priv fn Outfits.keep(mut o: Outfits, move new: Loaded, mut vm: qcvm.Vm) -> u64 fails { qcvm.Fault.Kind } {
+    let free: u64 = for i in 0..o.loaded.len() { if o.loaded[i].uses == 0 { break i } } else { o.loaded.len() }
     if free == MAX_OUTFITS { return 0 }
-    if free == o.loaded.len() { o.loaded.push(.None) }
-    o.loaded[free] = .Some(Loaded { name: name.clone(), outfit, uses: 1 })
+    vm.charge(new.outfit.cost())?
+    if new.file is .Some(file) { o.files.insert(file.clone(), .Some(free)) }
+    if free == o.loaded.len() { o.loaded.push(new) } else { o.loaded[free] = new }
     free + 1
 }
 
-/// The outfit in a text, or in the file of this name if there's no text.
-priv fn outfit_of(name: str, text: [u8], folders: qcvm.Folders) -> Option<models.Outfit> needs { qcvm.Outside } {
-    if !text.is_empty() { return .Some(models.Outfit.from_bytes(text)) }
-    if name.is_empty() { return .None }
-    let file = qcvm.Outside.read_file(folders, name)?
-    if file.len() <= MAX_OUTFIT_BYTES { .Some(models.Outfit.from_bytes(file)) } else { .None }
+priv fn Outfits.release(mut o: Outfits, number: i32, mut vm: qcvm.Vm) {
+    let .Some(i) = o.place_of(number.to_i64()) else { return }
+    o.loaded[i].uses -= 1
+    if o.loaded[i].uses > 0 { return }
+    let gone = std.mem.replace(mut o.loaded[i], Loaded { outfit: models.Outfit.from_bytes([]) })
+    vm.refund(gone.outfit.cost())
+    if gone.file is .Some(file) { let _ = o.files.remove(file) }
 }
 
-priv fn Outfits.release(mut o: Outfits, number: i32) {
-    let i = number.to_i64() - 1
-    if i < 0 || i >= o.loaded.len().to_i64() { return }
-    let .Some(known) = o.loaded[i.to_u64()].clone() else { return }
-    o.loaded[i.to_u64()] = if known.uses > 1 { .Some(Loaded { uses: known.uses - 1, ..known }) } else { .None }
+/// Where the outfit with this number is, if there's one.
+priv fn Outfits.place_of(o: Outfits, number: i64) -> Option<u64> {
+    if number > 0 && number.to_u64() <= o.loaded.len() && o.loaded[number.to_u64() - 1].uses > 0 {
+        .Some(number.to_u64() - 1)
+    } else {
+        .None
+    }
 }
 
 /// The outfit with this number. FTEQW takes a negative one for the same.
 priv fn Outfits.numbered(o: Outfits, number: i32) -> Option<models.Outfit> {
-    let i = number.to_i64().abs() - 1
-    if i >= 0 && i < o.loaded.len().to_i64() { .Some(o.loaded[i.to_u64()]?.outfit.clone()) } else { .None }
+    .Some(o.loaded[o.place_of(number.to_i64().abs())?].outfit.clone())
 }
 
-/// What a thing of the program's wears, if anything.
-fn Client.outfit_on(c: Client, e: qcvm.Entity) -> Option<models.Outfit> {
-    let worn = c.outfits.worn.get_view(e.index)?
-    if worn.turn == c.host.vm.entities.turn(e) { .Some(worn.outfit.clone()) } else { .None }
+/// A copy of what a thing of the program's wears, if anything.
+fn Client.outfit_on(mut c: Client, e: qcvm.Entity) -> Option<models.Outfit> fails { qcvm.Fault.Kind } {
+    let .Some(worn) = c.outfits.worn.get_view(e.index) else { return .None }
+    if worn.turn != c.host.vm.entities.turn(e) { return .None }
+    c.host.vm.work(worn.outfit.cost())?
+    .Some(worn.outfit.clone())
 }
 
 /// Has a thing wear this, or its own skin again.
 priv fn Client.put_on(mut c: Client, e: qcvm.Entity, move outfit: Option<models.Outfit>) fails { qcvm.Fault.Kind } {
     c.host.vm.entities.check(e)?
-    if move outfit is .Some(wanted) {
-        c.outfits.worn.insert(e.index, Worn { outfit: wanted, turn: c.host.vm.entities.turn(e) })
-    } else {
-        let _ = c.outfits.worn.remove(e.index)
-    }
+    if c.outfits.worn.remove(e.index) is .Some(before) { c.host.vm.refund(before.outfit.cost()) }
+    let .Some(wanted) = move outfit else { return }
+    c.host.vm.charge(wanted.cost())?
+    c.outfits.worn.insert(e.index, Worn { outfit: wanted, turn: c.host.vm.entities.turn(e) })
 }
 
 /// `setcustomskin`: the outfit in the third argument, or in the file that the second names. Such a file stays loaded,
 /// as a program may say the same for every picture.
 fn Client.set_outfit(mut c: Client) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
-    let (name, text) = (c.host.vm.arg_text(1)?, c.host.vm.joined_text(2)?)
+    let text = c.host.vm.joined_text(2)?
     let outfit = if text.is_empty() {
-        c.outfits.numbered(c.outfits.load(name, text, c.host.vm.folders).to_i32())
+        c.outfits.numbered(c.outfits.load_file(c.host.vm.arg_bytes(1)?.to_vec(), mut c.host.vm)?.to_i32())
     } else {
-        outfit_of(name, text, c.host.vm.folders)
+        read_outfit(text, mut c.host.vm)?
     }
     c.put_on(c.host.vm.arg_entity(0), move outfit)?
 }
 
 /// `loadcustomskin`: the number of such an outfit, or 0.
 fn Client.load_outfit(mut c: Client) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
-    let (name, text) = (c.host.vm.arg_text(0)?, c.host.vm.joined_text(1)?)
-    c.host.vm.return_float(c.outfits.load(name, text, c.host.vm.folders).to_f32())
+    let text = c.host.vm.joined_text(1)?
+    let number = if text.is_empty() {
+        c.outfits.load_file(c.host.vm.arg_bytes(0)?.to_vec(), mut c.host.vm)?
+    } else {
+        c.outfits.load_text(text, mut c.host.vm)?
+    }
+    c.host.vm.return_float(number.to_f32())
 }
 
 /// `applycustomskin`.
@@ -110,4 +146,4 @@ fn Client.apply_outfit(mut c: Client) fails { qcvm.Fault.Kind } {
 }
 
 /// `releasecustomskin`.
-fn Client.release_outfit(mut c: Client) { c.outfits.release(c.host.vm.arg_int(0)) }
+fn Client.release_outfit(mut c: Client) { c.outfits.release(c.host.vm.arg_int(0), mut c.host.vm) }
