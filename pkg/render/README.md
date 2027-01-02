@@ -258,7 +258,7 @@ A model gets the light of the floor under it, or that of the air if the level ha
 | Field | |
 |---|---|
 | `glows` | It gives its own light, as flames do |
-| `strength`, `adds` | You see through it, or its colours are added to those behind it |
+| `strength`, `overlay` | You see through it, or its colours are added to those behind it, or taken out of them |
 | `scale`, `growth` | Its size, or its size along some axes |
 | `tint`, `own_light` | The colour of the light on it, or a light of its own: all round, or more of it from one side |
 | `wrap` | Another picture over it, from `World.add_wrap`, such as ice |
