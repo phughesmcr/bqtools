@@ -33,53 +33,79 @@ priv struct Local {
     kind: progs.ValueKind
 }
 
+/// What's known of a global.
+@derive(Copy)
+struct Global {
+    /// Which definition it's part of, unless that's a local's.
+    part: Option<Part> = .None
+    /// Whether a statement writes to it.
+    is_written: bool = false
+    /// Whether one takes it for a vector.
+    is_wide: bool = false
+    /// Whether one takes it for a field.
+    is_field: bool = false
+    /// Whether an operand of any starts there. One that's only in a vector has none.
+    is_start: bool = false
+    /// Whether it has no name, and a function reads what another one writes there.
+    is_shared: bool = false
+    /// Whether a pointer can lead there, as the program takes its address.
+    is_exposed: bool = false
+}
+
+/// What's known of a function.
+struct Profile {
+    /// Where its code ends.
+    end: u64
+    /// Its locals with a name.
+    locals: Vec<Local> = []
+    /// How many words of what it returns its callers use, if they agree.
+    returned: Option<u64> = .None
+    /// Which globals a call of it can change, by their places in `Layout.changing`.
+    changes: std.BitSet = std.BitSet.new()
+}
+
+/// What a definition is for, if it isn't for a variable or a constant that all functions share.
+@derive(Copy)
+struct Definition {
+    /// The function that it gives a name to.
+    declares: Option<u64> = .None
+    /// The function whose local it is.
+    owner: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Hash)
+struct Parameter {
+    function: u64
+    /// How many parameters come before it.
+    i: u64
+}
+
 struct Layout {
     maker: Maker
-    /// For each global, the definition that it's part of, unless that's a local's.
-    parts: Vec<Option<Part>>
-    /// The same for each word of an entity, among the fields.
+    /// One for each global, and three more for a vector that starts at the last one.
+    globals: Vec<Global>
+    /// For each word of an entity, the definition of a field that it's part of.
     fields: Vec<Option<Part>>
-    /// Whether a statement writes to each global.
-    written: Vec<bool>
-    /// Whether one takes it for a vector.
-    is_wide: Vec<bool>
-    /// Whether one takes it for a field.
-    is_field: Vec<bool>
-    /// Whether an operand of any starts there. One that's only in a vector has none.
-    is_start: Vec<bool>
+    functions: Vec<Profile>
+    /// One for each definition of a global.
+    defs: Vec<Definition>
     /// Whether what a call passes is copied as a vector only if it's one. Old compilers do so with all.
     tells_width: bool
-    /// The unnamed ones that a function reads and another one writes.
-    is_shared: Vec<bool>
-    /// How many elements each array has, by the place of the first, and what they are.
-    arrays: Map<u64, Array>
-    /// The first word of the array that each global is in.
-    elements: Map<u64, u64> = Map.new()
-    /// The words that a pointer can lead to, as the program takes their address.
-    is_exposed: Vec<bool>
-    /// What changes in each array, by the place of the first element too.
-    rewrites: Map<u64, Rewrites> = Map.new()
-    /// Where each function's code ends.
-    ends: Vec<u64>
-    /// The locals with a name, for each function.
-    locals: Vec<Vec<Local>>
     /// Whether any function has a name for more than its parameters.
-    names_locals: bool
+    names_locals: bool = false
     /// Whether a jump on a number goes by its bits, to which minus zero is true, and `!` by the number. `bqcc -O` keeps
     /// the two apart. `fteqcc` leaves out any `!` before a jump, so there it's no use asking.
-    tells_minus_zero: bool
-    /// How many words of what each function returns its callers use, if they agree.
-    returned: Vec<Option<u64>>
-    /// The functions that say that a parameter is a vector, and get a single word for it: which, and which of their
-    /// parameters. A compiler leaves room for a vector where a function takes a value of any type.
-    takes_any: Set<(u64, u64)> = Set.new()
-    /// The function that each definition gives a name to, if it does.
-    declares: Vec<Option<u64>>
-    /// The function whose local each definition is of, if it's one's.
-    owners: Vec<Option<u64>>
-    /// Which globals a call of each function can change.
-    changes: Vec<std.BitSet> = []
-    /// The place in `changes` of each variable that a function can change.
+    tells_minus_zero: bool = false
+    /// The arrays, by their first words.
+    arrays: Map<u64, Array> = Map.new()
+    /// The first word of the array that each global is in.
+    elements: Map<u64, u64> = Map.new()
+    /// What changes in each array, by its first word too.
+    rewrites: Map<u64, Rewrites> = Map.new()
+    /// The parameters that a function says are vectors, and gets a single word for. A compiler leaves room for a vector
+    /// where a function takes a value of any type.
+    takes_any: Set<Parameter> = Set.new()
+    /// A number for each variable that a function can change.
     changing: Map<u64, u64> = Map.new()
 }
 
@@ -123,126 +149,105 @@ struct Span {
 fn Span.has(span: Span, at: u64) -> bool { at >= span.first && at < span.end }
 
 fn Layout.new(p: progs.Program) -> Layout {
-    let count = p.globals().len() + 3
-    let written = Vec.filled(count, false)
-    let is_wide = Vec.filled(count, false)
-    let is_field = Vec.filled(count, false)
-    let is_start = Vec.filled(count, false)
+    let globals = globals_used(p)
+    let l = Layout {
+        maker: maker_of(p, globals)
+        globals
+        fields: parts_of_fields(p)
+        functions: [Profile { end } for end in ends_of(p)]
+        defs: Vec.filled(p.global_defs().len(), Definition {})
+        tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
+    }
+    l.find_locals(p)
+    for f in 0..l.functions.len() {
+        let end = p.functions()[f].first_local + parameter_words(p.functions()[f])
+        if (l.functions[f].locals.any { local => local.at >= end }) { l.names_locals = true }
+    }
+    l.tells_minus_zero = l.maker is .Fteqcc && !l.names_locals && keeps_nots(p)
+    l.find_declared(p)
+    l.find_returned(p)
+    l.find_parts(p)
+    l.takes_any = l.find_takers_of_any(p)
+    let addressed = addressed_by(p)
+    l.find_arrays(p, addressed)
+    for at in addressed.items_view() {
+        if l.globals[at].is_exposed { continue }
+        let width = if l.globals[at].part is .Some(part) { p.global_defs()[part.def].kind.width() } else { 1 }
+        l.expose(Span { first: at, end: at + std.num.max(width, 1) })
+    }
+    l
+}
+
+/// What the statements tell of each global.
+priv fn globals_used(p: progs.Program) -> Vec<Global> {
+    let globals = Vec.filled(p.globals().len() + 3, Global {})
     for s in p.statements() {
         // What a call passes is copied as a vector, whatever it is.
         let is_passed = s.op is .StoreV && is_parameter(s.b.to_u64())
         for (slot, operand) in [(s.code.a(), s.a), (s.code.b(), s.b), (s.code.c(), s.c)] {
-            if slot is .Vector && !is_passed { is_wide[operand.to_u64()] = true }
-            if slot is .Field { is_field[operand.to_u64()] = true }
-            if !(slot is .Unused | .Offset | .Number | .Jump) { is_start[operand.to_u64()] = true }
+            let at = operand.to_u64()
+            if slot is .Vector && !is_passed { globals[at].is_wide = true }
+            if slot is .Field { globals[at].is_field = true }
+            if !(slot is .Unused | .Offset | .Number | .Jump) { globals[at].is_start = true }
         }
         if s.result() is .Some(at) {
             for i in 0..s.code.written().width() {
-                written[at.to_u64() + i] = true
+                globals[at.to_u64() + i].is_written = true
             }
         }
     }
-    let maker = maker_of(p, written)
-    let (locals, owners) = find_locals(p, written)
-    let names_locals = false
-    for f in 0..locals.len() {
-        let end = p.functions()[f].first_local + parameter_words(p.functions()[f])
-        if (locals[f].any { local => local.at >= end }) { names_locals = true }
-    }
-    let l = Layout {
-        maker
-        parts: Vec.filled(count, .None)
-        fields: Vec.filled(p.entity_width() + 3, .None)
-        written
-        is_wide
-        is_field
-        is_start
-        tells_width: p.statements().any { s => s.op is .Store && is_parameter(s.b.to_u64()) }
-        is_shared: Vec.filled(count, false)
-        is_exposed: Vec.filled(count, false)
-        arrays: Map.new()
-        ends: ends_of(p)
-        locals
-        names_locals
-        tells_minus_zero: maker is .Fteqcc && !names_locals && keeps_nots(p)
-        returned: Vec.filled(p.functions().len(), .None)
-        owners
-        declares: find_declared(p, written)
-    }
-    l.find_returned(p)
-    let defs = p.global_defs()
-    for i in 0..defs.len() {
-        let def = defs[i]
-        if is_outside(p, def) || l.owners[i] is .Some(_)
-            || is_unnamed(p, def.name) && (def.kind is .Void || l.written[def.at])
+    globals
+}
+
+/// Finds which definition each global is part of.
+priv fn Layout.find_parts(mut l: Layout, p: progs.Program) {
+    for i in 0..l.defs.len() {
+        let def = p.global_defs()[i]
+        if is_outside(p, def) || l.defs[i].owner is .Some(_)
+            || is_unnamed(p, def.name) && (def.kind is .Void || l.globals[def.at].is_written)
         {
             continue
         }
         for offset in 0..def.kind.width() {
+            let at = def.at + offset
             // A vector's parts can have definitions too, which come after its own. So do those of a `struct` and of
             // an array, and they say more than the first one does, which is of no kind from `bqcc`. Some versions of
             // `fteqcc` give it the number that others have for whole numbers of 64 bits.
-            if def.at + offset < count && !l.is_described(p, def.at + offset, def.kind) {
-                l.parts[def.at + offset] = .Some(Part { def: i, offset })
+            if at < l.globals.len() && !l.is_described(p, at, def.kind) {
+                l.globals[at].part = .Some(Part { def: i, offset })
             }
         }
     }
-    l.takes_any = l.find_takers_of_any(p)
-    let addressed = addressed_by(p)
-    l.arrays = l.find_arrays(p, addressed)
-    // One that starts inside another is a part of a `struct`, and no array of its own.
-    let arrays = l.arrays.entries()
-    arrays.sort_by { a, b => a.0.cmp(b.0) }
-    for (first, array) in arrays {
-        if l.elements.contains(first) {
-            let _ = l.arrays.remove(first)
-            continue
-        }
-        let rewrites = Rewrites { words: [], is_addressed: false }
-        for at in first..first + array.count * array.kind.width() {
-            l.elements.insert(at, first)
-            if l.written[at] && rewrites.words.len() <= MAX_REWRITTEN { rewrites.words.push(at) }
-            if addressed.contains(at) { rewrites.is_addressed = true }
-        }
-        let is_addressed = rewrites.is_addressed
-        l.rewrites.insert(first, rewrites)
-        if is_addressed { l.expose(Span { first, end: first + array.count * array.kind.width() }) }
-    }
-    for at in addressed.items_view() {
-        if l.is_exposed[at] { continue }
-        let width = if l.parts[at] is .Some(part) { defs[part.def].kind.width() } else { 1 }
-        l.expose(Span { first: at, end: at + std.num.max(width, 1) })
-    }
-    let fields = p.field_defs()
-    for i in 1..fields.len() {
-        let def = fields[i]
+}
+
+/// Which field's definition each word of an entity is part of. The first one that has a word counts.
+priv fn parts_of_fields(p: progs.Program) -> Vec<Option<Part>> {
+    let parts: Vec<Option<Part>> = Vec.filled(p.entity_width() + 3, .None)
+    for i in 1..p.field_defs().len() {
+        let def = p.field_defs()[i]
         for offset in 0..def.kind.width() {
-            if def.at + offset < l.fields.len() && l.fields[def.at + offset] is .None {
-                l.fields[def.at + offset] = .Some(Part { def: i, offset })
-            }
+            let at = def.at + offset
+            if at < parts.len() && parts[at] is .None { parts[at] = .Some(Part { def: i, offset }) }
         }
     }
-    l
+    parts
 }
 
 /// Has these words count as those that something can change through a pointer.
 priv fn Layout.expose(mut l: Layout, words: Span) {
     for at in words.first..words.end {
-        l.is_exposed[at] = true
-        l.written[at] = true
-        if l.parts[at] is .None { l.is_shared[at] = true }
+        l.globals[at].is_exposed = true
+        l.globals[at].is_written = true
+        if l.globals[at].part is .None { l.globals[at].is_shared = true }
     }
 }
 
-/// The array that a global is in, and its first word.
-fn Layout.array_at(l: Layout, at: u64) -> Option<(u64, Array)> {
-    let first = l.elements.lookup(at)?
-    .Some((first, l.arrays.lookup(first)?))
-}
+/// The array that a global is in.
+fn Layout.array_at(l: Layout, at: u64) -> Option<Array> { l.arrays.lookup(l.elements.lookup(at)?) }
 
 /// What sort of value a word of an array holds, by its definition, or else by what the same word of all elements has.
 fn Layout.kind_of_cell(l: Layout, p: progs.Program, first: u64, i: u64, array: Array) -> progs.ValueKind {
-    if l.parts[first + i] is .Some(part) {
+    if l.globals[first + i].part is .Some(part) {
         let kind = p.global_defs()[part.def].kind
         if kind is .Text | .Entity | .Function | .Field | .Int { return kind }
     }
@@ -264,7 +269,7 @@ fn Layout.kind_of_cell(l: Layout, p: progs.Program, first: u64, i: u64, array: A
 /// Whether all that an array starts with is text.
 fn Layout.is_text_array(l: Layout, p: progs.Program, first: u64) -> bool {
     let .Some(array) = l.arrays.lookup(first) else { return false }
-    let words = [word for word in p.globals()[first..first + array.count * array.kind.width()] if word != 0]
+    let words = [word for word in p.globals()[first..array.end()] if word != 0]
     !words.is_empty() && words.all { word => guess(p, l.maker, word) is .Text }
 }
 
@@ -273,14 +278,16 @@ fn Layout.is_text_array(l: Layout, p: progs.Program, first: u64) -> bool {
 fn Layout.shared_vector(l: Layout, at: u64) -> Option<u64> {
     if l.elements.contains(at) { return .None }
     for offset in 0..3 {
-        if at >= offset && l.is_shared[at - offset] && l.is_wide[at - offset] { return .Some(at - offset) }
+        if at < offset { break }
+        let global = l.globals[at - offset]
+        if global.is_shared && global.is_wide { return .Some(at - offset) }
     }
     .None
 }
 
 /// Whether a definition of this kind has nothing to add to the one that's known for a place.
 priv fn Layout.is_described(l: Layout, p: progs.Program, at: u64, kind: progs.ValueKind) -> bool {
-    let .Some(part) = l.parts[at] else { return false }
+    let .Some(part) = l.globals[at].part else { return false }
     !(p.global_defs()[part.def].kind is .Void | .Other | .Int64) || kind is .Void | .Other | .Int64
 }
 
@@ -289,7 +296,7 @@ priv fn Layout.is_described(l: Layout, p: progs.Program, at: u64, kind: progs.Va
 fn Layout.passes_vector(l: Layout, p: progs.Program, s: progs.Statement) -> bool {
     if !l.tells_width || !(s.op is .StoreV) || !is_parameter(s.b.to_u64()) { return false }
     let at = s.a.to_u64()
-    if l.parts[at] is .Some(part) { return part.offset == 0 && p.global_defs()[part.def].kind is .Vector }
+    if l.globals[at].part is .Some(part) { return part.offset == 0 && p.global_defs()[part.def].kind is .Vector }
     l.can_be_vector(p, at)
 }
 
@@ -297,7 +304,7 @@ fn Layout.passes_vector(l: Layout, p: progs.Program, s: progs.Statement) -> bool
 fn Layout.can_be_vector(l: Layout, p: progs.Program, at: u64) -> bool {
     for i in 0..3 {
         let word = p.globals()[at + i]
-        if l.written[at + i] || word > 0 && word < progs.SMALLEST_FLOAT { return false }
+        if l.globals[at + i].is_written || word > 0 && word < progs.SMALLEST_FLOAT { return false }
     }
     true
 }
@@ -307,7 +314,7 @@ fn Layout.can_be_vector(l: Layout, p: progs.Program, at: u64) -> bool {
 fn Layout.is_constant_vector(l: Layout, p: progs.Program, at: u64) -> bool {
     if !l.can_be_vector(p, at) { return false }
     if l.names_first_part(p, at) { return true }
-    l.parts[at] is .None && !l.is_start[at + 1] && !l.is_start[at + 2]
+    l.globals[at].part is .None && !l.globals[at + 1].is_start && !l.globals[at + 2].is_start
         && (p.globals()[at + 1] != 0 || p.globals()[at + 2] != 0)
 }
 
@@ -321,8 +328,8 @@ fn Layout.names_first_part(l: Layout, p: progs.Program, at: u64) -> bool {
 
 /// What a constant is called whose definition says that it's a number.
 priv fn Layout.name_of_number(l: Layout, p: progs.Program, at: u64) -> Option<str> {
-    let def = p.global_defs()[l.parts[at]?.def]
-    if def.kind is .Float && !l.written[at] { .Some(p.name(def.name)) } else { .None }
+    let def = p.global_defs()[l.globals[at].part?.def]
+    if def.kind is .Float && !l.globals[at].is_written { .Some(p.name(def.name)) } else { .None }
 }
 
 /// How many words a function takes for one of its parameters, if it says so.
@@ -333,15 +340,15 @@ priv fn parameter_width(function: progs.Function, i: u64) -> Option<u64> {
 }
 
 /// Finds the functions that some call passes a single word where they say that they take a vector.
-priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)> {
-    let found: Set<(u64, u64)> = Set.new()
+priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<Parameter> {
+    let found: Set<Parameter> = Set.new()
     for f in 1..p.functions().len() {
         let .Code(first) = p.functions()[f].body else { continue }
         let own = Own.new(p, l, f)
-        own.find_reused(p, first, l.ends[f])
+        own.find_reused(p, first, l.functions[f].end)
         // Where each argument of the next call comes from.
         let passed: [Option<u64>; 8] = [.None; 8]
-        for s in p.statements()[first..l.ends[f]] {
+        for s in p.statements()[first..l.functions[f].end] {
             if s.op is .Store | .StoreV && is_parameter(s.b.to_u64()) {
                 passed[(s.b.to_u64() - progs.PARMS) / 3] = .Some(s.a.to_u64())
             }
@@ -355,7 +362,7 @@ priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)
                     if parameter_width(p.functions()[callee], i) == .Some(3) && passed[i] is .Some(at)
                         && own.is_one_word(p, at)
                     {
-                        let _ = found.insert((callee, i))
+                        let _ = found.insert(Parameter { function: callee, i })
                     }
                 }
             }
@@ -365,52 +372,65 @@ priv fn Layout.find_takers_of_any(l: Layout, p: progs.Program) -> Set<(u64, u64)
     found
 }
 
+/// What the callers of a function take of its result.
+@derive(Copy)
+priv struct Taken {
+    width: Option<u64> = .None
+    /// Whether they take different amounts.
+    is_mixed: bool = false
+    /// Whether one takes a vector. Another one can still take only the first part.
+    is_vector: bool = false
+}
+
 /// Finds how much of a function's result the statements after a call read.
 priv fn Layout.find_returned(mut l: Layout, p: progs.Program) {
-    let disagree = Vec.filled(l.returned.len(), false)
-    // Which ones someone takes a vector from. Someone else can still take only the first part.
-    let is_vector = Vec.filled(l.returned.len(), false)
-    let is_target = Vec.filled(p.statements().len() + 1, false)
+    let taken = Vec.filled(l.functions.len(), Taken {})
+    let is_target = std.BitSet.new()
     for s in p.statements() {
-        if s.op is .Goto | .If | .IfNot | .IfF | .IfNotF && s.to.to_u64() < is_target.len() {
-            is_target[s.to.to_u64()] = true
-        }
+        let is_jump = s.op is .Goto | .If | .IfNot | .IfF | .IfNotF
+        if is_jump && s.to.to_u64() < p.statements().len() { let _ = is_target.set(s.to.to_u64()) }
     }
     let callee: Option<u64> = .None
     for at in 0..p.statements().len() {
         let s = p.statements()[at]
-        if is_target[at] { callee = .None }
+        if is_target.get(at) { callee = .None }
         if callee is .Some(f) {
             for source in sources(s) {
                 let .Some(site) = source else { continue }
                 if site.at > progs.RETURN && site.at < progs.PARMS || site.at == progs.RETURN && site.width == 3 {
-                    is_vector[f] = true
+                    taken[f].is_vector = true
                 }
                 if site.at != progs.RETURN || site.is_open { continue }
-                if l.returned[f] is .Some(width) && width != site.width { disagree[f] = true }
-                l.returned[f] = .Some(site.width)
+                if taken[f].width is .Some(width) && width != site.width { taken[f].is_mixed = true }
+                taken[f].width = .Some(site.width)
             }
         }
         if s.op is .Call | .CallH { callee = l.known_callee(p, s.a.to_u64()) } else if s.op is .Goto | .Return | .Done {
             callee = .None
         }
     }
-    for f in 0..disagree.len() {
-        if is_vector[f] {
-            l.returned[f] = .Some(3)
-        } else if disagree[f] || l.returned[f] is .Some(width) && width != 1 && width != 3 {
-            l.returned[f] = .None
+    for f in 0..taken.len() {
+        l.functions[f].returned = match taken[f] {
+            Taken { is_vector: true, .. } => .Some(3)
+            Taken { width: .Some(1), is_mixed: false, .. } => .Some(1)
+            _ => .None
         }
     }
 }
 
 @derive(Copy)
-priv struct Array {
+struct Array {
+    first: u64
     count: u64
     kind: progs.ValueKind
     /// How many words there are from one element of a `struct` to the next, as far as the indices tell.
     stride: u64
 }
+
+/// How many words it has.
+fn Array.width(array: Array) -> u64 { array.count * array.kind.width() }
+
+fn Array.end(array: Array) -> u64 { array.first + array.width() }
 
 /// How many words of an array can change by name. Whatever reads an element could read each of them, so a file could be
 /// made to take hours.
@@ -419,37 +439,56 @@ priv const MAX_REWRITTEN: u64 = 256
 /// How the elements of an array change.
 priv struct Rewrites {
     /// The words that a statement names and writes to. If it's more than `MAX_REWRITTEN`, some are left out.
-    words: Vec<u64>
+    words: Vec<u64> = []
     /// Whether one takes the address of an element, so that anything could change through that.
-    is_addressed: bool
+    is_addressed: bool = false
 }
 
-/// Finds the arrays by what looks an element up, or where one is. In Hexen II the word before the first one has the last
+/// Finds the arrays and what changes in them, and which of them pointers can lead to.
+priv fn Layout.find_arrays(mut l: Layout, p: progs.Program, addressed: Set<u64>) {
+    let arrays = l.arrays_used(p, addressed)
+    arrays.sort_by { a, b => a.first.cmp(b.first) }
+    for array in arrays {
+        // One that starts inside another is a part of a `struct`, and no array of its own.
+        if l.elements.contains(array.first) { continue }
+        let rewrites = Rewrites {}
+        for at in array.first..array.end() {
+            l.elements.insert(at, array.first)
+            if l.globals[at].is_written && rewrites.words.len() <= MAX_REWRITTEN { rewrites.words.push(at) }
+            if addressed.contains(at) { rewrites.is_addressed = true }
+        }
+        if rewrites.is_addressed { l.expose(Span { first: array.first, end: array.end() }) }
+        l.rewrites.insert(array.first, rewrites)
+        l.arrays.insert(array.first, array)
+    }
+}
+
+/// The arrays by what looks an element up, or where one is. In Hexen II the word before the first one has the last
 /// index, and FTEQW's have it checked just before.
-priv fn Layout.find_arrays(l: Layout, p: progs.Program, addressed: Set<u64>) -> Map<u64, Array> {
+priv fn Layout.arrays_used(l: Layout, p: progs.Program, addressed: Set<u64>) -> Vec<Array> {
     let arrays: Map<u64, Array> = Map.new()
     let ends = l.ends_of_names(p)
     // What takes only the address of an element doesn't say what they are, so it comes last.
     for is_pointed in [false, true] {
         for i in 0..p.statements().len() {
             if (p.statements()[i].code is .GlobalAddress) != is_pointed { continue }
-            let .Some((first, array)) = l.array_used(p, i, ends, addressed) else { continue }
-            let known = arrays.lookup(first)
-            if known is .Some(other) && other.count * other.kind.width() >= array.count * array.kind.width() {
-                continue
+            let .Some(array) = l.array_used(p, i, ends, addressed) else { continue }
+            if arrays.lookup(array.first) is .Some(known) {
+                if known.width() >= array.width() { continue }
+                // What was there first says what they are.
+                array.count = std.num.max(array.width() / known.kind.width(), 1)
+                array.kind = known.kind
+                array.stride = std.num.max(known.stride, array.stride)
             }
-            let kind = if known is .Some(other) { other.kind } else { array.kind }
-            let count = std.num.max(array.count * array.kind.width() / kind.width(), 1)
-            let stride = if known is .Some(other) { std.num.max(other.stride, array.stride) } else { array.stride }
-            arrays.insert(first, Array { count, kind, stride })
+            arrays.insert(array.first, array)
         }
     }
-    arrays
+    [array for (_, array) in arrays.entries()]
 }
 
 /// The array that statement `i` finds an element of, and as much of it as the index can reach.
 priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addressed: Set<u64>)
-    -> Option<(u64, Array)>
+    -> Option<Array>
 {
     let s = p.statements()[i]
     let first = s.a.to_u64()
@@ -466,7 +505,7 @@ priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addr
     let room = p.global_count() - std.num.min(first, p.global_count())
     if s.code is .FetchGblF | .FetchGblV | .FetchGblS | .FetchGblE | .FetchGblFnc {
         let count: u64 = if first > 0 { p.globals()[first - 1].to_u64() + 1 } else { 1 }
-        return .Some((first, Array { count: std.num.min(count, room / kind.width()), kind, stride: 1 }))
+        return .Some(Array { first, count: std.num.min(count, room / kind.width()), kind, stride: 1 })
     }
     let is_pointed = s.code is .GlobalAddress
     let reach = l.reach(p, i, s.b, 0)
@@ -476,15 +515,17 @@ priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addr
     }
     let Indices { most, stride } = reach ?? Indices { most: 0, stride: 1 }
     let defined: progs.ValueKind =
-        if l.parts[first] is .Some(part) { p.global_defs()[part.def].kind } else { .Void }
+        if l.globals[first].part is .Some(part) { p.global_defs()[part.def].kind } else { .Void }
     // Compilers load any single word as a whole number.
     if kind is .Int && defined is .Float | .Text | .Entity | .Function { kind = defined }
     // `bqcc -O 1` leaves out what says that the elements are functions, but not what's done with them.
-    if s.code is .LoadAI && kind is .Int && defined is .Void && l.parts[first] is .Some(_) && !l.written[first] {
+    if s.code is .LoadAI && kind is .Int && defined is .Void && l.globals[first].part is .Some(_)
+        && !l.globals[first].is_written
+    {
         if !leads_to_function(p, i, s.c) { return .None }
         kind = .Function
     }
-    if stride == 3 && defined is .Vector && l.parts[first] is .Some(part) {
+    if stride == 3 && defined is .Vector && l.globals[first].part is .Some(part) {
         // `a[i].z` takes a word out of an array of vectors, whose first one is up to two words before.
         kind = .Vector
         first -= part.offset
@@ -495,7 +536,7 @@ priv fn Layout.array_used(l: Layout, p: progs.Program, i: u64, ends: [u64], addr
     if is_pointed && kind is .Int { kind = .Float }
     let words = std.num.max(most + 1, most - most % stride + stride)
     let end = std.num.min(first + std.num.min(words, room), ends[first])
-    .Some((first, Array { count: std.num.max((end - first) / kind.width(), 1), kind, stride }))
+    .Some(Array { first, count: std.num.max((end - first) / kind.width(), 1), kind, stride })
 }
 
 /// How large an index can be, and how many words are between those that it can have.
@@ -513,7 +554,7 @@ priv const CHECK_DEPTH: u64 = 6
 /// The same for what's in a global before statement `i`, if something has checked it.
 fn Layout.reach(l: Layout, p: progs.Program, i: u64, at: u32, depth: u64) -> Option<Indices> {
     let word = p.globals()[at.to_u64()].to_u64()
-    if !l.written[at.to_u64()] {
+    if !l.globals[at.to_u64()].is_written {
         return if word < p.global_count() { .Some(Indices { most: word, stride: 1 }) } else { .None }
     }
     if depth == CHECK_DEPTH { return .None }
@@ -530,7 +571,8 @@ fn Layout.reach(l: Layout, p: progs.Program, i: u64, at: u32, depth: u64) -> Opt
         let reach = if s.code is .AddI {
             Indices { most: a.most + b.most, stride: std.num.max(a.stride, b.stride) }
         } else {
-            Indices { most: a.most * b.most, stride: std.num.max(if l.written[s.b.to_u64()] { a.most } else { b.most }, 1) }
+            let factor = if l.globals[s.b.to_u64()].is_written { a.most } else { b.most }
+            Indices { most: a.most * b.most, stride: std.num.max(factor, 1) }
         }
         return if reach.most < p.global_count() { .Some(reach) } else { .None }
     }
@@ -539,7 +581,7 @@ fn Layout.reach(l: Layout, p: progs.Program, i: u64, at: u32, depth: u64) -> Opt
 
 /// Whether a global has the name of a part of something larger, such as `a[0]`.
 priv fn Layout.is_element(l: Layout, p: progs.Program, at: u64) -> bool {
-    let .Some(part) = l.parts[at] else { return true }
+    let .Some(part) = l.globals[at].part else { return true }
     let name = p.name(p.global_defs()[part.def].name)
     whole_of(name).len() < name.len()
 }
@@ -560,7 +602,7 @@ priv fn Layout.ends_of_names(l: Layout, p: progs.Program) -> Vec<u64> {
     // The name that each word is a part of, by its number, or 0 for none.
     let names = Vec.filled(count + 1, 0u64)
     for at in progs.RESERVED..count {
-        let .Some(part) = l.parts[at] else { continue }
+        let .Some(part) = l.globals[at].part else { continue }
         let whole = whole_of(p.name(p.global_defs()[part.def].name))
         if !numbers.contains(whole) { numbers.insert(whole.clone(), numbers.len() + 1) }
         names[at] = numbers.lookup(whole) ?? 0
@@ -616,6 +658,9 @@ fn Layout.kind_of(l: Layout, def: progs.Def) -> progs.ValueKind {
     }
 }
 
+/// Which definition a global is part of, if there's such a global.
+fn Layout.part(l: Layout, at: u64) -> Option<Part> { if at < l.globals.len() { l.globals[at].part } else { .None } }
+
 /// Which field a word of an entity belongs to.
 fn Layout.field(l: Layout, at: u64) -> Option<Part> { if at < l.fields.len() { l.fields[at] } else { .None } }
 
@@ -626,7 +671,7 @@ fn Layout.first_field(l: Layout, p: progs.Program, value: Value) -> Option<u64> 
 }
 
 priv fn Layout.names_field(l: Layout, p: progs.Program, at: u64) -> bool {
-    !l.written[at] && l.parts[at] is .Some(part) && p.global_defs()[part.def].kind is .Field
+    !l.globals[at].is_written && l.globals[at].part is .Some(part) && p.global_defs()[part.def].kind is .Field
 }
 
 /// Whether the globals from `at` on stand for fields that follow each other too, as far as an index can reach.
@@ -657,7 +702,7 @@ priv fn ends_of(p: progs.Program) -> Vec<u64> {
 }
 
 /// Which compiler it is from. Only id's gives every constant a definition and never uses a temporary twice.
-priv fn maker_of(p: progs.Program, written: [bool]) -> Maker {
+priv fn maker_of(p: progs.Program, globals: [Global]) -> Maker {
     let calls_bring_arguments = false
     for s in p.statements() {
         if s.code.index() >= progs.Opcode.StoreI.index() { return .Fte }
@@ -665,22 +710,22 @@ priv fn maker_of(p: progs.Program, written: [bool]) -> Maker {
     }
     if progs.is_hexens(p.crc()) { return .Hcc }
     if calls_bring_arguments { return .Fte }
-    let is_defined = Vec.filled(written.len(), false)
+    let is_defined = std.BitSet.new()
     let constants: u64 = 0
     for def in p.global_defs() {
         for i in 0..def.kind.width() {
-            if def.at + i < is_defined.len() { is_defined[def.at + i] = true }
+            if def.at + i < globals.len() { let _ = is_defined.set(def.at + i) }
         }
         if p.is_named(def.name, "IMMEDIATE") { constants += 1 }
     }
     if constants == 0 { return .Fteqcc }
-    let times = Vec.filled(written.len(), false)
+    let is_used = std.BitSet.new()
     for s in p.statements() {
-        let .Some(at) = s.result() else { continue }
-        let i = at.to_u64()
-        if i < progs.RESERVED || is_defined[i] { continue }
-        if times[i] { return .Fteqcc }
-        times[i] = true
+        let .Some(result) = s.result() else { continue }
+        let at = result.to_u64()
+        if at < progs.RESERVED || is_defined.get(at) { continue }
+        if is_used.get(at) { return .Fteqcc }
+        let _ = is_used.set(at)
     }
     // It copies each argument as three words, even if it's a number.
     for s in p.statements() {
@@ -704,69 +749,76 @@ priv fn keeps_nots(p: progs.Program) -> bool {
 }
 
 /// Whose locals a global is among.
-@derive(Copy, Eq)
+@derive(Copy)
 priv enum Owner { Nobody, One(u64), Several }
+
+priv struct Ownership {
+    owner: Owner = .Nobody
+    /// The functions whose locals start there, if it's among those of several. Their definitions come one function after
+    /// another, so this says how many of them have had theirs.
+    starting: Vec<u64> = []
+    had: u64 = 0
+}
+
+priv fn owners_of(p: progs.Program) -> Vec<Ownership> {
+    let owners = [Ownership {} for _ in 0..p.global_count()]
+    for f in 1..p.functions().len() {
+        let own = own_range(p, p.functions()[f])
+        for at in own.first..own.end {
+            owners[at].owner = if owners[at].owner is .Nobody { .One(f) } else { .Several }
+        }
+    }
+    for f in 1..p.functions().len() {
+        let own = own_range(p, p.functions()[f])
+        if own.first < own.end && owners[own.first].owner is .Several { owners[own.first].starting.push(f) }
+    }
+    owners
+}
 
 /// Finds the definitions that are of locals, and whose. Those of functions that share their locals come in runs, one
 /// for each function, in the order of the functions.
-priv fn find_locals(p: progs.Program, written: [bool]) -> (Vec<Vec<Local>>, Vec<Option<u64>>) {
-    let functions = p.functions()
-    let count = p.global_count()
-    let owners: Vec<Owner> = Vec.filled(count, .Nobody)
-    // The functions that share the locals from one global on.
-    let sharing: Vec<Vec<u64>> = [[] for _ in 0..count]
-    for f in 1..functions.len() {
-        let own = own_range(p, functions[f])
-        for at in own.first..own.end {
-            owners[at] = if owners[at] is .Nobody { .One(f) } else { .Several }
-        }
-    }
-    for f in 1..functions.len() {
-        let first = functions[f].first_local
-        if own_range(p, functions[f]).has(first) && owners[first] is .Several { sharing[first].push(f) }
-    }
-    let locals: Vec<Vec<Local>> = [[] for _ in functions]
-    let belongs: Vec<Option<u64>> = Vec.filled(p.global_defs().len(), .None)
+priv fn Layout.find_locals(mut l: Layout, p: progs.Program) {
+    let owners = owners_of(p)
     let fields: Set<(u64, str)> = Set.new()
     for field in p.field_defs() {
         let _ = fields.insert((field.at, p.name(field.name)))
     }
     let current: u64 = 0
-    let turns = Vec.filled(count, 0u64)
-    for i in end_of_engines(p)..p.global_defs().len() {
+    for i in end_of_engines(p)..l.defs.len() {
         let def = p.global_defs()[i]
-        if def.at < progs.RESERVED || def.at >= count || owners[def.at] is .Nobody || is_unnamed(p, def.name)
-            || def.kind is .Void
+        if def.at < progs.RESERVED || def.at >= owners.len() || owners[def.at].owner is .Nobody
+            || is_unnamed(p, def.name) || def.kind is .Void
         {
             continue
         }
+        let is_constant = !l.globals[def.at].is_written
         // What says that a function is there can come while another is compiled.
-        if def.kind is .Function && !written[def.at] && names_function(p, def) { continue }
-        let local = Local { at: def.at, width: def.kind.width(), name: def.name, kind: def.kind }
-        if owners[def.at] is .One(f) {
+        if def.kind is .Function && is_constant && names_function(p, def) { continue }
+        if owners[def.at].owner is .One(f) {
             current = f
-        } else if !sharing[def.at].is_empty() {
-            let turn = turns[def.at]
-            turns[def.at] += 1
-            if turn >= sharing[def.at].len() { continue }
-            current = sharing[def.at][turn]
-        } else if !(own_range(p, functions[current]).has(def.at)) {
+        } else if !owners[def.at].starting.is_empty() {
+            let turn = owners[def.at].had
+            owners[def.at].had += 1
+            if turn >= owners[def.at].starting.len() { continue }
+            current = owners[def.at].starting[turn]
+        } else if !own_range(p, p.functions()[current]).has(def.at) {
             continue
         }
+        let function = p.functions()[current]
         // A field that's declared in a function is one of all.
-        if def.kind is .Field && !written[def.at]
-            && def.at >= functions[current].first_local + parameter_words(functions[current])
+        if def.kind is .Field && is_constant && def.at >= function.first_local + parameter_words(function)
             && fields.contains((p.globals()[def.at].to_u64(), p.name(def.name)))
         {
             continue
         }
-        belongs[i] = .Some(current)
+        l.defs[i].owner = .Some(current)
         // A vector's parts have names of their own from some compilers.
-        if !(locals[current].any { other => def.at >= other.at && def.at < other.at + other.width }) {
-            locals[current].push(local)
-        }
+        let is_part = l.functions[current].locals.any { other => def.at >= other.at && def.at < other.at + other.width }
+        if is_part { continue }
+        l.functions[current].locals.push(
+            Local { at: def.at, width: def.kind.width(), name: def.name, kind: def.kind }
+        )
     }
-    (locals, belongs)
 }
 
 /// How many definitions come first that the engine knows the places of.
@@ -779,43 +831,41 @@ priv fn end_of_engines(p: progs.Program) -> u64 {
     end
 }
 
+/// The function that a definition has the number of, if that's a constant that the program has.
+priv fn Layout.function_in(l: Layout, p: progs.Program, def: progs.Def) -> Option<u64> {
+    if !(def.kind is .Function) || is_outside(p, def) { return .None }
+    l.known_callee(p, def.at)
+}
+
 /// Finds which definitions are the names of functions. One of the engine's can be known by another name than it was
 /// compiled with: `bprint = #0:ex_bprint`.
-priv fn find_declared(p: progs.Program, written: [bool]) -> Vec<Option<u64>> {
+priv fn Layout.find_declared(mut l: Layout, p: progs.Program) {
     let defs = p.global_defs()
-    let declares: Vec<Option<u64>> = Vec.filled(defs.len(), .None)
-    let is_named = Vec.filled(p.functions().len(), false)
+    let is_named = std.BitSet.new()
     for i in 0..defs.len() {
-        if defs[i].kind is .Function && !is_outside(p, defs[i]) && !written[defs[i].at] && names_function(p, defs[i]) {
-            let f = p.globals()[defs[i].at].to_u64()
-            declares[i] = .Some(f)
-            is_named[f] = true
+        if l.function_in(p, defs[i]) is .Some(f) && names_function(p, defs[i]) {
+            l.defs[i].declares = .Some(f)
+            let _ = is_named.set(f)
         }
     }
     // The first definition of each function that has none with its own name.
-    let other: Vec<Option<u64>> = Vec.filled(p.functions().len(), .None)
+    let other: Map<u64, u64> = Map.new()
     for i in 0..defs.len() {
-        if !(defs[i].kind is .Function) || is_outside(p, defs[i]) || written[defs[i].at] || is_unnamed(p, defs[i].name)
-        {
-            continue
-        }
-        let f = p.globals()[defs[i].at].to_u64()
-        if f == 0 || f >= is_named.len() || is_named[f] || other[f] is .Some(_)
+        let .Some(f) = l.function_in(p, defs[i]) else { continue }
+        if is_unnamed(p, defs[i].name) || is_named.get(f) || other.contains(f)
             || defs[i].is_saved && p.text_at(p.functions()[f].name) != .Some(b"")
         {
             continue
         }
-        other[f] = .Some(i)
+        other.insert(f, i)
     }
     // A later definition can say the same again. All are gone through once, as a file can have any number of them.
     for k in 0..defs.len() {
-        if !(defs[k].kind is .Function) || is_outside(p, defs[k]) || written[defs[k].at] { continue }
-        let f = p.globals()[defs[k].at].to_u64()
-        if f < other.len() && other[f] is .Some(i) && k >= i && p.text_at(defs[k].name) == p.text_at(defs[i].name) {
-            declares[k] = .Some(f)
+        let .Some(f) = l.function_in(p, defs[k]) else { continue }
+        if other.lookup(f) is .Some(i) && k >= i && p.text_at(defs[k].name) == p.text_at(defs[i].name) {
+            l.defs[k].declares = .Some(f)
         }
     }
-    declares
 }
 
 /// Whether the engine has the function, which it finds by its name if it has no number.
@@ -840,8 +890,8 @@ priv fn names_function(p: progs.Program, def: progs.Def) -> bool {
 
 /// Whether a global can have another value than it starts with. Engines set those that saved games keep.
 fn Layout.is_variable(l: Layout, p: progs.Program, at: u64) -> bool {
-    if l.written[at] { return true }
-    if l.parts[at] is .Some(part) {
+    if l.globals[at].is_written { return true }
+    if l.globals[at].part is .Some(part) {
         let def = p.global_defs()[part.def]
         return def.is_saved && !(def.kind is .Function | .Field) && !p.is_named(def.name, "world")
             && !is_unnamed(p, def.name)
@@ -853,50 +903,49 @@ fn Layout.is_variable(l: Layout, p: progs.Program, at: u64) -> bool {
 /// called, as when it moves something into a trigger, but it always puts `self` and `other` back.
 fn Layout.find_changes(mut l: Layout, p: progs.Program) {
     for at in progs.RESERVED..p.global_count() {
-        if l.is_variable(p, at) || l.is_shared[at] { l.changing.insert(at, l.changing.len()) }
+        if l.is_variable(p, at) || l.globals[at].is_shared { l.changing.insert(at, l.changing.len()) }
     }
     let (every, engines, exposed) = (std.BitSet.new(), std.BitSet.new(), std.BitSet.new())
-    for at in progs.RESERVED..p.global_count() {
-        let .Some(number) = l.changing.lookup(at) else { continue }
-        let is_kept = l.parts[at] is .Some(part) && (
-            p.is_named(p.global_defs()[part.def].name, "self") || p.is_named(p.global_defs()[part.def].name, "other")
-        )
+    for (at, number) in l.changing.entries() {
+        let is_kept = l.globals[at].part is .Some(part) && ["self", "other"].any { name =>
+            p.is_named(p.global_defs()[part.def].name, name)
+        }
         let _ = every.set(number)
-        if l.is_exposed[at] { let _ = exposed.set(number) }
+        if l.globals[at].is_exposed { let _ = exposed.set(number) }
         if !is_kept { let _ = engines.set(number) }
     }
-    let functions = p.functions()
-    let callers: Vec<Vec<u64>> = [[] for _ in functions]
-    let queue: Vec<u64> = []
-    for f in 0..functions.len() {
-        if functions[f].body is .Builtin(_) || is_engines(functions[f]) {
-            l.changes.push(engines.clone())
-            queue.push(f)
-            continue
+    let callers: Vec<Vec<u64>> = [[] for _ in l.functions]
+    for f in 0..l.functions.len() {
+        let first = match p.functions()[f].body {
+            .Code(first) if !is_engines(p.functions()[f]) => first
+            .Code(_) | .Builtin(_) => {
+                l.functions[f].changes = engines.clone()
+                continue
+            }
         }
-        let .Code(first) = functions[f].body else { continue }
-        let changed = std.BitSet.new()
-        for s in p.statements()[first..l.ends[f]] {
+        let changes = std.BitSet.new()
+        for s in p.statements()[first..l.functions[f].end] {
             if s.result() is .Some(at) {
                 for i in 0..if s.code.written() is .Vector { 3u64 } else { 1u64 } {
-                    if l.changing.lookup(at.to_u64() + i) is .Some(number) { let _ = changed.set(number) }
+                    if l.changing.lookup(at.to_u64() + i) is .Some(number) { let _ = changes.set(number) }
                 }
             }
-            if s.code.b() is .Pointer && !(s.op is .Store) { let _ = changed.union_changed(exposed) }
+            if s.code.b() is .Pointer && !(s.op is .Store) { let _ = changes.union_changed(exposed) }
             if s.op is .Call | .CallH {
                 match l.known_callee(p, s.a.to_u64()) {
                     .Some(callee) => callers[callee].push(f)
-                    .None => changed = every.clone()
+                    .None => changes = every.clone()
                 }
             }
         }
-        l.changes.push(changed)
-        queue.push(f)
+        l.functions[f].changes = changes
     }
+    // Whoever calls a function can change all that it can.
+    let queue = [f for f in 0..l.functions.len()]
     while queue.try_pop() is .Some(f) {
-        let changed = l.changes[f].clone()
+        let changes = l.functions[f].changes.clone()
         for caller in callers[f] {
-            if l.changes[caller].union_changed(changed) { queue.push(caller) }
+            if l.functions[caller].changes.union_changed(changes) { queue.push(caller) }
         }
     }
 }
@@ -904,13 +953,14 @@ fn Layout.find_changes(mut l: Layout, p: progs.Program) {
 /// Whether a call can change a global. Without a function it's one that isn't known.
 fn Layout.can_change(l: Layout, callee: Option<u64>, at: u64) -> bool {
     let .Some(number) = l.changing.lookup(at) else { return true }
-    if callee is .Some(f) { l.changes[f].get(number) } else { true }
+    if callee is .Some(f) { l.functions[f].changes.get(number) } else { true }
 }
 
 /// Where the field is that a constant without a definition stands for, as far as the statements tell. Programs for
 /// FTEQW can have a whole number in the same word.
 fn Layout.unnamed_field(l: Layout, p: progs.Program, at: u64) -> Option<u64> {
-    if l.maker is .Fte || !l.is_field[at] || l.written[at] || l.parts[at] is .Some(_) { return .None }
+    let global = l.globals[at]
+    if l.maker is .Fte || !global.is_field || global.is_written || global.part is .Some(_) { return .None }
     let place = p.globals()[at].to_u64()
     if l.field(place) is .Some(part) && part.offset == 0 { .Some(place) } else { .None }
 }
@@ -918,12 +968,12 @@ fn Layout.unnamed_field(l: Layout, p: progs.Program, at: u64) -> Option<u64> {
 /// How many words the function that the global at `at` holds takes for one of its parameters, if both are known.
 fn Layout.width_taken(l: Layout, p: progs.Program, at: u64, i: u64) -> Option<u64> {
     let f = l.known_callee(p, at)?
-    if l.takes_any.contains((f, i)) { .None } else { parameter_width(p.functions()[f], i) }
+    if l.takes_any.contains(Parameter { function: f, i }) { .None } else { parameter_width(p.functions()[f], i) }
 }
 
 /// The function that a call of the global at `at` always gets, if it's always the same.
 fn Layout.known_callee(l: Layout, p: progs.Program, at: u64) -> Option<u64> {
-    if l.written[at] { return .None }
+    if l.globals[at].is_written { return .None }
     let f = p.globals()[at].to_u64()
     if f > 0 && f < p.functions().len() { .Some(f) } else { .None }
 }

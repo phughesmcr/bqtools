@@ -118,7 +118,7 @@ priv fn find_shared(p: progs.Program, mut l: Layout) needs { std.tasks.Tasks } {
     let exposed = std.tasks.par_map_dynamic(numbers_of(p), FUNCTIONS_AT_ONCE) { f => exposed_by(p, l, f) }
     for list in exposed {
         for at in list {
-            if l.parts[at] is .None { l.is_shared[at] = true }
+            if l.globals[at].part is .None { l.globals[at].is_shared = true }
         }
     }
 }
@@ -178,7 +178,7 @@ priv fn write_function(p: progs.Program, l: Layout, t: Types, names: Names, f: u
         let variable = lifted.variables[i]
         if variable.is_parameter || variable.is_unused { continue }
         let value: Option<quakec.Value> = .None
-        if variable.at is .Some(at) && !l.written[at] {
+        if variable.at is .Some(at) && !l.globals[at].is_written {
             if (p.globals()[at..at + variable.width].any { word => word != 0 }) {
                 value = .Some(.Expr(w.constant(at, .Any, t.kind(t.own[f] + i))))
             }
@@ -298,10 +298,10 @@ priv fn Planner.find_starts(mut c: Planner) -> Vec<Vec<u64>> {
     let first_use: Vec<u64> = Vec.filled(defs.len(), c.paths.len())
     for f in 1..c.p.functions().len() {
         let .Code(first) = c.p.functions()[f].body else { continue }
-        for s in c.p.statements()[first..c.l.ends[f]] {
+        for s in c.p.statements()[first..c.l.functions[f].end] {
             for place in s.places() {
                 let .Some(at) = place else { continue }
-                if c.l.parts[at.to_u64()] is .Some(part) {
+                if c.l.globals[at.to_u64()].part is .Some(part) {
                     first_use[part.def] = std.num.min(first_use[part.def], c.homes[f])
                 }
             }
@@ -312,9 +312,9 @@ priv fn Planner.find_starts(mut c: Planner) -> Vec<Vec<u64>> {
     let current = c.paths.len() - 1
     for back in 1..defs.len() + 1 {
         let i = defs.len() - back
-        if c.l.owners[i] is .Some(f) {
+        if c.l.defs[i].owner is .Some(f) {
             current = c.homes[f]
-        } else if c.l.declares[i] is .Some(f) {
+        } else if c.l.defs[i].declares is .Some(f) {
             if is_engines(c.p.functions()[f]) { current = c.homes[f] }
         }
         homes[i] = if i <= c.last_known { 0 } else { std.num.min(current, first_use[i]) }
@@ -322,7 +322,7 @@ priv fn Planner.find_starts(mut c: Planner) -> Vec<Vec<u64>> {
     let starts: Vec<Vec<u64>> = [[] for _ in c.paths]
     for i in 0..defs.len() {
         if !is_outside(c.p, defs[i]) && !is_unnamed(c.p, defs[i].name)
-            && c.l.parts[defs[i].at] == .Some(Part { def: i, offset: 0 })
+            && c.l.globals[defs[i].at].part == .Some(Part { def: i, offset: 0 })
         {
             starts[homes[i]].push(i)
         }
@@ -418,13 +418,13 @@ priv fn Planner.define_alias(c: Planner, result: u64, mut known: Set<str>, mut t
 /// Declares variables that the program has no name for.
 priv fn Planner.define_shared(c: Planner, mut text: Text) {
     for at in progs.RESERVED..c.p.global_count() {
-        if c.l.parts[at] is .None && c.l.arrays.lookup(at) is .Some(array) {
+        if c.l.globals[at].part is .None && c.l.arrays.lookup(at) is .Some(array) {
             c.define_array(shared_name(at), at, array, mut text)
             continue
         }
         if c.l.elements.contains(at) { continue }
         let vector = c.l.shared_vector(at)
-        if !c.l.is_shared[at] || vector is .Some(first) && first < at { continue }
+        if !c.l.globals[at].is_shared || vector is .Some(first) && first < at { continue }
         let ty: quakec.Type = if vector is .Some(_) { .Vector } else { c.t.written(at) }
         text.define(.Declare(declaration(ty, shared_name(at), .None)))
     }
@@ -436,7 +436,8 @@ priv fn Planner.define_unnamed_fields(c: Planner, count: u64, mut text: Text) {
     let is_named = Vec.filled(c.p.field_defs().len(), false)
     for starts in c.starts {
         for i in starts {
-            if !c.l.written[c.p.global_defs()[i].at] && c.names.named.lookup(i) is .Some(k) { is_named[k] = true }
+            let is_constant = !c.l.globals[c.p.global_defs()[i].at].is_written
+            if is_constant && c.names.named.lookup(i) is .Some(k) { is_named[k] = true }
         }
     }
     for k in 1..count {
@@ -451,7 +452,7 @@ priv fn Planner.define(c: Planner, i: u64, written: [Written], mut text: Text) {
     let word = c.p.globals()[def.at]
     // An element is there with its array.
     if c.l.elements.lookup(def.at) is .Some(first) && first != def.at { return }
-    let is_written = c.l.written[def.at]
+    let is_written = c.l.globals[def.at].is_written
     let is_later = !(c.l.maker is .Qcc)
     match c.l.kind_of(def) {
         // One that something writes to isn't the marker that it looks like, but what has no kind of its own, as the
@@ -461,7 +462,7 @@ priv fn Planner.define(c: Planner, i: u64, written: [Written], mut text: Text) {
             return
         }
         .Function => {
-            if c.l.declares[i] is .Some(f) {
+            if c.l.defs[i].declares is .Some(f) {
                 c.declare(f, written, mut text)
                 return
             }
@@ -494,7 +495,7 @@ priv fn Planner.define(c: Planner, i: u64, written: [Written], mut text: Text) {
 /// Declares an array, with all that's in it.
 priv fn Planner.define_array(c: Planner, name: str, first: u64, array: Array, mut text: Text) {
     let w = c.writer()
-    let is_told = c.l.is_by_word(first) || array.kind is .Float && c.l.parts[first] is .Some(_)
+    let is_told = c.l.is_by_word(first) || array.kind is .Float && c.l.globals[first].part is .Some(_)
     let node = if c.l.is_mixed(first) { c.t.for_kind(.Float) } else { first }
     let ty = c.t.written(if array.kind is .Vector { c.t.for_kind(.Vector) } else { node })
     let kind = if is_told { c.t.kind(node) } else { array.kind }
@@ -576,11 +577,11 @@ priv fn Planner.declare_ahead(c: Planner, home: u64, written: [Written], mut tex
         }
         match c.p.functions()[f].body {
             .Builtin(_) => {}
-            .Code(first) => for s in c.p.statements()[first..c.l.ends[f]] {
+            .Code(first) => for s in c.p.statements()[first..c.l.functions[f].end] {
                 for place in s.places() {
                     let .Some(at) = place else { continue }
-                    if c.l.written[at.to_u64()] { continue }
-                    let .Some(part) = c.l.parts[at.to_u64()] else { continue }
+                    if c.l.globals[at.to_u64()].is_written { continue }
+                    let .Some(part) = c.l.globals[at.to_u64()].part else { continue }
                     let other = c.p.globals()[at.to_u64()].to_u64()
                     if !(c.p.global_defs()[part.def].kind is .Function) || other == 0 || other >= count { continue }
                     if c.homes[other] > home || c.homes[other] == home && other > f {
