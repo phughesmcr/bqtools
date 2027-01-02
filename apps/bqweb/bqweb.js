@@ -7,7 +7,7 @@ const RATE = 48000;
 const AHEAD = 0.08;
 
 /// The sheets that `canvas.blood` numbers.
-const SHEETS = 15;
+const SHEETS = 16;
 const VIEW = 0;
 const HEAD = 5;
 const PER_SHEET = 9;

@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 224 |
+| Settings here | 1375 | 301 | 293 | 1426 | 225 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -1664,6 +1664,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `bgmtype` | - | - | - | - | `cd` | Hexen II: play recordings of its CD, or its MIDI music |
 | `bgmvolume` | - | `1` | `1` | `1` | `0.3` | How loud the music is |
 | `cdaudioinitialized` | - | - | - | `0` | - | indicates if CD Audio system is active |
+| `cl_captions` | - | - | - | - | `0` | Say in words what sounds, and from where |
 | `cl_sound_hknighthit` | - | - | - | `hknight/hit.wav` | - | sound to play during TE\_KNIGHTSPIKE (empty cvar disables sound) |
 | `cl_sound_r_exp3` | - | - | - | `weapons/r_exp3.wav` | - | sound to play during TE\_EXPLOSION and related effects (empty cvar disables sound) |
 | `cl_sound_ric1` | - | - | - | `weapons/ric1.wav` | - | sound to play with 5% chance during TE\_SPIKE/TE\_SUPERSPIKE (empty cvar disables sound) |

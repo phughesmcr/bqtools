@@ -21,5 +21,6 @@ for why in ears.take_failures() { .. }  // such as "There's no sound/misc/none.w
 - **Hexen II** has its music in notes. An app that can play those provides a `Synthesiser`, and any other one `NoSynthesiser`. A recording comes first, unless `bgmtype` is `midi`, and `music.has_choice()` says whether there are both.
 - **Several players at one screen** are several listeners. What they all hear sounds once.
 - **A player's own jump** on another machine's server sounds at once, and not again when the server says so.
+- **Captions** say in words what sounds near a player, and from where. They need no speakers: `Captions.hear` takes the same events as `Ears.hear`, and `told` has the lines to show. A game's [`captions.txt`](../../docs/modding/captions.md) comes before the words that we have for Quake's sounds.
 
 `DEFAULTS` has the settings: `volume`, `bgmvolume`, `bgmtype`, `ambient_level`, `ambient_fade`, `snd_waterfx`, `nosound` and `nomusic`.

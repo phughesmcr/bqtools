@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 224 |
+| Settings | 1375 | 301 | 293 | 1426 | 225 |
 | Commands | 580 | 176 | 170 | 274 | 198 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -683,6 +683,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 | Mix-ahead / mute when inactive | Yes | Partial | Partial | Yes | Yes | QSS `_snd_mixahead` only; `s_inactive`. Ironwail `_snd_mixahead`; it always mutes when inactive. DarkPlaces `snd_mutewhenidle` |
 | Volume and music volume | Yes | Yes | Yes | Yes | Yes | `volume`, `bgmvolume`. DarkPlaces also `mastervolume` |
 | play / stopsound / soundlist | Yes | Yes | Yes | Yes | Yes | QSS also `playvol`, `soundinfo` |
+| Sounds in words, with their direction | No | No | No | No | Yes | `cl_captions`, off |
 | Sounds quieter behind walls (occlusion) | No | No | No | Yes | No | DarkPlaces `snd_spatialization_occlusion`, on |
 | Volume per sound channel | No | No | No | Yes | No | DarkPlaces `snd_entchannel0volume` and the like |
 

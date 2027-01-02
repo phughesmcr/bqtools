@@ -14,6 +14,13 @@ How loud everything is, where the music comes from, and what to type to play som
 | `snd_waterfx` | 1 | How much water muffles the sounds, from 0 to 2 |
 | `s_mixahead` | 0.05 | How many seconds of sound are ready ahead of time, from 0.02 to 0.3. More helps if it stutters |
 | `s_inactive` | 0 | 1 plays on while another window is in front |
+| `cl_captions` | 0 | 1 says in words what sounds near you, and from where |
+
+## Captions
+
+With `cl_captions 1`, or **Captions** under **Options**, **Sound**, you can read what there is to hear: "Ogre sees you  behind, left". The direction goes by where you look. Up to four sounds show, for two and a half seconds each. Your own sounds aren't among them, nor is what goes on all the time, such as wind and water. It also works if the computer has no speakers.
+
+The words are in English. We know the sounds of Quake and of its two mission packs. Of another mod's sounds we only tell those whose names say what they are, such as `gaunt/sight1.wav`. A mod can [bring words of its own](../modding/captions.md), and so can you.
 
 ## Where the music comes from
 

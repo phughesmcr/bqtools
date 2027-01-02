@@ -37,6 +37,7 @@ How to play, make mods and levels, and change the code. New here? The [front pag
 - [Draw a status line of your own](modding/first-csprogs.md): a first `csprogs.dat`, and a test for it
 - [Change a game while it runs](modding/live.md): save a map or its code, and play on
 - [Change an explosion while you play](modding/effects.md): effects from a text file
+- [Say in words what a mod sounds like](modding/captions.md), for players who can't hear it
 - [Test a mod without a screen](modding/testing.md), and [on GitHub](modding/testing-on-github.md) with each push
 - [A mod in Blood](modding/in-blood.md)
 - [Move from fteqcc](modding/from-fteqcc.md)
