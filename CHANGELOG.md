@@ -42,6 +42,7 @@ Not released yet.
 - **A server's frame.** `sys_ticrate` says how many seconds one of `bqserver` lasts, from 0.004 to 0.1. It's still a 72nd of a second at the start.
 - **Sounds get louder and quieter more evenly.** That takes 5 ms now, whatever the sound card asks for. In split screen, a sound right beside one player no longer comes as the other one hears it.
 - **Recordings from more servers.** A recording in Quake's protocol stopped at a message that FTEQW adds if its server hadn't announced such. So it did at a sprite that DarkPlaces plays once, which we took for an achievement of the re-release.
+- **What a player says about themself.** A value that's too long for `setinfo` or `serverinfo` leaves the old one as it was, and no longer deletes it. One with a backslash no longer spoils those after it.
 - **Damaged textures** are missing now, where they showed a part of the next one.
 
 **For those who make things.**
@@ -89,7 +90,7 @@ Not released yet.
 **For those who build it.**
 
 - bqtools is written for Blood 0.0.30 now. That takes Apple's Clang 17 or later on a Mac, and Clang 18 on Linux on ARM.
-- **The packages promise more.** What doesn't fit in a file is refused and named, and no longer cut off: `bsp.ExtraLump.from_brush_list` and its like, and `progs.Writer.into_bytes`. `bsp.Level.check` looks at a level that you've changed by the rules for reading one. `vec` has the same methods in `f64` as in `f32`. Some names and types are new, so a program that uses `sound`, `miptex`, `progs` or `checksum` may need small changes.
+- **The packages promise more.** What doesn't fit in a file is refused and named, and no longer cut off: `bsp.ExtraLump.from_brush_list` and its like, and `progs.Writer.into_bytes`. `bsp.Level.check` looks at a level that you've changed by the rules for reading one. `vec` has the same methods in `f64` as in `f32`. Some names and types are new, so a program that uses `sound`, `miptex`, `progs`, `checksum` or `words` may need small changes.
 
 ## 0.1.5
 
