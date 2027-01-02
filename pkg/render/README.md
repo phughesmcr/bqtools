@@ -269,7 +269,7 @@ let sheet = render.Sheet { corners, film: .Some(smoke) }
 renderer.draw(world, render.Scene { camera, time, sheets: [sheet] }, mut picture)
 ```
 
-`world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot. `world.shade(thing, time, 0.6, mut scene.sheets)` makes a soft shadow on the floor under a model. A `Pencil` makes sheets that look like lines, one pixel wide at any distance:
+`world.stamp(stamp, mut scene.sheets)` makes sheets that lie on the level's walls, for the mark of a shot. `world.cut` hands over its triangles on one part of the level instead, such as a door, or on a box that has a level file of its own, for whoever has the mark go along with that. `world.shade(thing, time, 0.6, mut scene.sheets)` makes a soft shadow on the floor under a model. A `Pencil` makes sheets that look like lines, one pixel wide at any distance:
 
 ```text
 let pencil = render.Pencil.new(scene.camera, picture.size())
