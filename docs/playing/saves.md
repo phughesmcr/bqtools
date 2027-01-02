@@ -2,7 +2,7 @@
 
 # Saved games and recordings
 
-How to save a game, what the game saves by itself, and how to record a game and look at it again.
+How to save a game, what the game saves by itself, how to go back in time, and how to record a game and look at it again.
 
 ## Saved games
 
@@ -17,6 +17,14 @@ The game also saves by itself, as `auto-LEVEL`, about every half a minute. It wa
 | `sv_autoload` | 1 | 0 always goes back to the start of the level after a death, as [`classic 1`](like-quake.md) does |
 
 Saves from other engines work too, [within limits](../../pkg/qcserver/README.md#saved-games). `load` also looks in the game's own folder, where many engines put theirs.
+
+## Going back in time
+
+Hold Backspace, and what you've seen goes by backwards: as fast as it happened at first, and up to 16 times as fast after eight seconds. Let go where you'd like to be. The game waits there for a key, and goes on from that moment with everything as it was. What you did after it is gone. It works after a death too.
+
+You can go back to where the level began, or to the save that you loaded. In the first minutes that's to the fraction of a second. What's longer ago comes in wider steps, as the game keeps at most about 100 MB for this. `cl_rewind 0` keeps nothing, and then you can't go back.
+
+This is for a game that you have for yourself, so not with others, and not while you watch a recording. A recording that you're making goes on from the moment that you went back to.
 
 ## Recordings
 

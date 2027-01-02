@@ -1,0 +1,186 @@
+/// What the player's own game remembers of the level that it's on, to go back in it.
+///
+/// A tape has three things: marks, which are the whole game at a moment, all that the player did in each tick, and what
+/// the player saw. The game gives the same twice, so a mark and the ticks after it lead to any moment in between. What
+/// the player saw is there at once, without running anything.
+namespace play
+
+/// Seconds between two marks, and between two of the views, when they are made.
+priv const MARK_EVERY: f64 = 5.0
+priv const SIGHT_EVERY: f64 = 0.1
+
+/// How many bytes the marks may take, and the views. One mark of a small level has a quarter of a megabyte, and one of
+/// the largest several.
+priv const ROOM_FOR_MARKS: u64 = 67_108_864
+priv const ROOM_FOR_SIGHTS: u64 = 33_554_432
+
+/// How many ticks a tape can have. That's four hours, in which each takes some 50 bytes.
+priv const MOST_TICKS: u64 = 1_048_576
+
+/// How many ticks the game runs to get from a mark to a moment. That has to be over before anybody notices, so for what
+/// is long ago, and has few marks, the nearest one has to do.
+priv const MOST_CATCH_UP: u64 = 720
+
+/// One step of the game, and what the player did in it.
+@derive(Copy, Eq, Show)
+struct Tick {
+    step: f64
+    /// Whether it's the first step of a picture.
+    is_first: bool
+    input: seen.Input
+}
+
+/// Something that came to the game between two ticks, apart from those.
+@derive(Eq, Show)
+enum Deed {
+    /// A line for the game's console, such as `god`.
+    Line(Vec<u8>, console.Source)
+    /// What the player's own program told the game's.
+    Event(protocol.ClientEvent)
+}
+
+/// A moment to go back to, after so many ticks and deeds.
+priv struct Moored {
+    tick: u64
+    deeds: u64
+    mark: qcserver.Mark
+}
+
+/// What the player saw after so many ticks.
+struct Sight {
+    tick: u64
+    view: seen.View
+}
+
+struct Tape {
+    priv marks: Vec<Moored> = []
+    priv ticks: Vec<Tick> = []
+    /// Each with the number of the tick that it came before.
+    priv deeds: Vec<(u64, Deed)> = []
+    priv sights: Vec<Sight> = []
+    priv mark_bytes: u64 = 0
+    priv sight_bytes: u64 = 0
+}
+
+/// A tape that begins at this moment of the game.
+fn Tape.begin(mut server: qcserver.Server) -> Tape {
+    let t = Tape {}
+    t.add_mark(mut server)
+    t
+}
+
+/// How many ticks there are.
+fn Tape.len(t: Tape) -> u64 { t.ticks.len() }
+
+fn Tape.is_full(t: Tape) -> bool { t.ticks.len() >= MOST_TICKS }
+
+fn Tape.add_tick(mut t: Tape, tick: Tick) { t.ticks.push(tick) }
+
+fn Tape.add_deed(mut t: Tape, move deed: Deed) { t.deeds.push((t.ticks.len(), deed)) }
+
+/// Takes in how things are after the last tick: what the player sees, and the whole game if it's time for that.
+fn Tape.keep_up(mut t: Tape, mut server: qcserver.Server, view: seen.View) {
+    if t.sights.is_empty() || view.time - t.sights[t.sights.len() - 1].view.time >= SIGHT_EVERY - 0.001 {
+        t.sight_bytes += size_of(view)
+        t.sights.push(Sight { tick: t.len(), view: view.clone() })
+        if t.sight_bytes > ROOM_FOR_SIGHTS { t.thin_sights() }
+    }
+    if server.vm.time - t.marks[t.marks.len() - 1].mark.time() >= MARK_EVERY { t.add_mark(mut server) }
+}
+
+priv fn Tape.add_mark(mut t: Tape, mut server: qcserver.Server) {
+    let mark = server.mark()
+    t.mark_bytes += mark.size()
+    t.marks.push(Moored { tick: t.len(), deeds: t.deeds.len(), mark: move mark })
+    if t.mark_bytes > ROOM_FOR_MARKS { t.thin_marks() }
+}
+
+priv fn Tape.thin_marks(mut t: Tape) {
+    while t.mark_bytes > ROOM_FOR_MARKS && least_missed([moored.tick for moored in t.marks]) is .Some(i) {
+        t.mark_bytes -= t.marks[i].mark.size()
+        let _ = t.marks.try_remove(i)
+    }
+}
+
+priv fn Tape.thin_sights(mut t: Tape) {
+    while t.sight_bytes > ROOM_FOR_SIGHTS && least_missed([sight.tick for sight in t.sights]) is .Some(i) {
+        t.sight_bytes -= size_of(t.sights[i].view)
+        let _ = t.sights.try_remove(i)
+    }
+}
+
+/// Which of these moments can go, or nothing if there are only the first and the last. The longer ago, the wider the
+/// gaps may be.
+priv fn least_missed(ticks: [u64]) -> Option<u64> {
+    if ticks.len() < 3 { return .None }
+    let last = ticks[ticks.len() - 1]
+    let (best, least) = (1u64, std.f64.INFINITY)
+    for i in 1..ticks.len() - 1 {
+        let width = (ticks[i + 1] - ticks[i - 1]).to_f64() / (last - ticks[i] + 1).to_f64()
+        if width < least {
+            best = i
+            least = width
+        }
+    }
+    .Some(best)
+}
+
+priv fn size_of(view: seen.View) -> u64 {
+    std.mem.size_of<seen.View>() + view.things.len() * std.mem.size_of<seen.Thing>()
+}
+
+/// What the player saw at that time of the level, and after how many ticks that was. Before the first it's that, and
+/// after the last it's the last.
+fn Tape.sight_at(t: Tape, time: f64) -> Option<Sight> {
+    let (low, high) = (0u64, t.sights.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if t.sights[middle].view.time <= time { low = middle + 1 } else { high = middle }
+    }
+    let i = std.u64.saturating_sub(low, 1)
+    if i >= t.sights.len() { return .None }
+    let first = t.sights[i]
+    if i + 1 == t.sights.len() || time <= first.view.time { return .Some(first.clone()) }
+    let next = t.sights[i + 1]
+    let part = (time - first.view.time) / (next.view.time - first.view.time)
+    .Some(Sight {
+        tick: first.tick + ((next.tick - first.tick).to_f64() * part).to_u64()
+        view: scene.view_between(first.view, next.view, part.to_f32())
+    })
+}
+
+/// How the game gets back to a moment: from a mark, by what came after it.
+struct WayBack {
+    mark: qcserver.Mark
+    ticks: Vec<Tick>
+    /// Each with the number of the tick that it comes before, counted from the mark.
+    deeds: Vec<(u64, Deed)>
+}
+
+/// Goes back to how the tape was after so many ticks, or at the nearest mark if it's too far from any, and returns the
+/// way there.
+fn Tape.cut(mut t: Tape, tick: u64) -> WayBack {
+    let i: u64 = 0
+    while i + 1 < t.marks.len() && t.marks[i + 1].tick <= tick { i += 1 }
+    let end = tick
+    if tick - t.marks[i].tick > MOST_CATCH_UP {
+        if i + 1 < t.marks.len() && t.marks[i + 1].tick - tick < tick - t.marks[i].tick { i += 1 }
+        end = t.marks[i].tick
+    }
+    let (first, done) = (t.marks[i].tick, t.marks[i].deeds)
+    t.marks.truncate(i + 1)
+    t.ticks.truncate(end)
+    t.sights.retain { sight => sight.tick <= end }
+    let way = WayBack { mark: t.marks[i].mark.clone(), ticks: t.ticks[first..].to_vec(), deeds: [] }
+    // What came right before the next tick hasn't happened yet.
+    while done < t.deeds.len() && t.deeds[done].0 < end {
+        way.deeds.push((t.deeds[done].0 - first, t.deeds[done].1.clone()))
+        done += 1
+    }
+    t.deeds.truncate(done)
+    t.mark_bytes = 0
+    for moored in t.marks { t.mark_bytes += moored.mark.size() }
+    t.sight_bytes = 0
+    for sight in t.sights { t.sight_bytes += size_of(sight.view) }
+    way
+}

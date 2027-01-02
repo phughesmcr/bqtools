@@ -6,7 +6,7 @@ Which console commands each of the five engines knows.
 
 This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c55f`, Ironwail at `d5979e2`, DarkPlaces at `d93f9c4` of [Xonotic's copy](https://github.com/xonotic/darkplaces), and bqtools as it is here. The others were read from their sources and not from running them, and [a test](../../apps/bqplay/pages_tests.blood) holds the column of bqtools against the program. [Settings](engines-settings.md) are on a page of their own, and [the console](console.md) says how to use those of bqtools. Many of the descriptions are what the engines say of theirs: see [COPYRIGHT](../../COPYRIGHT).
 
-FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 196. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
+FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 197. A command with `+` has one with `-` too, for when the key comes up. "Server" is a command of `bqserver` alone. "Not built" is code that FTEQW's usual build leaves out. Commands that only programs send each other aren't here, nor are those that a mod adds.
 
 ## Commands of two or more engines
 
@@ -200,6 +200,7 @@ FTEQW has 580 of these, QSS 176, Ironwail 170, DarkPlaces 274 and bqtools 196. A
 | `resetall` | - | Yes | Yes | - | - | Put all settings back |
 | `resetcfg` | Yes | Yes | Yes | - | - | Put all saved settings back |
 | `restart` | - | Yes | Yes | Yes | Yes | Start this level again |
+| `+rewind` | - | - | - | - | Yes | Go back in time |
 | `+right` | Yes | Yes | Yes | Yes | Yes | Turn right |
 | `save` | Yes | Yes | Yes | Yes | Yes | Save the game |
 | `saveconfig` | Yes | - | - | Yes | Yes | Keep settings and keys in a file |

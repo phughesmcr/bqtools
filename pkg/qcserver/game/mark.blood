@@ -1,0 +1,111 @@
+/// Going back to an earlier moment of the same level.
+///
+/// A save can go to another computer and another level, and has to be read and checked. A mark stays in memory, is
+/// taken in an instant, and has everything to the last bit: the same input gives the same game from there on.
+namespace qcserver
+
+/// A moment between two frames of a level, without the level itself and the program.
+pub struct Mark {
+    /// Without the fields of its entities.
+    priv server: Server
+    priv fields: qcvm.Sparse
+}
+
+/// What a level never changes, and is too large to copy every few seconds.
+priv struct Bedrock {
+    code: qcvm.Code
+    trees: Vec<collide.Trees>
+    surfaces: Vec<collide.Surfaces>
+    files: Vec<Model>
+    visibility: collide.Visibility
+    ambient: Vec<[u8; 4]>
+    ways: nav.Network
+}
+
+/// Takes that out. The server is of no use until `Server.lay` puts it back.
+priv fn Server.lift(mut sv: Server) -> Bedrock {
+    Bedrock {
+        code: sv.vm.take_code()
+        trees: std.mem.replace(mut sv.stock.trees, [])
+        surfaces: std.mem.replace(mut sv.stock.surfaces, [])
+        files: std.mem.replace(mut sv.stock.model_files, [])
+        visibility: std.mem.replace(mut sv.terrain.visibility, collide.Visibility {})
+        ambient: std.mem.replace(mut sv.terrain.ambient, [])
+        ways: std.mem.replace(mut sv.terrain.paths.network, nav.Network {})
+    }
+}
+
+priv fn Server.lay(mut sv: Server, move rock: Bedrock) {
+    let Bedrock { code, trees, surfaces, files, visibility, ambient, ways } = move rock
+    sv.vm.put_code(move code)
+    sv.stock.trees = trees
+    sv.stock.surfaces = surfaces
+    sv.stock.model_files = files
+    sv.terrain.visibility = visibility
+    sv.terrain.ambient = ambient
+    sv.terrain.paths.network = ways
+}
+
+/// Marks this moment.
+pub fn Server.mark(mut sv: Server) -> Mark {
+    let rock = sv.lift()
+    let fields = sv.vm.take_fields()
+    let mark = Mark { server: sv.clone(), fields: qcvm.Sparse.pack(fields) }
+    sv.vm.put_fields(move fields)
+    sv.lay(move rock)
+    mark
+}
+
+/// Roughly how many bytes a mark takes.
+pub fn Mark.size(mark: Mark) -> u64 { mark.server.vm.memory_size() + mark.fields.size() }
+
+/// The level's time at the mark.
+pub fn Mark.time(mark: Mark) -> f64 { mark.server.vm.time }
+
+/// Goes back to a mark of this level. What the player has set for themself stays as it is now. The host hears again
+/// what lasts, as at the start of a level, and nothing else.
+pub fn Server.go_back(mut sv: Server, mark: Mark) {
+    let own = [setting.clone() for setting in sv.shell.settings.sorted() if sv.shell.is_players_own(setting.name)]
+    let aliases = [alias.clone() for alias in sv.shell.aliases.sorted() if alias.source != .Game]
+    let rock = sv.lift()
+    sv = mark.server.clone()
+    sv.vm.put_fields(mark.fields.unpack())
+    sv.lay(move rock)
+    for setting in own {
+        if sv.shell.settings.find(setting.name) is .Some(old) && old.text == setting.text { continue }
+        sv.change_setting(setting.name, setting.text)
+        sv.shell.settings.keep(setting.name)
+    }
+    for alias in aliases { sv.shell.aliases.set(alias.name, alias.text, alias.source) }
+    sv.repeat_lasting()
+}
+
+/// Has the host hear what lasts in the level, as at its start, and nothing of what it hasn't taken yet.
+pub fn Server.repeat_lasting(mut sv: Server) {
+    let lasting = std.mem.replace(mut sv.outbox, Outbox.new()).lasting
+    for event in lasting.events() { sv.outbox.send(event.clone()) }
+    sv.outbox.lasting = move lasting
+}
+
+/// Commands that change a setting, whose name comes after them.
+priv const FOR_SETTINGS: [str; 6] = ["set", "seta", "toggle", "inc", "cycle", "reset"]
+
+/// Commands that change nothing in the level. Some leave it, and some only put others in the console.
+priv const FOR_OTHERS: [str; 16] = [
+    "changelevel", "map", "restart", "maxplayers", "playerclass", "edict", "edicts", "profile"
+    "alias", "unalias", "echo", "wait", "if", "in", "defer", "vstr"
+]
+
+/// Whether a line of the console can change how this level goes on. To have the same again, it has to come again.
+pub fn Server.changes_level(sv: Server, line: console.Line) -> bool {
+    let verb = std.text.ascii_lower_str(line.verb)
+    match sv.command_kind(verb) {
+        .Nothing | .Alias => false
+        .Setting => line.arg_count() > 0 && !sv.shell.is_players_own(verb)
+        .Command => if (FOR_SETTINGS.any { name => name == verb }) {
+            !sv.shell.is_players_own(line.word(1))
+        } else {
+            !(FOR_OTHERS.any { name => name == verb }) && !sv.shell.host_commands.contains(verb)
+        }
+    }
+}

@@ -1,0 +1,226 @@
+/// Goes back in time, in a game that the player has alone.
+///
+/// While a key is down, what the player saw goes by backwards. Once it's up, the game is as it was then, and waits for
+/// any key. What came after that moment is gone.
+namespace play
+
+/// The setting that has the game remember how it was.
+priv const REMEMBERS: str = "cl_rewind"
+
+/// The name of the command for the key, with a `+` or `-` before it.
+priv const GO_BACK: str = "rewind"
+
+/// Seconds after which it goes twice as fast, and how many times that happens.
+priv const DOUBLES_AFTER: f64 = 2.0
+priv const DOUBLES: f64 = 4.0
+
+/// What the game remembers of its level, and whether it's on the way back.
+struct Rewind {
+    /// It's there only while the player may go back.
+    priv tape: Option<Tape> = .None
+    priv state: Rewinding = .Not
+}
+
+@derive(Copy)
+priv enum Rewinding {
+    Not
+    Back(Retreat)
+    /// For a key, after it went so many seconds back.
+    Waits(f64)
+}
+
+@derive(Copy)
+priv struct Retreat {
+    /// The time of the level that it began at, and the one that shows now.
+    from: f64
+    at: f64
+    /// When it began, by the clock on the wall.
+    since: f64
+    /// Whether the key is up.
+    is_over: bool = false
+}
+
+/// How many seconds of the level have gone by backwards after the key was down for so long.
+priv fn seconds_back(held: f64) -> f64 {
+    let rises = DOUBLES_AFTER * DOUBLES
+    let share = std.f64.pow(2.0, std.f64.min(held, rises) / DOUBLES_AFTER)
+    (share - 1.0) * DOUBLES_AFTER / std.f64.ln(2.0) + std.f64.max(held - rises, 0.0) * share
+}
+
+/// Whether the game goes back now, or has done so and waits.
+fn Rewind.is_on(w: Rewind) -> bool { !(w.state is .Not) }
+
+fn Rewind.is_going_back(w: Rewind) -> bool { w.state is .Back(_) }
+
+/// Forgets how the level was, as this isn't the same any more.
+fn Rewind.forget(mut w: Rewind) { w = Rewind {} }
+
+/// The key is up, or nobody can tell any more.
+fn Rewind.let_go(mut w: Rewind) {
+    if w.state is .Back(way) { w.state = .Back(Retreat { is_over: true, ..way }) }
+}
+
+/// Takes in a key, and returns whether it's for the game. The first one after going back has the game go on.
+fn Rewind.takes_key(mut w: Rewind) -> bool {
+    if w.state is .Back(_) { return true }
+    w.state = .Not
+    false
+}
+
+/// Sets out for the past.
+fn Round.go_back(mut r: Round, now: f64) {
+    if r.rewind.is_going_back() || r.seat.client.is_paused() { return }
+    if !r.is_alone() || r.abroad.game is .Some(_) {
+        return r.say("Only a game that you have for yourself can go back", now)
+    }
+    if r.rewind.tape is .None {
+        return r.say(
+            if r.is_on(REMEMBERS) { "There's nothing to go back to" } else { "$REMEMBERS 1 has the game remember" }, now
+        )
+    }
+    let from = r.game.server.vm.time
+    r.rewind.state = .Back(Retreat { from, at: from, since: now })
+    r.pace.wait(now)
+}
+
+/// Keeps what the player does in the next step.
+fn Round.keep_tick(mut r: Round, step: f64, is_first: bool) {
+    let .Some(tape) = r.rewind.tape.take() else { return }
+    let .Ok(input) = try r.game.server.input(r.seat.client.player) else { return }
+    tape.add_tick(Tick { step, is_first, input })
+    r.rewind.tape = .Some(move tape)
+}
+
+/// Keeps something else that changes the level.
+fn Round.keep_deed(mut r: Round, move deed: Deed) {
+    slot.change(mut r.rewind.tape) { mut tape => tape.add_deed(deed.clone()) }
+}
+
+/// Keeps how things are after a frame.
+fn Round.keep_sight(mut r: Round) {
+    let .Some(view) = r.seat.client.view else { return r.rewind.forget() }
+    if !r.is_alone() || !r.is_on(REMEMBERS) { return r.rewind.forget() }
+    let tape = r.rewind.tape.take()
+    if tape is .Some(known) && known.is_full() { tape = .None }
+    r.rewind.tape = .Some(
+        if move tape is .Some(known) {
+            known.keep_up(mut r.game.server, view)
+            known
+        } else {
+            Tape.begin(mut r.game.server)
+        }
+    )
+}
+
+/// Shows an earlier moment for as long as the key is down, and then goes on from there. It returns whether there is
+/// anything new to see.
+fn Session.go_by(mut s: Session, now: f64) -> bool needs { std.sys.Fs, qcvm.Outside, Printed } {
+    let .Back(way) = s.round.rewind.state else { return false }
+    if way.is_over {
+        s.land(way, now)
+        return true
+    }
+    let is_new = false
+    while s.round.pace.take(now) is .Some(due) {
+        way.at = way.from - seconds_back(due - way.since)
+        is_new = true
+    }
+    if !is_new { return false }
+    let .Some(tape) = s.round.rewind.tape else { return false }
+    let .Some(sight) = tape.sight_at(way.at) else { return false }
+    way.at = sight.view.time
+    s.round.rewind.state = .Back(way)
+    s.camera.look_anew(mut s.round)
+    s.round.seat.program = .None
+    s.round.seat.lead = .None
+    s.round.seat.client.controls.face(sight.view.camera.angles)
+    let snapshot = seen.Snapshot {
+        player: s.round.seat.client.player, view: move sight.view, events: [], scores: s.round.own_scores(s.lobby)
+    }
+    s.camera.show(mut s.round, snapshot, scene.Arrival { now, takes: 0.0 })
+    true
+}
+
+/// Has the game be as it was at the moment that shows, and wait for a key.
+priv fn Session.land(mut s: Session, way: Retreat, now: f64) needs { std.sys.Fs, qcvm.Outside, Printed } {
+    s.round.rewind.state = .Not
+    let .Some(tape) = s.round.rewind.tape.take() else { return }
+    let tick = if tape.sight_at(way.at) is .Some(sight) { sight.tick } else { 0 }
+    s.round.run_again(tape.cut(tick)) catch { kind => s.round.complain(kind, now) }
+    // All of that has been said and heard before.
+    let _ = Printed.take()
+    let _ = s.round.game.server.take_events()
+    s.round.game.server.repeat_lasting()
+    s.camera.stop_sounds()
+    // The level begins anew for whoever watches the recording.
+    slot.change(mut s.round.recordings.take) { mut take => take.recorder = .None }
+    let title = s.round.seat.client.title.clone()
+    s.round.seat.client.enter(title)
+    s.camera.look_anew(mut s.round)
+    s.round.seat.program = .None
+    s.round.saves.auto = Autosave {}
+    s.look_around(now)
+    if s.round.seat.client.view is .Some(view) { s.round.seat.client.controls.face(view.camera.angles) }
+    s.round.seat.lead = .None
+    s.round.rewind = Rewind { tape: .Some(move tape), state: .Waits(way.from - s.round.game.server.vm.time) }
+}
+
+/// Runs the game from a mark to a moment, as it ran before. What went wrong then goes wrong again, and has been told.
+fn Round.run_again(mut r: Round, way: WayBack) needs { qcvm.Outside } fails { qcvm.Fault.Kind } {
+    r.game.server.go_back(way.mark)
+    let done: u64 = 0
+    for i in 0..way.ticks.len() {
+        while done < way.deeds.len() && way.deeds[done].0 == i {
+            r.do_again(way.deeds[done].1)
+            done += 1
+        }
+        let tick = way.ticks[i]
+        if tick.is_first {
+            // The player had a look at what came of the last one, and a program can do something then.
+            if i > 0 { r.glance() }
+            r.game.server.clear_muzzle_flashes()
+        }
+        r.game.server.set_input(r.seat.client.player, tick.input)?
+        let _ = r.game.server.frame(tick.step)?
+    }
+    if !way.ticks.is_empty() { r.glance() }
+}
+
+priv fn Round.do_again(mut r: Round, deed: Deed) needs { qcvm.Outside } {
+    let player = r.seat.client.player
+    match deed {
+        .Line(text, source) => {
+            let _ = try r.game.server.run_line(text, source, player)
+        }
+        .Event(event) => {
+            let _ = try r.game.server.run_client_event(player, event)
+        }
+    }
+}
+
+priv fn Round.glance(mut r: Round) needs { qcvm.Outside } {
+    let _ = r.game.server.take_events()
+    let _ = try r.game.server.view(r.seat.client.player)
+}
+
+/// What to say in the middle of the screen, if anything. `has_pages` is as for `Client.centre`.
+pub fn Round.centre(r: Round, has_pages: bool, now: f64) -> Option<Words> {
+    match r.rewind.state {
+        .Back(way) => .Some(Words { text: lasting(way.from - way.at), colour: sheets.TITLE })
+        .Waits(back) if r.seat.client.cover == .Clear =>
+            .Some(Words { text: "${lasting(back)}\nPress any key to go on from here", colour: sheets.TITLE })
+        _ => {
+            let words = r.seat.client.centre(has_pages, now)?
+            if words.colour == sheets.ALARM && r.rewind.tape is .Some(_) {
+                let keys = r.bindings.keys_for("+$GO_BACK")
+                if !keys.is_empty() { words.text.push("\nHold ${keys[0]} to go back in time.") }
+            }
+            .Some(words)
+        }
+    }
+}
+
+priv fn lasting(seconds: f64) -> str {
+    let whole = std.f64.max(seconds, 0.0).round().to_u64()
+    if whole == 1 { "1 second back" } else { "$whole seconds back" }
+}

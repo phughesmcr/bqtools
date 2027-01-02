@@ -18,6 +18,7 @@ What the keys and the mouse do, and what the menu has. [Gamepads](gamepads.md) h
 | Shift | The other of the two while it's down |
 | Page Up and Page Down, End | Look up and down, and straight ahead |
 | F6, F9 | Save, and go back to that |
+| Backspace | [Go back in time](saves.md#going-back-in-time) while it's down |
 | Tab | Show the monsters, the secrets and the time, or who plays |
 | `T`, `Y` | Say something to everyone, or to your team |
 | `+`, `-` | Show less of the status bar, or more |

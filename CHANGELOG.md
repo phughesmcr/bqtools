@@ -8,6 +8,7 @@ Not released yet.
 
 **The game and its server.**
 
+- **Go back in time.** Hold Backspace, and the level [goes by backwards](docs/playing/saves.md#going-back-in-time). Let go, press a key, and play on from there, also after a death. It's for a game without others.
 - **Levels from a ZIP.** Put the ZIP of a level [into `id1`](docs/playing/start.md#levels-that-you-download), and it's in the menu under Levels. `bqplay new.zip` starts it from anywhere, and you can drop one on the page in a browser.
 - **Recordings in the menu**, under Single player: start one, play it, delete it. A recording goes to its file while you play, so nothing is lost if the game ends badly.
 - **Saves.** The menu asks before it saves over another game, and Backspace deletes one. In a large level, F6 no longer stops the game for a moment.

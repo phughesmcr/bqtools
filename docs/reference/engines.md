@@ -15,8 +15,8 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 223 |
-| Commands | 580 | 176 | 170 | 274 | 196 |
+| Settings | 1375 | 301 | 293 | 1426 | 224 |
+| Commands | 580 | 176 | 170 | 274 | 197 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
 

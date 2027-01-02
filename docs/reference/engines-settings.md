@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 223 |
+| Settings here | 1375 | 301 | 293 | 1426 | 224 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -2226,6 +2226,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `cl_demoreel` | `0` | `1` | - | - | - | When enabled, the engine will begin playing a demo loop on startup |
 | `cl_demospeed` | `1` | - | - | - | - |  |
 | `cl_recordingdemo` | - | "" | - | - | - | The recording under way. Read only |
+| `cl_rewind` | - | - | - | - | `1` | Remember the level, to go back in time |
 | `cl_startdemos` | - | - | `1` | `1` | `1` | Play the demos of the title screen |
 | `record_flush` | `0` | - | - | - | - | If set, explicitly flushes demo data to disk while recording |
 | `sv_demo_write_csqc` | "" | - | - | - | - | Writes a copy of the csprogs into recorded demos |

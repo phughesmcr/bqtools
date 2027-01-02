@@ -1,0 +1,169 @@
+namespace play
+
+/// A game that remembers, whose player has walked about for so many seconds.
+priv fn walked_for(seconds: f64) -> Session
+    needs { std.sys.Fs, qcvm.Outside, Printed } fails { std.sys.IoError, engine.Error }
+{
+    let s = session_with(
+        qcserver.game_program(.WithPlayers), qcserver.WORLDSPAWN, ["seta cl_rewind 1", "bind BACKSPACE +rewind"]
+    )?
+    s.walk_until(0.0, seconds)?
+    s
+}
+
+/// Goes on up to a time, with a player who turns and walks.
+priv fn Session.walk_until(mut s: Session, from: f64, until: f64)
+    needs { std.sys.Fs, qcvm.Outside, Printed } fails { engine.Error }
+{
+    let now = from
+    while now < until {
+        s.round.seat.client.controls.yaw = (now * 90.0).to_f32()
+        if (now * 2.0).to_u64() % 3 == 0 {
+            s.round.seat.client.controls.press(.Forward, "w")
+        } else {
+            s.round.seat.client.controls.release(.Forward, "w")
+        }
+        let _ = s.advance(now)?
+        now += BEAT
+    }
+}
+
+/// Everything there is to know about the level.
+priv fn Session.state(mut s: Session) -> (f64, seen.View)
+    needs { qcvm.Outside } fails { qcvm.Fault.Kind }
+{
+    (s.round.game.server.vm.time, s.round.game.server.view(PLAYER)?)
+}
+
+/// Holds the key for so long, and returns the time by then.
+priv fn Session.hold_back(mut s: Session, from: f64, held: f64) -> f64
+    needs { std.sys.Fs, qcvm.Outside, Printed } fails { engine.Error }
+{
+    let back = key("BACKSPACE")
+    s.key(.Down(back.clone()), from)
+    let now = from
+    while now < from + held {
+        now += BEAT
+        let _ = s.advance(now)?
+    }
+    s.key(.Up(back.code), now)
+    let _ = s.advance(now)?
+    now
+}
+
+test "a player goes back in time, and the game is as it was and waits" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(12.0)?
+    let was = s.round.game.server.vm.time
+    let now = s.hold_back(12.0, 3.0)?
+    let (time, view) = s.state()?
+    assert was - time > 4.0 && was - time < 6.0
+    assert s.round.seat.client.view is .Some(shown) && shown.camera.eye == view.camera.eye
+    assert s.round.centre(false, now) is .Some(words) && words.text == "5 seconds back\nPress any key to go on from here"
+    // Nothing goes on until a key goes down, and that one does what it always does.
+    assert !s.advance(now + 1.0)? && s.round.game.server.vm.time == time
+    s.round.bindings.set("x", console.Command { text: "echo there", source: .Player })
+    s.key(.Down(key("x")), now + 1.0)
+    assert s.round.seat.client.messages.shown(now + 1.0) == ["there"] && s.round.centre(false, now + 1.0) is .None
+    assert s.advance(now + 2.0)? && s.round.game.server.vm.time > time
+}
+
+test "what the game runs again on the way is what it ran before" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(7.3)?
+    let (time, view) = s.state()?
+    s.run_line_now("sv_gravity 300")
+    s.walk_until(7.3, 9.0)?
+    let .Some(tape) = s.round.rewind.tape else { return assert false }
+    let .Some(sight) = tape.sight_at(time) else { return assert false }
+    let way = tape.cut(sight.tick)
+    assert way.ticks.len() > 100
+    s.round.run_again(way)?
+    assert s.round.game.server.vm.time == time && s.round.game.server.setting_text("sv_gravity") != "300"
+    assert s.round.game.server.view(PLAYER)? == view
+    assert s.round.game.server.vm.time == time
+}
+
+priv fn Session.run_line_now(mut s: Session, line: str) needs { std.sys.Fs, qcvm.Outside, Printed } {
+    s.round.seat.commands.add(line, .Player)
+    s.run_commands(0.0)
+}
+
+test "a command counts again only if it came before that moment" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(6.0)?
+    s.run_line_now("sv_gravity 300")
+    s.walk_until(6.0, 8.0)?
+    s.run_line_now("sv_gravity 500")
+    s.walk_until(8.0, 9.0)?
+    let _ = s.hold_back(9.0, 1.3)?
+    assert s.round.game.server.vm.time > 7.5 && s.round.game.server.vm.time < 9.0
+    assert s.round.game.server.setting_text("sv_gravity") == "300"
+}
+
+test "the longer the key is down, the faster it goes" {
+    assert seconds_back(0.0) == 0.0 && (seconds_back(2.0) - 2.885).abs() < 0.01
+    assert (seconds_back(9.0) - seconds_back(8.0) - 16.0).abs() < 0.001
+    for i in 1..200 { assert seconds_back(i.to_f64() / 10.0) > seconds_back((i - 1).to_f64() / 10.0) }
+}
+
+test "nobody gets back to before the level began, and a new one forgets the last"
+    provide { std.sys.MemFs, Printed.Outside }
+{
+    let s = walked_for(3.0)?
+    let now = s.hold_back(3.0, 6.0)?
+    assert s.round.game.server.vm.time < 1.5
+    s.key(.Down(key("x")), now)
+    s.round.game.server.command("changelevel next")?
+    assert s.advance(now + 1.0)? && s.round.game.map == "next" && s.round.rewind.tape is .None
+}
+
+test "a game with others never goes back, nor one whose player doesn't want to"
+    provide { std.sys.MemFs, Printed.Outside }
+{
+    let s = session_for(1, "seta cl_rewind 1")?
+    s.walk_until(0.0, 1.0)?
+    assert s.round.rewind.tape is .None
+    s.round.go_back(1.0)
+    assert !s.round.rewind.is_on()
+    let t = walked_for(1.0)?
+    assert t.round.rewind.tape is .Some(_)
+    t.run_line_now("cl_rewind 0")
+    t.walk_until(1.0, 1.1)?
+    assert t.round.rewind.tape is .None
+    t.run_line_now("+rewind")
+    assert !t.round.rewind.is_on()
+        && t.round.seat.client.messages.shown(0.0) == ["cl_rewind 1 has the game remember"]
+}
+
+test "a player who died can go back, and learns how" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(6.0)?
+    s.round.game.server.vm.set_float(PLAYER, .Health, 0.0)?
+    s.walk_until(6.0, 7.0)?
+    assert s.is_player_dead() && s.round.centre(false, 7.0) is .Some(words)
+        && words.text == "You died. Fire to go on.\nHold BACKSPACE to go back in time."
+    let _ = s.hold_back(7.0, 2.0)?
+    assert !s.is_player_dead()
+}
+
+priv fn Session.is_player_dead(s: Session) -> bool {
+    s.round.seat.client.view is .Some(view) && view.status.is_dead()
+}
+
+test "a window that loses the keys ends the way back" provide { std.sys.MemFs, Printed.Outside } {
+    let s = walked_for(4.0)?
+    s.key(.Down(key("BACKSPACE")), 4.0)
+    let _ = s.advance(4.5)?
+    assert s.round.rewind.is_going_back()
+    s.key(.AllUp, 4.5)
+    let _ = s.advance(4.5)?
+    assert !s.round.rewind.is_going_back() && s.round.rewind.is_on()
+}
+
+test "a long game keeps its memory small, with the start and the last while in it" {
+    let ticks: Vec<u64> = [i * 360 for i in 0..40]
+    while ticks.len() > 12 {
+        let .Some(i) = least_missed(ticks) else { return assert false }
+        let _ = ticks.try_remove(i)
+    }
+    assert ticks[0] == 0 && ticks[11] == 39 * 360 && ticks[10] == 38 * 360
+    for i in 2..12 { assert ticks[i] - ticks[i - 1] <= ticks[i - 1] - ticks[i - 2] + 360 }
+    assert least_missed([0, 360]) is .None
+}
