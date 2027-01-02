@@ -67,6 +67,9 @@ END
 
 This program as a whole is under version 3 of that licence, which is in GPL-3.txt, because
 two parts of wgpu-native are under the Apache licence, and that doesn't fit version 2.
+
+The MIDI music that Hexen II has plays only on a Mac. Where the music comes from:
+$home/blob/v$version/docs/playing/sound.md
 END
     fi
     if [ "$kind" = game-windows ]; then
@@ -75,10 +78,8 @@ END
 Open bqplay.exe to play. It finds Quake where Steam, GOG and Epic put it, and without Quake
 there's a game of our own, Horde. Keep the folder horde beside it.
 
-On Windows the game is experimental. What it doesn't do there yet:
-
-  It draws with the processor, and not with the graphics card.
-  It plays no MIDI music, which Hexen II has.
+On Windows the game is experimental. It plays no MIDI music there, which Hexen II has.
+Where the music comes from: $home/blob/v$version/docs/playing/sound.md
 
 It isn't signed, so Windows warns you when you open it. "More info" has the way on.
 END
@@ -86,12 +87,8 @@ END
     if [ "$kind" = cli-windows ]; then
         cat << END
 
-On Windows these programs are experimental. What doesn't work there yet:
-
-  bqserver doesn't hear what you type. Give it commands with --command or --config.
-  bqagent --with-others waits for your next line before the game goes on.
-
-They aren't signed, so Windows warns you when you open one that you've downloaded.
+On Windows these programs are experimental. They aren't signed, so Windows warns you when
+you open one that you've downloaded.
 END
     fi
 } > "$to/README.txt"
