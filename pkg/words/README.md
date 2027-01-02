@@ -6,7 +6,6 @@ Reads text as Quake's engines do, a word or a number at a time, and has what els
 words.next("map \"the end\"", mut at)    // map, then the end, then nothing
 words.atof("12 monsters")              // 12.0
 words.double_at("8 -16.5 24", mut at)  // 8.0, then -16.5, then 24.0
-words.atoi("0x10")                     // 16
 words.lower("*Water1")                 // *water1, for names that count as the same with capitals
 words.letters(b"^1Quad")               // four letters, each with its red tint
 words.without_colours(b"^1Quad")       // Quad
@@ -16,7 +15,7 @@ Reading:
 
 - **[split.blood](split.blood)** takes a text apart into words, as the engines' own files are read, or into pieces of a size.
 - **[strings.blood](strings.blood)** reads and writes strings in quotes as consoles and programs have them, with quotes and new lines inside.
-- **[numbers.blood](numbers.blood)** has C's `atof` and `strtod`, and `atoi` as id wrote it: with hexadecimal numbers, and letters for their codes.
+- **[numbers.blood](numbers.blood)** has C's `atof` and `strtod`, which also read hexadecimal numbers.
 - **[truncated.blood](truncated.blood)** makes whole numbers of floats as the engines do, also of those that don't fit.
 - **[info.blood](info.blood)** has an `Info`, the names and values that players and servers say about themselves: `\name\Ranger\team\red`. Its text leaves out what a backslash would break.
 - **[wildcards.blood](wildcards.blood)** tells whether a name fits a pattern such as `maps/*.bsp`, and **[names.blood](names.blood)** whether a file can have a name on every system.
