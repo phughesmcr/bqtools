@@ -33,10 +33,11 @@ Some games ask which team you want. Press the digit of an answer, or choose with
 
 ## Weapons that fire at once
 
-Your weapons fire with the key too, in any mod, if the server is bqserver or a game that bqplay hosts. You hear the shot, see the flash and the kick, and have a round less in the same picture. Your machine runs the mod's own program for that, ahead of the server.
+Your weapons fire with the key too, in any mod, if the server is bqserver or a game that bqplay hosts, and both are 0.1.7 or newer. You hear the shot, see the flash and the kick, and have a round less in the same picture. Your machine runs the mod's own program for that, ahead of the server.
 
 - **What you hit is up to the server.** Blood, damage, rockets and nails show as soon as it says so.
 - **Now and then a shot wasn't one.** If something happened that your machine couldn't know yet, such as that you were hit and died, it has shown a shot that the server never fired.
+- **Some shots still wait.** In Quake it was 1 in 190 at most. In Alkaline, a large mod, it was between 3 and 10 in 100, depending on the level, and in Arcane Dimensions fewer than 1 in 100. [How we measured that](../../bench/README.md#guns-on-bad-lines).
 - **You need the same version of the mod** as the server. If yours is another one, your weapons fire once the server says so, and the console tells you. That's also so when somebody changes the game while you play. Get the same version and join again.
 - **Some games stay as they were**: Hexen II, and mods that draw their own weapon or predict it themselves.
 

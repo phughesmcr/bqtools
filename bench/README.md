@@ -110,14 +110,16 @@ If somebody can't stay, it says so and ends with status 1. `--players`, `--secon
 ./bqbench guns id1/PAK0.PAK:maps/e1m1.bsp --players 2 --seconds 240
 ```
 
-This is from eight runs of each, with two players:
+This is from `--seed 1` to `8` of each, with two players. Quake's level is `e1m1`, and the mods are played together:
 
 | Game | Shots | With the key | Late | Twice | Missing | Never fired |
 |---|---|---|---|---|---|---|
 | Quake, together | 10,664 | 99.86% | 0.13% | 0 | 0.01% | 0.83% |
 | Quake, against each other | 9,669 | 99.42% | 0.52% | 0 | 0.06% | 0.46% |
-| Alkaline 1.2, together | 6,877 | 95.54% | 4.26% | 0 | 0.20% | 0.31% |
-| Arcane Dimensions, together | 8,303 | 99.48% | 0.23% | 0 | 0.29% | 1.70% |
+| Alkaline 1.2, `start` | 6,455 | 95.00% | 4.85% | 0 | 0.15% | 0.09% |
+| Alkaline 1.2, `alk_caustic` | 7,718 | 89.31% | 9.91% | 2 | 0.78% | 0.71% |
+| Arcane Dimensions, `start` | 3,452 | 99.30% | 0.20% | 0 | 0.49% | 1.36% |
+| Arcane Dimensions, `ad_tfuma` | 10,772 | 99.18% | 0.33% | 0 | 0.48% | 0.98% |
 | Quake, together, with `cl_predict_weapons 0` | 10,583 | 0% | 94.82% | 0 | 5.18% | 0 |
 
 - **"Late" are those that the player heard only once the server said so**, as all are without this.

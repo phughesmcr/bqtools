@@ -44,11 +44,11 @@ sh examples/horde/make.sh
 ./bqplay horde/maps/start.bsp --live examples/horde
 ```
 
-Then change `fire(mut w, me, gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood. A mod's explosions, smoke and sparks [change the same way](docs/modding/effects.md), and that takes only a text file.
+Then change `fire(mut w, me, loadout.gun)` to `fire(mut w, me, .RocketLauncher)` in `examples/horde/weapons.blood` and save it. Every gun now fires rockets, the one in your hands included. [Live code](docs/modding/live.md) says how to do that with your own mod, in QuakeC or in Blood. A mod's explosions, smoke and sparks [change the same way](docs/modding/effects.md), and that takes only a text file.
 
 ## Play
 
-**bqplay** has menus, saved games, music, gamepads, the mission packs and mods, and multiplayer. You can join Quake and QuakeWorld servers, or play split screen with up to four players.
+**bqplay** has menus, saved games, music, gamepads, the mission packs and mods, and multiplayer. You can join Quake and QuakeWorld servers, or play split screen with up to four players. Between two copies of bqtools, [your weapons fire with the key](docs/playing/with-others.md#weapons-that-fire-at-once), however far away the server is.
 
 Quake's own files aren't included. bqplay finds them where Steam, GOG or Epic put them. If you don't have Quake, the first page offers Horde, a small game of ours. [LibreQuake](https://github.com/lavenderdotpet/LibreQuake/releases) is a complete free game: unpack its `lite.zip`, and name the folder that has `id1` in it.
 
@@ -88,13 +88,15 @@ Then ask it to play. With `--with-others` it can join a game that you host in bq
 
 ## Make a mod
 
-**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or runs every level without a player and names the faults:
+**bqcc** compiles QuakeC as `fteqcc` does, and takes [the code of the 2021 re-release](https://github.com/id-Software/quake-rerelease-qc) without options. It also shows errors in your editor as you type. **bqcvm** stops in a function and shows its variables, or turns a program back into QuakeC. **bqserver** hosts your mod, or plays every level by itself and names the faults:
 
 ```bash
 ./bqcc mymod/progs.src -o progs.dat           # QuakeC
-./bqcc examples/horde/*.blood -o progs.dat    # or a game in Blood
+./bqcc examples/horde/*.blood -o progs.dat    # or a game in Blood, which has a csprogs.dat too
 ./bqserver check progs.dat id1/pak0.pak
 ```
+
+A game in Blood can [say which of its fields the players' machines get](docs/modding/in-blood.md#what-a-players-machine-shows), and draw with them. `bqcc` writes all that sends and reads them.
 
 `bqcc --engines` [says where your mod runs](docs/reference/bqcvm.md#which-engines-have-it): what FTEQW, Quakespasm-Spiked, Ironwail, DarkPlaces and bqtools lack of what it calls. After a change, `bqserver compare` plays every level with the old program and the new one, and [names the first thing that differs](docs/modding/testing.md#do-two-programs-play-the-same).
 
