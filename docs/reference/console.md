@@ -30,7 +30,7 @@ The key `` ` `` opens it, under Escape on most keyboards. It takes commands, set
 | `toggle`, `cycle`, `inc`, `reset` | Change a setting: `cycle fov 90 110`, `inc fov 5`, `reset fov` |
 | `sv_gamespeed 0.5` | Have your own game go half as fast, or up to ten times as fast |
 | `randmap` | Start any other level |
-| `screenshot NAME`, `condump NAME` | Write a picture of the window, or all that the console said, to a file |
+| `screenshot NAME`, `condump NAME` | Write a picture of the window, or all that the console said, to a file. A picture is a PNG, or a JPG with `screenshot NAME.jpg` and, under the next number, `screenshot jpg` |
 
 A key that begins with `+`, such as `+forward`, counts for as long as it's down. Some mods use `+use` and `+button3` to `+button8`. The mouse has `MOUSE1` to `MOUSE5`, `MWHEELUP` and `MWHEELDOWN`. [console](../../pkg/console/README.md#the-language) has the rest of the language, with `if`, `in` and `$fov`.
 

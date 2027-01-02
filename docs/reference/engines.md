@@ -749,7 +749,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools | |
 |---|---|---|---|---|---|---|
-| screenshot command | Yes | Yes | Yes | Yes | Yes | bqtools PNG, desktop window only |
-| PNG/JPG/TGA screenshot formats | Yes | Yes | Yes | Yes | Partial | bqtools PNG only. DarkPlaces JPG by default |
+| screenshot command | Yes | Yes | Yes | Yes | Yes | bqtools: desktop window only |
+| PNG/JPG/TGA screenshot formats | Yes | Yes | Yes | Yes | Partial | bqtools: PNG and JPG. DarkPlaces JPG by default |
 | 360 / cubemap / stereo screenshots | Yes | No | No | Partial | No | `screenshot_360` etc. DarkPlaces `envmap` saves the faces of a cube map; no 360 panorama |
 | Video capture (capture/capturedemo) | Yes | No | No | Yes | No | `MEDIA_ENCODER`; avplug for ffmpeg formats. DarkPlaces `cl_capturevideo` (AVI, Ogg Theora) |

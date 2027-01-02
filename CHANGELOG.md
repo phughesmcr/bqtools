@@ -21,6 +21,7 @@ Not released yet.
 - **From one game's level to another's.** A mod for QuakeWorld ran into an error in every frame after a level of Half-Life or Quake II, and in such a level its player got stuck. Hexen II had Quake's top speed if the game began on one. Each program now gets the rules and the settings that are its own, also with live code.
 - **The view on stairs.** Without the mouse's look, so with `freelook 0`, your view tilts along stairs as in Quake. `sv_idealpitchscale 0` turns that off.
 - **WAV files as music.** A track can be one too, and not only MP3, Ogg Vorbis, Opus or FLAC.
+- **Screenshots as JPG**, with `screenshot NAME.jpg`, or `screenshot jpg` for the next number. `bind F12 "screenshot jpg"` has the key do that.
 - **The glow of a candle.** The death knight's shots have it in Dimension of the Machine, which asks for it with the re-release's own flag. On another machine's screen they don't yet.
 - **Found at last.** `slist` in Quake and in Ironwail got no address to join from a `bqserver` that listens at all of its own. Now it does, going by how those two read the answer. We haven't tried it with the two themselves.
 - **A server's frame.** `sys_ticrate` says how many seconds one of `bqserver` lasts, from 0.004 to 0.1. It's still a 72nd of a second at the start.
