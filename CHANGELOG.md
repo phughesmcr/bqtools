@@ -40,6 +40,9 @@ Not released yet.
 - **The glow of a candle.** The death knight's shots have it in Dimension of the Machine, which asks for it with the re-release's own flag. On another machine's screen they don't yet.
 - **Found at last.** `slist` in Quake and in Ironwail got no address to join from a `bqserver` that listens at all of its own. Now it does, going by how those two read the answer. We haven't tried it with the two themselves.
 - **A server's frame.** `sys_ticrate` says how many seconds one of `bqserver` lasts, from 0.004 to 0.1. It's still a 72nd of a second at the start.
+- **Sounds get louder and quieter more evenly.** That takes 5 ms now, whatever the sound card asks for. In split screen, a sound right beside one player no longer comes as the other one hears it.
+- **Recordings from more servers.** A recording in Quake's protocol stopped at a message that FTEQW adds if its server hadn't announced such. So it did at a sprite that DarkPlaces plays once, which we took for an achievement of the re-release.
+- **Damaged textures** are missing now, where they showed a part of the next one.
 
 **For those who make things.**
 
@@ -71,6 +74,10 @@ Not released yet.
 - **`bqagent` shows what a `csprogs.dat` draws.** `picture` has it, `drawn` lists its text with places, and `expect drawn TEXT` tests it in a script.
 - **Mods that know who watches.** `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect` run, as [in QuakeWorld](pkg/netserver/README.md#functions-for-those-who-watch).
 - `sv_gameplayfix_grenadebouncedownslopes 1` has grenades go on down a slope, as some mods want it. It's off at the start.
+- **`vlen` and `normalize` have the last bit that Ironwail gives a mod**, and so has Hexen II's `vhlen`. About one length in fifteen and most directions had another one.
+- **`soundupdate` with an offset** goes ahead or back by as many seconds as they pass at the sound's new speed, as in FTEQW. If that's before its start, the sound waits.
+- **Colours that glow** come from the table in `gfx/colormap.lmp`, as in FTEQW, and not from the last byte of that file. `bqpack` no longer unpacks a fence as a texture that glows.
+- **`bqbsp --brush-list`** stops and says so if a brush has too many sides for the list. It wrote an empty list.
 
 **Pages.**
 
@@ -82,6 +89,7 @@ Not released yet.
 **For those who build it.**
 
 - bqtools is written for Blood 0.0.30 now. That takes Apple's Clang 17 or later on a Mac, and Clang 18 on Linux on ARM.
+- **The packages promise more.** What doesn't fit in a file is refused and named, and no longer cut off: `bsp.ExtraLump.from_brush_list` and its like, and `progs.Writer.into_bytes`. `bsp.Level.check` looks at a level that you've changed by the rules for reading one. `vec` has the same methods in `f64` as in `f32`. Some names and types are new, so a program that uses `sound`, `miptex`, `progs` or `checksum` may need small changes.
 
 ## 0.1.5
 
