@@ -12,7 +12,7 @@ CONTRIBUTING.md has what to run, how to test and what to leave out.
 
 | Not there | Instead |
 |---|---|
-| `xs.contains(x)`, `.index_of`, `.fold` on `[T]` and `[T; N]` | `xs.any { y => y == x }`, `xs.find_index { .. }`, a loop. A `Vec` has all three |
+| `xs.contains(x)`, `.index_of` on `[T]` and `[T; N]` | `xs.any { y => y == x }`, `xs.find_index { .. }`. A `Vec` has both |
 | `list.join(", ")` | `std.text.join(list, ", ")` |
 | `list.position { .. }` | `list.find_index { .. }` |
 | `std.u64.parse(s)` | `std.num.parse_u64(s)` |
