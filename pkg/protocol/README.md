@@ -29,7 +29,7 @@ It has `caps: []`, so it can't open a connection or a file. It knows three proto
 - **A level starts with `ServerInfo`**, which names the protocol. From there on, both `Reader` and `Writer` use that.
 - **An `Update` is what differs** from how the entity was at first, and not from the update before, as that one may have got lost. `EntityState.changes` makes one, and `EntityState.with` applies it.
 - **`Writer.push` adds a whole message or nothing.** It fails with `Unfit` if the protocol has no number for a model, a sound or an entity.
-- **`Deltas` are FTEQW's other way to say what's in sight**, its replacement deltas. They name only what has changed since the message before, and a server that hears of a lost packet says again what was in it. A `Scene` takes them in, and has all the `Seen` things after each. It also knows when something is missing, so that nothing is built on it. This package reads them and doesn't write them.
+- **`Deltas` are FTEQW's other way to say what's in sight**, its replacement deltas. They name only what has changed since the message before, and a server that hears of a lost packet says again what was in it. A `Scene` takes them in, and has all the `Seen` things after each. It also knows when something is missing, so that nothing is built on it. This package reads them. Nothing but its [tests](testing/deltas_writer.blood), and those of other packages, writes any.
 - **`Reader.byte`, `Writer.coordinate` and so on** are the parts that messages are made of. [qw](../qw/README.md) makes QuakeWorld's own of them.
 
 Some values are here because all the packages of the network share them: `ServerAddress` is where a server is, as somebody types it, `Datagram` a packet and where it goes, `Queue` what waits to be sent, and `SECOND` and `TIMEOUT` are lengths of time.
@@ -38,7 +38,7 @@ Some values are here because all the packages of the network share them: `Server
 
 Whatever the bytes are, the answer is a message or an `Error`:
 
-- A message takes at most some 24 bytes of memory for each of its own, as no length is taken from the bytes unchecked. In `Deltas` it's up to 96, as a thing that's gone takes two bytes there and 192 here. A `Scene` keeps 8,192 things at most.
+- A message takes at most some 24 bytes of memory for each of its own, and in `Deltas` up to 96, as a thing that's gone takes two bytes there and 192 here. No length is taken from the bytes unchecked. A `Scene` keeps 8,192 things at most.
 - A place, an angle or a time that is infinite, or no number, is an `Error`.
 - After an `Error` the rest is lost, as nothing says where the next message starts.
 - A `Command` is what one side wants to run on the other's console. Here it's only text, and the caller has to decide what a stranger may do.
