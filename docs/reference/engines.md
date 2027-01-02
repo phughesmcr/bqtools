@@ -15,7 +15,7 @@ This is a snapshot: FTEQW at commit `f09ac7c`, Quakespasm-Spiked (QSS) at `4c0c5
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings | 1375 | 301 | 293 | 1426 | 221 |
+| Settings | 1375 | 301 | 293 | 1426 | 223 |
 | Commands | 580 | 176 | 170 | 274 | 193 |
 | QuakeC builtins that do something | 728 | 346 | 124 | 377 | 571 |
 | Extensions that `checkextension` knows | 229 | 89 | 1 | 225 | 143 |
@@ -475,7 +475,7 @@ A number says how much there is to set, not how good an engine is. bqtools does 
 |---|---|---|---|---|---|---|
 | `sv_gameplayfix_setmodelrealbox` | Yes | Off | No | Off | No | FTEQW default 1 or 0 by build. DarkPlaces sets it to 0 for Quake and its mods |
 | `sv_gameplayfix_spawnbeforethinks` | Off | Off | No | No | No |  |
-| bounce down slopes | Off | Off | No | Off | No | FTEQW name `sv_gameplayfix_grenadebouncedownslopes`, QSS `..._bouncedownslopes`. DarkPlaces `sv_gameplayfix_grenadebouncedownslopes`, 0 for Quake |
+| bounce down slopes | Off | Off | No | Off | Off | FTEQW name `sv_gameplayfix_grenadebouncedownslopes`, QSS `..._bouncedownslopes`. DarkPlaces `sv_gameplayfix_grenadebouncedownslopes`, 0 for Quake |
 | `sv_gameplayfix_multiplethinks` | Yes | No | No | Off | Partial | Default 1. bqtools: for programs of version 7 and QuakeWorld's, without a setting. DarkPlaces `sv_gameplayfix_multiplethinksperframe`, 0 for Quake |
 | `sv_gameplayfix_stepdown` | Off | No | No | Off | No | DarkPlaces default 0 |
 | `sv_gameplayfix_noairborncorpse` | Off | No | No | Off | No | DarkPlaces sets it to 0 for Quake and its mods |

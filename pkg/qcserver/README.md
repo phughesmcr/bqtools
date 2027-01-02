@@ -82,7 +82,7 @@ A player from a script, who runs, jumps and shoots at random, soon meets other r
 - `sv_aim` is off, so shots go where the player looks.
 - `random()` is never 0 and never 1.
 - Something that was `SOLID_NOT` when it was last put somewhere, and is solid now, can be hit at once, as in FTEQW. In Quake shots go through it until it's moved or put there again.
-- `idealpitch` stays as the program leaves it. Quake sets it on stairs.
+- **`sv_idealpitchscale 0`** leaves `idealpitch` to the program. Otherwise it's set on stairs, as in Quake.
 - **To know what a player knows**, `server.is_in_view(eye, angles, e)` says whether something is in front of somebody and not behind a wall, and `server.walkway(player, yaw, most)` how far they could walk that way.
 - A player who presses into a corner that's only a unit deep gets out of it. Quake lets out only those who press straight on, and FTEQW leaves them all there until they turn.
 - A player whose field `maxspeed` is 0 goes as fast as `sv_maxspeed` allows, but not in a program for QuakeWorld. In FTEQW that's so in the water, and on foot the player stands still.
@@ -126,7 +126,7 @@ What FTEQW and DarkPlaces let programs ask for besides works as there, but for t
 A made-up player walked each level of 16 games and mods and of Brutalist Jam 3, for a minute. Of what they call, only `ex_draw_bounds` isn't there. It draws boxes for whoever looks for a mistake in `mg3`, and without it nothing else changes. The rest is what they ask for and don't get:
 
 - **Solid things that turn in Dimension of the Machine and `mg3`** turn as a picture and stay in the way as they were made: fans, cogwheels and the rings of teleporters. Their program turns them itself and doesn't ask for `DP_SV_ROTATINGBMODEL`. It's the same in Ironwail and QSS. We couldn't see what the re-release's own engine does.
-- **`EX_EXTENDED_EF`** would give the death knight's shots in Dimension of the Machine the glow of a candle. Ironwail doesn't have that glow either. The other two of the re-release's glows work.
+- **`EX_EXTENDED_EF`** works, but not over a network, where Quake's protocol has no room for the glow of a candle that the death knight's shots have in Dimension of the Machine. How large that glow is in the re-release, we couldn't see.
 - **`EX_MOVETYPE_GIB`** is refused, and gibs bounce as in Quake.
 - **`DP_SV_POINTPARTICLES`, `DP_GFX_FOG` and `FTE_PART_NAMESPACE_EFFECTINFO`** are refused, and Arcane Dimensions has another way for each. QSS says no to the first too, as mods that hear yes take the engine for DarkPlaces.
 - **`QUAKE_EX`** is refused, as only the re-release's engine is that.
@@ -140,7 +140,7 @@ FortressOne 1.0.4 has three programs of version 7, for QuakeWorld: the game's, t
 - **`uri_get`** fails, as no program here reaches the network. FortressOne sends the results of matches to a server of its own with it, and lets players log in there.
 - **Watchers** play no part in the program: nothing calls its `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`.
 - **`bind` and settings from the player's own program** don't count while the game runs on another machine. The commands of a server come the same way, and none of those may touch keys and settings.
-- **`sv_gameplayfix_grenadebouncedownslopes`** isn't there, and grenades bounce as in Quake.
+- **`sv_gameplayfix_grenadebouncedownslopes`** is there, and off until somebody sets it, as in FTEQW.
 
 ### Nazi Zombies: Portable
 

@@ -10,7 +10,7 @@ A value is what the setting is before any config. `-` means that the engine has 
 
 | | FTEQW | QSS | Ironwail | DarkPlaces | bqtools |
 |---|---|---|---|---|---|
-| Settings here | 1375 | 301 | 293 | 1426 | 221 |
+| Settings here | 1375 | 301 | 293 | 1426 | 223 |
 | In all five | 91 | 91 | 91 | 91 | 91 |
 
 What is said about the settings of FTEQW and DarkPlaces is shortened from their own help. For what bqtools' settings do, see [the picture](../playing/picture.md), [controls](../playing/controls.md), [gamepads](../playing/gamepads.md), [sound](../playing/sound.md) and [the server](../playing/server.md). bqtools also takes many of the other names in this list from a config, and [says nothing about them](../playing/from-other-engines.md).
@@ -1952,7 +1952,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `sv_gameplayfix_findradiusdistancetobox` | `0` | - | - | `0` | - | When 1, findradius checks to the nearest part of the entity instead of only its origin, making it find slightly more entities |
 | `sv_gameplayfix_fixedcheckwatertransition` | - | - | - | `0` | - | fix two very stupid bugs in SV\_CheckWaterTransition when watertype is CONTENTS\_EMPTY (the bugs causes waterlevel to be 1 on |
 | `sv_gameplayfix_gravityunaffectedbyticrate` | - | - | - | `0` | - | fix some ticrate issues in physics |
-| `sv_gameplayfix_grenadebouncedownslopes` | `0` | - | - | `0` | - | MOVETYPE\_BOUNCE speeds are calculated relative to the impacted surface, instead of the vertical, reducing the chance of |
+| `sv_gameplayfix_grenadebouncedownslopes` | `0` | - | - | `0` | `0` | MOVETYPE\_BOUNCE speeds are calculated relative to the impacted surface, instead of the vertical, reducing the chance of |
 | `sv_gameplayfix_honest_tracelines` | `1` | - | - | - | - |  |
 | `sv_gameplayfix_impactbeforeonground` | - | - | - | `0` | - | enables a bug from old DP versions in which entity .touch functions are called before FL\_ONGROUND is set when a collision is |
 | `sv_gameplayfix_multiplethinks` | `1` | - | - | - | - | Enables multiple thinks per entity per frame so small nextthink times are accurate |
@@ -2509,7 +2509,7 @@ What is said about the settings of FTEQW and DarkPlaces is shortened from their 
 | `sv_highchars` | `1` | - | - | - | - |  |
 | `sv_http` | `0` | - | - | - | - |  |
 | `sv_http_port` | `80` | - | - | - | - |  |
-| `sv_idealpitchscale` | - | `0.8` | `0.8` | `0.8` | - | How far the view tilts on stairs, without a mouse |
+| `sv_idealpitchscale` | - | `0.8` | `0.8` | `0.8` | `0.8` | How far the view tilts on stairs, without a mouse |
 | `sv_init_frame_count` | - | - | - | `2` | - | number of frames to run to allow everything to settle before letting clients connect |
 | `sv_jumpstep` | - | - | - | `0` | - | whether you can step up while jumping |
 | `sv_lagreporting_always` | - | - | - | `0` | - | report lag even in singleplayer, listen, an empty dedicated server, or during intermission |

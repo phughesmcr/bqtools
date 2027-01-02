@@ -321,7 +321,7 @@ The words are [those of the comparison](engines.md#what-the-words-mean).
 | `EF_NOSHADOW` | Yes | Yes | No | Yes | No |  |
 | `EF_NOMODELFLAGS` | Yes | Yes | No | Yes | No |  |
 | `EF_NODEPTHTEST` / NOGUNBOB / FLAME / STARDUST (DP) | Yes | No | No | Yes | No |  |
-| Rerelease quad/pentagram/candle light flags | Yes | No | Partial | No | Partial | Ironwail and bqtools: quad and pentagram lights; candle is accepted but gives no light |
+| Rerelease quad/pentagram/candle light flags | Yes | No | Partial | No | Yes | Ironwail and FTEQW: quad and pentagram lights; candle is accepted but gives no light |
 | `MF_` rocket/grenade/gib/rotate/tracer trails | Yes | Yes | Yes | Yes | Yes |  |
 
 ## Constants: entity flags, solid, movetype
@@ -1422,7 +1422,7 @@ Ironwail says no to all but one, so that mods choose the ways that suit it. It s
 | `EXT_DIMENSION_GHOST` | Yes | - | - | - | Yes |  |
 | `EXT_DIMENSION_PHYSICS` | Yes | - | - | - | Yes |  |
 | `EXT_DIMENSION_VISIBILITY` | Yes | - | - | - | Yes |  |
-| `EX_EXTENDED_EF` | - | Yes | - | - | - |  |
+| `EX_EXTENDED_EF` | - | Yes | - | - | Yes |  |
 | `EX_MOVETYPE_GIB` | - | Yes | - | - | - |  |
 | `EX_PROMPT` | Yes | - | - | - | Yes | Engine-driven alternative to centerprint menus |
 | `FRIK_FILE` | Yes | Yes | - | Yes | Yes |  |
