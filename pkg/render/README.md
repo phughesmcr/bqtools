@@ -11,11 +11,12 @@ provide { std.tasks.PoolTasks } {
     let world = render.World.new(level, palette, render.Extras { lit })
     let renderer = render.Renderer.new(world)           // the room that drawing needs
     renderer.draw(world, render.Scene { camera, time, light_styles }, mut picture)
+    let bytes: Vec<u8> = []                             // keep it for the next frame
+    picture.rgba_into(render.Tone {}, mut bytes)        // four bytes a pixel, as windows and PNG files take them
 }
-picture.rgba()                                          // four bytes a pixel, as windows and PNG files take them
 ```
 
-`picture.rgba_into(tone, mut bytes)` writes them for each frame into the same bytes. It also sets the brightness, lays a colour over the picture, and has it sway for an eye under water.
+The `Tone` can also set the brightness, lay a colour over the picture, and have it sway for an eye under water.
 
 Several views can share a picture. `picture.paste(view, left: 160, top: 100)` puts a smaller one where it belongs. With `shows_level: false` in the `Scene` only the things show, and pasted with `is_clear: true` they stand on what is there already.
 
@@ -256,7 +257,7 @@ Sparks, blood and smoke are particles, round and smaller further away. [particle
 
 ```text
 let spark = render.Particle { place, colour: 111, strength: 0.5 }
-renderer.draw(world, render.Scene { camera, time, specks: [spark] }, mut picture)
+renderer.draw(world, render.Scene { camera, time, particles: [spark] }, mut picture)
 ```
 
 With `is_soft`, a particle has a soft edge and is drawn out along its `tail`. If its colour is as bright as fire, it glows, brightest in its middle. Blood and dust stay dull.
