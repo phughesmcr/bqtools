@@ -4,7 +4,12 @@ What each version brings, for those who use it. The text of a version is also th
 
 ## 0.1.7
 
-A game in Blood can keep a `struct` for each entity.
+Your weapons fire with the key in a game on another machine, in any mod. And a game in Blood can keep a `struct` for each entity.
+
+**The game and its server.**
+
+- **Weapons that fire at once.** With others, a shot waited until the server had said so. Now you [hear it, see the flash and have a round less](docs/playing/with-others.md#weapons-that-fire-at-once) in the picture after the key, however far away the server is. It works in any mod, and nobody has to change one for it. What you hit still comes from the server. Now and then you see a shot that it never fired, because you had just been killed. Both ends need this version, and the same version of the mod. Hexen II waits as before. `cl_predict_weapons 0` turns it off, and so does **Shoot at once** in the menu.
+- **A shot that gets lost is heard.** If the packet with your own shot didn't arrive, the shot was silent. With weapons that fire at once, it isn't.
 
 **For those who make things.**
 
