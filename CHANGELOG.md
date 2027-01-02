@@ -2,6 +2,17 @@
 
 What each version brings, for those who use it. The text of a version is also that of [its page](https://github.com/phughesmcr/bqtools/releases).
 
+## 0.1.7
+
+A game in Blood can keep a `struct` for each entity.
+
+**For those who make things.**
+
+- **Structs in a game in Blood.** `bqcc` takes one [on an entity](docs/modding/in-blood.md#a-struct-on-an-entity), as a parameter and as a result, and functions on it. So all that a player shoots with can be in one place. [Horde's guns](examples/horde/weapons.blood) are written that way now, and play as before.
+- **`mut` parameters in a game in Blood**, for numbers, text and structs. They become `__inout` in the QuakeC.
+- **`__inout` with `--std=qcc`.** What a call passed there never arrived, and of a struct only the first three words did. `bqcc` passes all of it now.
+- **When a part of a struct is read.** In a game in Blood, `f(w.gun.kick, g(mut w))` passes the vector as `g` leaves it. Compiled, it passed the one from before, and now both do the same.
+
 ## 0.1.6
 
 Hold a key to go back in time, play on from a replay, and see a map of where you've been. Captions say what there is to hear. Save a level in TrenchBroom, and the running game goes on in it. Large levels draw faster, and on Windows the graphics card can draw too. If you play a mod that has a `csprogs.dat` with others, please update together: the server and all players need this version.
